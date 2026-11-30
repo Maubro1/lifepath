@@ -192,9 +192,10 @@ struct LinesContent: LayerContent {
         ctx.setLineCap(.round); ctx.setLineJoin(.round)
         let near = rect.insetBy(dx: -8 / scale, dy: -8 / scale)   // also covers the shadow's reach across tile seams
         if shadowed {
-            // Shadows are set in device pixels: convert 1 pt down and 2.5 pt of blur through the tile's transform (flip included).
-            let t = ctx.ctm, a = abs(t.a) / scale, down = t.d / scale
-            ctx.setShadow(offset: CGSize(width: 0, height: down), blur: 2.5 * a, color: UIColor(white: 0, alpha: dark ? 0.6 : 0.35).cgColor)
+            // Shadows are set in device pixels: convert 1.5 pt down and 2 pt of blur through the tile's transform (flip included).
+            // 1 pt / 2.5 pt / 35% was invisible on the dark map in the v0.9.24 screenshots; a dark map needs a stronger shadow.
+            let t = ctx.ctm, a = abs(t.a) / scale, down = 1.5 * t.d / scale
+            ctx.setShadow(offset: CGSize(width: 0, height: down), blur: 2 * a, color: UIColor(white: 0, alpha: dark ? 0.85 : 0.5).cgColor)
             ctx.beginTransparencyLayer(auxiliaryInfo: nil)   // one shadow under all lines: crossings and colour runs don't shadow each other
         }
         for (r, l) in lines where r.intersects(near) && l.coords.count > 1 {
