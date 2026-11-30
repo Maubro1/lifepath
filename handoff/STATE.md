@@ -10,6 +10,7 @@ Last updated: 2026-11-30 (update this line and the sections below whenever the h
 | v0.1.0-preview.1 / .2 | Stage 1: the recorder. IMM Kalman filter with Doppler, motion engine (moving/settling/still, wander backoff, fidget-proof wakes, tunnels, indoor fallback), deep-sleep automatic mix (thermal fair only counts off the charger), diary, status box, health report, onboarding, SideStore reminder. |
 | v0.2.0-preview.1 | Stage 2a: map tab (lines by date or speed, time filters, satellite, heat map, rest dots, locate-me), offline RTS trip smoothing (open or charging only). |
 | v0.2.1-preview.1 | Life-long map: per-trip level-of-detail line cache; every trip shown at every zoom; chunked reads instead of any cap; heat and rest dots from all points. |
+| v0.9.27-preview.1 | Street matching logs "streets stopped at <cursor>" when the app leaves the screen; the charging background run asks for network. Owner health report 30 Nov: no streets run ever finished after 0.9.24 (app open seconds at a time, re-match restarted at 0), so old rides stay unsnapped until matching gets time. |
 | v0.9.26-preview.1 | Street lines smooth again without leaving the road: straight between points with corners rounded by arcs of at most 12 pt (stays within 5 pt of the points); plain straight lines looked jagged. |
 | v0.9.25-preview.1 | Line shadow stronger (1.5 pt down, 2 pt blur, 50% light / 85% dark): v0.9.24's was invisible on the dark map. |
 | v0.9.24-preview.1 | Train rides: recording goes on at mapped train stations (not at pins) however long the wait; `Trips.rides` cuts a run into walk / ride / walk by speed (>40 km/h for 2+ min, cut at the last walking-pace point before and the first after; a walk is cut off only if it goes 150 m at under 25 km/h top). Cache v8 + modes v6 redo all history with a progress bar on the map. Street lines straight between points (the Catmull-Rom curve bulged >10 m off the road in 38 of 99 trips) with a soft drop shadow instead of the outline. Export writes the cleaned lines (trip start/end times only, no invented point times). Heat growth capped at country zoom (0.8). Custom range and export dates limited to first recording..today. |
@@ -49,7 +50,7 @@ Last updated: 2026-11-30 (update this line and the sections below whenever the h
 
 The owner runs these on their iPhone and reports that recording works well.
 
-## Now: v0.9.26-preview.1 released (owner said release without waiting for screenshots; fix and re-release if the checks find issues)
+## Now: v0.9.27-preview.1 released (owner said release without waiting for screenshots; fix and re-release if the checks find issues)
 
 Accuracy round 1 and the top-speed filter shipped. Next from the report, in its order: measure first (the health report now gives iOS's speed/direction accuracy and the walks' offset from their street with a fade time; feed the measured fade time into `Drift.phone`), then the `.fitness` vs `.other` walk experiment (needs the owner's test walks), walker-tuned map matching (beta by spacing, off-network option), drift states in the smoother. Speed filter follow-ups: per stretch instead of per trip (a walk to the station currently counts with the train), and speed pedelecs (32-45 km/h) straddle the 40 km/h line. Known: km during a signal gap are not counted in the day's distance.
 

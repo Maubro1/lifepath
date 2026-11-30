@@ -131,6 +131,7 @@ enum SmoothingService {
         running?.cancel()
         let request = BGProcessingTaskRequest(identifier: taskID)
         request.requiresExternalPower = true
+        request.requiresNetworkConnectivity = true   // the street matching after smoothing downloads streets and rail lines
         try? BGTaskScheduler.shared.submit(request)
     }
 

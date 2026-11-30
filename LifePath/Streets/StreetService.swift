@@ -11,7 +11,14 @@ enum StreetService {
     static func run(_ diary: Diary) async {
         let detail: String
         do { detail = try await work(diary) }
-        catch is CancellationError { await Processing.show(nil); return }
+        catch is CancellationError {
+            // Stopped when the app left the screen: log how far matching got, so the health report shows whether old trips are reached.
+            let until = ((try? diary.meta("streetsUntil")) ?? nil).flatMap(TimeInterval.init)
+                .map { Date(timeIntervalSince1970: $0).formatted(.iso8601) } ?? "the start"
+            await Processing.show(nil)
+            await MainActor.run { Recorder.shared.log("streets", "stopped at \(until)"); Recorder.shared.flush() }
+            return
+        }
         catch { detail = "failed" }
         await Processing.show(nil)
         await MainActor.run { Recorder.shared.log("streets", detail); Recorder.shared.flush() }
