@@ -3,7 +3,7 @@ import Diary
 import SwiftUI
 
 enum ExportService {
-    /// Streams the trips from `from` to `to` into a file in the temporary folder, a month of points at a time.
+    /// Streams the trips from `from` to `to` into a file in the temporary folder, a month at a time.
     /// Nil (and no file) when no trip was written; on a throw or cancel the file is deleted.
     static func write(_ diary: Diary, _ f: ExportFormat, from: Date, to: Date, progress: @escaping @Sendable (Int) -> Void) throws -> URL? {
         let day = DateFormatter()
@@ -25,9 +25,28 @@ enum ExportService {
                 }
             }
             try put(Export.head(f))
-            // The loop of SmoothingService.run: a month at a time (empty stretches skipped), the open trip carried across edges.
             let month: TimeInterval = 30 * 86_400
             var after = from.addingTimeInterval(-0.001), carry: [FilteredPoint] = []   // reads are `t > after`
+            // The cleaned lines the map draws, up to where cleaning has reached (owner, 30 Nov: export the clean points), a month at a
+            // time; trips not cleaned yet follow as recorded, resuming where the cleaned ones end, exactly like the map (MapLoader).
+            if let until = try diary.tripLinesUntil(), let since = try diary.tripLinesSince(), until > from {
+                let stop = min(until, to)
+                var m = max(from, since), lastEnd = after, firstChunk = true
+                while m < stop {
+                    try Task.checkCancellation()
+                    let next = min(stop, m.addingTimeInterval(month))
+                    // a line overlapping two months is read twice: written with the month it starts in (the first takes overlaps)
+                    for l in try diary.tripLines(from: m, to: next) where firstChunk || l.start >= m {
+                        let s = Export.line(l, f, first: written == 0)
+                        if !s.isEmpty { try put(s); written += 1 }
+                        lastEnd = max(lastEnd, l.end)
+                    }
+                    progress(written)
+                    m = next; firstChunk = false
+                }
+                after = max(after, stop, lastEnd)
+            }
+            // The loop of SmoothingService.run: a month at a time (empty stretches skipped), the open trip carried across edges.
             while let first = try diary.points(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180, after: after, to: to, limit: 1).first {
                 try Task.checkCancellation()
                 let chunk = try diary.points(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180, after: after, to: min(to, first.t.addingTimeInterval(month)), limit: Int.max)
@@ -58,6 +77,7 @@ struct ExportSheet: View {
     @State private var file: URL?
     @State private var moving = false
     @State private var message: String?
+    @State private var firstDay = Date.distantPast   // the first recorded day: nothing to export before it
 
     var body: some View {
         NavigationStack {
@@ -68,11 +88,11 @@ struct ExportSheet: View {
                     }
                     Toggle("All history", isOn: $allHistory)
                     if !allHistory {
-                        DatePicker("From", selection: $from, displayedComponents: .date)
-                        DatePicker("To", selection: $to, in: from..., displayedComponents: .date)
+                        DatePicker("From", selection: $from, in: firstDay...Date(), displayedComponents: .date)
+                        DatePicker("To", selection: $to, in: min(max(firstDay, from), Date())...Date(), displayedComponents: .date)
                     }
                 } footer: {
-                    Text("Your trips as a file other apps can open. GPX works in most fitness and hiking apps; GeoJSON and KML open in map tools such as Google Earth. Stretches where your phone only knew roughly where you were (as in some trains) are left out, so the line has gaps there. Places you stayed are not included; a backup keeps those.")
+                    Text("Your trips as a file other apps can open, as the cleaned-up lines the map shows: on the roads and rails you took. GPX works in most fitness and hiking apps; GeoJSON and KML open in map tools such as Google Earth. Each trip keeps its start and end time. Your newest trips may not be cleaned up yet; those come as recorded. Places you stayed are not included; a backup keeps those.")
                 }
                 Section {
                     if task != nil {
@@ -83,6 +103,10 @@ struct ExportSheet: View {
                     }
                     if let message { Text(message) }
                 }
+            }
+            .task {
+                let first = Recorder.shared.readDiary.flatMap { try? $0.firstPointTime() } ?? Date()
+                firstDay = Calendar.current.startOfDay(for: min(first, Date()))
             }
             .navigationTitle("Export tracks")
             .navigationBarTitleDisplayMode(.inline)

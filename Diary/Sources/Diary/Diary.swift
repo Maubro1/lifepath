@@ -174,6 +174,11 @@ public final class Diary: Sendable {
         }
     }
 
+    /// When recording began: the first point's time, nil in an empty diary.
+    public func firstPointTime() throws -> Date? {
+        try pool.read { db in try Double.fetchOne(db, sql: "SELECT MIN(t) FROM point").map { Date(timeIntervalSince1970: $0) } }
+    }
+
     public func points(from: Date, to: Date) throws -> [FilteredPoint] {
         try pool.read { db in
             try Row.fetchAll(db, sql: "SELECT * FROM point WHERE t >= ? AND t <= ? ORDER BY t",

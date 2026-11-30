@@ -15,6 +15,7 @@ public enum Trips {
     /// Pottering is no trip: a run between two rests at the same spot (at most 30 min after the first) that never leaves it,
     /// within max(50 m, the rest's radius + 30 m), is dropped. In the owner's history that was 129 of 224 "trips": wake-ups
     /// at home at night and wandering inside a shop.
+    /// A train ride inside a run becomes a trip of its own (see `rides`).
     public static func split(_ points: [FilteredPoint], maxGap: TimeInterval = 600, maxJump: Double = 500) -> [Trip] {
         var trips: [Trip] = []
         var run: [FilteredPoint] = []
@@ -22,11 +23,7 @@ public enum Trips {
         func flush() {
             defer { run = [] }
             guard run.count >= 2 else { return }
-            var distance = 0.0, time = 0.0
-            for (a, b) in zip(run, run.dropFirst()) { time += b.t.timeIntervalSince(a.t) }
-            let precise = run.filter { $0.kind != .rough }   // a rough point can be a kilometre off: distance runs precise to precise
-            for (a, b) in zip(precise, precise.dropFirst()) { distance += Geo.distance(a.lat, a.lon, b.lat, b.lon) }
-            trips.append(Trip(points: run, start: run[0].t, end: run[run.count - 1].t, distance: distance, movingTime: time))
+            trips += rides(run).map(trip)
         }
         for p in points {
             guard p.kind != .still else {
@@ -73,7 +70,95 @@ public enum Trips {
             guard let i = all.lastIndex(where: { $0.t == t && $0.kind != .still }) else { return [] }
             return all[..<i].last { $0.kind == .still }.map { [$0] } ?? []
         }
-        if let open = trips.last, open.end == last.t { carry = before(open.start) + open.points; trips.removeLast() } else { carry = before(last.t) + [last] }
+        // The open run may have been cut into rides: its pieces share their boundary points, and the whole run is carried.
+        if let open = trips.last, open.end == last.t {
+            var k = trips.count - 1
+            while k > 0, trips[k - 1].end == trips[k].start { k -= 1 }
+            carry = before(trips[k].start) + trips[k].points + trips[(k + 1)...].flatMap { $0.points.dropFirst() }
+            trips.removeSubrange(k...)
+        } else { carry = before(last.t) + [last] }
         return trips
+    }
+
+    static func trip(_ run: [FilteredPoint]) -> Trip {
+        var distance = 0.0, time = 0.0
+        for (a, b) in zip(run, run.dropFirst()) { time += b.t.timeIntervalSince(a.t) }
+        let precise = run.filter { $0.kind != .rough }   // a rough point can be a kilometre off: distance runs precise to precise
+        for (a, b) in zip(precise, precise.dropFirst()) { distance += Geo.distance(a.lat, a.lon, b.lat, b.lon) }
+        return Trip(points: run, start: run[0].t, end: run[run.count - 1].t, distance: distance, movingTime: time)
+    }
+
+    /// A run cut around its train rides (owner, 30 Nov: "label the part between the station where the high top speeds started and
+    /// the station where they ended; everything outside of that is a different trip"). A ride is a stretch moving faster than
+    /// 40 km/h (over a minute's mean) for at least 2 min, from the last moment at walking pace or slower before it (the platform)
+    /// to the first one after it; rides with less than 5 min between them are one ride (stops along the line). The walk before,
+    /// between or after becomes its own trip only when it goes somewhere (150 m from the ride's end) at foot or bike speed
+    /// (top under 25 km/h), so a car leaving town never splits, nor does shuffling on the platform. Pieces share their boundary
+    /// point. Points only, no map data: every reader of the diary cuts a run the same way.
+    // shortcut: a walk to a car, then 2 min faster than 40 km/h, splits like a train ride; harmless (walk and drive become
+    // separate trips), upgrade with mapped stations if a ride ever splits wrongly
+    static func rides(_ p: [FilteredPoint]) -> [[FilteredPoint]] {
+        let pace = paces(p)
+        func mean(_ i: Int) -> Double {   // over a minute around the point
+            var sum = 0.0, n = 0.0, j = i
+            while j > 0, p[i].t.timeIntervalSince(p[j - 1].t) <= 30 { j -= 1 }
+            while j < p.count, p[j].t.timeIntervalSince(p[i].t) <= 30 { if pace[j] >= 0 { sum += pace[j]; n += 1 }; j += 1 }
+            return n > 0 ? sum / n : -1
+        }
+        let fast = p.indices.filter { mean($0) > 40 / 3.6 }
+        var groups: [[Int]] = []
+        for i in fast {
+            if let g = groups.last?.last, p[i].t.timeIntervalSince(p[g].t) <= 300 { groups[groups.count - 1].append(i) } else { groups.append([i]) }
+        }
+        groups = groups.filter { p[$0[$0.count - 1]].t.timeIntervalSince(p[$0[0]].t) >= 120 }
+        guard !groups.isEmpty else { return [p] }
+        let slow = { (i: Int) in pace[i] >= 0 && pace[i] < 2 }
+        var bounds: [(s: Int, e: Int)] = []
+        for g in groups {
+            let floor = bounds.last?.e ?? 0
+            let s = (floor..<g[0]).last(where: slow) ?? floor
+            let e = ((g[g.count - 1] + 1)..<p.count).first(where: slow) ?? p.count - 1
+            bounds.append((s, e))
+        }
+        // A piece outside the rides counts as a walk when it goes somewhere at foot or bike speed.
+        func walk(_ a: Int, _ b: Int, from c: Int) -> Bool {
+            guard b > a else { return false }
+            let piece = Array(p[a...b])
+            return TripLines.topSpeed(piece) < 25 / 3.6
+                && piece.contains { $0.kind != .rough && Geo.distance($0.lat, $0.lon, p[c].lat, p[c].lon) >= 150 }
+        }
+        var cuts: [Int] = []
+        if walk(0, bounds[0].s, from: bounds[0].s) { cuts.append(bounds[0].s) }
+        for k in 0..<(bounds.count - 1) where walk(bounds[k].e, bounds[k + 1].s, from: bounds[k].e) {
+            cuts += [bounds[k].e, bounds[k + 1].s]
+        }
+        if let last = bounds.last, walk(last.e, p.count - 1, from: last.e) { cuts.append(last.e) }
+        var out: [[FilteredPoint]] = [], from = 0
+        for c in cuts where c > from && c < p.count - 1 { out.append(Array(p[from...c])); from = c }
+        out.append(Array(p[from...]))
+        return out
+    }
+
+    /// Speed at each point (m/s, -1 unknown), as `TripLines.topSpeed` reads it: Doppler despiked by its neighbours, a rough run
+    /// at its end-to-end speed, and precise points without Doppler at their speed over up to 30 s.
+    static func paces(_ p: [FilteredPoint]) -> [Double] {
+        var v = [Double](repeating: -1, count: p.count), i = 0
+        while i < p.count {
+            if p[i].kind != .rough, p[i].speed >= 0 {
+                let s = p[max(i - 1, 0)...min(i + 1, p.count - 1)].filter { $0.kind != .rough && $0.speed >= 0 }.map(\.speed).sorted()
+                v[i] = s.count % 2 == 1 ? s[s.count / 2] : (s[s.count / 2 - 1] + s[s.count / 2]) / 2
+                i += 1; continue
+            }
+            var j = i
+            if p[i].kind == .rough {
+                while j + 1 < p.count, p[j + 1].kind == .rough { j += 1 }
+            } else {
+                while j + 1 < p.count, p[j + 1].kind != .rough, p[j + 1].speed < 0, p[j].t.timeIntervalSince(p[i].t) < 30 { j += 1 }
+            }
+            let dt = p[j].t.timeIntervalSince(p[i].t)
+            if j > i, dt > 0 { for k in i...j { v[k] = Geo.distance(p[i].lat, p[i].lon, p[j].lat, p[j].lon) / dt } }
+            i = j + 1
+        }
+        return v
     }
 }

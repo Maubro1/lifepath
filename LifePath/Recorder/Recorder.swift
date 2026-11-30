@@ -49,6 +49,8 @@ import UIKit
     @ObservationIgnored private var lastWakeReason = ""
     @ObservationIgnored private var struggle = false         // vehicle with only rough fixes: hundred-metre GPS
     @ObservationIgnored private var probing = false          // a 20 s full-accuracy probe during struggle
+    @ObservationIgnored private var lastStationCheck = Date.distantPast
+    @ObservationIgnored private var nearStation = false
 
     private static let log = Logger(subsystem: "app.lifepath.LifePath", category: "recorder")
     private static let version: String = {
@@ -161,8 +163,21 @@ import UIKit
             buffer.add(p, at: Date())
             guard p.kind != .rough else { return send(.roughFix(s)) }   // stored for later judging; the engine decides on precise fixes
             lastPoint = p.t
+            stationCheck(p)
             send(.fix(p))
         }
+    }
+
+    /// Every 30 s of precise fixes: a mapped train station within 250 m keeps the engine recording through the wait.
+    /// Only stations already downloaded with the streets around past trips are known.
+    private func stationCheck(_ p: FilteredPoint) {
+        guard p.t.timeIntervalSince(lastStationCheck) >= 30, let diary else { return }
+        lastStationCheck = p.t
+        let r = 250.0, dLat = r / 111_320, dLon = r / (111_320 * cos(p.lat * .pi / 180))
+        let stops = (try? diary.stops(minLat: p.lat - dLat, maxLat: p.lat + dLat, minLon: p.lon - dLon, maxLon: p.lon + dLon)) ?? []
+        let near = stops.contains { $0.kind == .rail && Geo.distance($0.lat, $0.lon, p.lat, p.lon) <= r }
+        if near != nearStation { nearStation = near; log("station", near ? "near" : "away") }
+        _ = engine.handle(.nearStation(near), at: Date())
     }
 
     /// Spot-check and significant-change positions; a fix older than 10 s is dropped. Returns whether it was sent.

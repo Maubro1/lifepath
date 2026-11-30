@@ -97,6 +97,40 @@ final class TripsTests: XCTestCase {
         }
     }
 
+    /// Points every 10 s along a line north, each leg (seconds, m/s) at its speed: the Doppler speed matches the motion.
+    func legs(_ l: [(s: Double, v: Double)]) -> [FilteredPoint] {
+        var out: [FilteredPoint] = [], t = 0.0, lat = 52.0
+        for leg in l {
+            for _ in 0..<Int(leg.s / 10) {
+                out.append(FilteredPoint(t: Date(timeIntervalSince1970: t), lat: lat, lon: 5, rawLat: lat, rawLon: 5, hAcc: 5, speed: leg.v, kind: .moving))
+                t += 10; lat += leg.v * 10 / 111_320
+            }
+        }
+        return out
+    }
+
+    /// Walk to the station, wait on the platform, ride, stand at the next station, walk on: walk, ride and walk are three trips,
+    /// the ride from its platform to the next; a drive through town onto the motorway stays one trip.
+    func testTrainRideIsItsOwnTrip() throws {
+        let pts = legs([(300, 1.4), (180, 0), (600, 25), (60, 0), (300, 1.4)])
+        let trips = Trips.split(pts)
+        XCTAssertEqual(trips.count, 3)
+        let ride = trips[1]
+        XCTAssertEqual(ride.start, pts[47].t)   // last platform point before the train moves
+        XCTAssertEqual(ride.end, pts[108].t)    // first point standing at the next station
+        XCTAssertEqual(trips[0].end, ride.start)
+        XCTAssertEqual(trips[2].start, ride.end)
+        XCTAssertLessThan(TripLines.topSpeed(trips[0].points), 40 / 3.6)
+        for size in [7, 50] {   // chunked reads cut it the same way
+            var carry: [FilteredPoint] = [], got: [Trip] = []
+            for start in stride(from: 0, to: pts.count, by: size) { got += Trips.split(chunk: Array(pts[start..<min(pts.count, start + size)]), carry: &carry) }
+            XCTAssertEqual(got + Trips.split(carry), trips, "chunk size \(size)")
+        }
+        // The ride read on its own is the same trip (the street matcher reads it so).
+        XCTAssertEqual(Trips.split(ride.points), [ride])
+        XCTAssertEqual(Trips.split(legs([(180, 9), (30, 0), (300, 25), (120, 9)])).count, 1)
+    }
+
     /// Rest at home, a minute of wandering fixes within 20 m, rest at home again: no trip. A walk 300 m out and back is one.
     func testPotteringBetweenRestsAtOneSpotIsNoTrip() {
         func still(_ t: Double) -> FilteredPoint { var p = pt(0, dt: t, dLat: 0); p.kind = .still; p.hAcc = 25; return p }

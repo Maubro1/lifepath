@@ -62,24 +62,6 @@ extension MKOverlayRenderer {
     }
 }
 
-extension MKOverlayRenderer {
-    /// A smooth curve through every point (uniform Catmull–Rom as cubic Béziers), so kept vertices stay on the line.
-    // shortcut: uniform, not centripetal, Catmull–Rom; upgrade if tight corners show overshoot
-    func curve(_ coords: [(lat: Double, lon: Double)]) -> CGPath {
-        let q = coords.map { point(for: MKMapPoint(CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon))) }
-        let p = CGMutablePath()
-        guard let first = q.first else { return p }
-        p.move(to: first)
-        guard q.count > 2 else { if q.count == 2 { p.addLine(to: q[1]) }; return p }
-        for i in 0..<(q.count - 1) {
-            let p0 = q[max(i - 1, 0)], p1 = q[i], p2 = q[i + 1], p3 = q[min(i + 2, q.count - 1)]
-            p.addCurve(to: p2, control1: CGPoint(x: p1.x + (p2.x - p0.x) / 6, y: p1.y + (p2.y - p0.y) / 6),
-                       control2: CGPoint(x: p2.x - (p3.x - p1.x) / 6, y: p2.y - (p3.y - p1.y) / 6))
-        }
-        return p
-    }
-}
-
 /// Items by grid cell (1/4096 of the world's width, about 10 km at 52°), so a tile visits only the items near it.
 struct GridIndex: Sendable {
     static let cell = MKMapRect.world.width / 4096
@@ -185,14 +167,14 @@ struct FogContent: LayerContent {
 struct LinesContent: LayerContent {
     var lines: [(rect: MKMapRect, line: MapLine)]
     var colour: LineColour
-    var edged: Bool   // a dark edge keeps the lines readable over the map
+    var shadowed: Bool   // a soft drop shadow lifts the lines off the map (owner, 30 Nov: no hard outline)
     var dark: Bool
 
-    var style: String { "lines\(colour)\(edged)\(dark)" }
+    var style: String { "lines\(colour)\(shadowed)\(dark)" }
     var items: [String: MKMapRect] { Dictionary(lines.map { ($0.line.key, $0.rect) }, uniquingKeysWith: { a, _ in a }) }
 
-    init(_ lines: [MapLine], colour: LineColour, edged: Bool, dark: Bool) {
-        self.colour = colour; self.edged = edged; self.dark = dark
+    init(_ lines: [MapLine], colour: LineColour, shadowed: Bool, dark: Bool) {
+        self.colour = colour; self.shadowed = shadowed; self.dark = dark
         self.lines = lines.map { (mapRect($0.coords, pad: 400), $0) }
     }
 
@@ -208,7 +190,13 @@ struct LinesContent: LayerContent {
 
     func draw(_ rect: MKMapRect, scale: MKZoomScale, in ctx: CGContext, renderer: MKOverlayRenderer) {
         ctx.setLineCap(.round); ctx.setLineJoin(.round)
-        let near = rect.insetBy(dx: -8 / scale, dy: -8 / scale)
+        let near = rect.insetBy(dx: -8 / scale, dy: -8 / scale)   // also covers the shadow's reach across tile seams
+        if shadowed {
+            // Shadows are set in device pixels: convert 1 pt down and 2.5 pt of blur through the tile's transform (flip included).
+            let t = ctx.ctm, a = abs(t.a) / scale, down = t.d / scale
+            ctx.setShadow(offset: CGSize(width: 0, height: down), blur: 2.5 * a, color: UIColor(white: 0, alpha: dark ? 0.6 : 0.35).cgColor)
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)   // one shadow under all lines: crossings and colour runs don't shadow each other
+        }
         for (r, l) in lines where r.intersects(near) && l.coords.count > 1 {
             // Only vertices whose Visvalingam area beats this zoom's pixel² (nested sets: zooming never reshapes a line).
             let px = 1 / (Double(scale) * pointsPerMetre(l.coords[0].lat)), cut = px * px
@@ -217,19 +205,17 @@ struct LinesContent: LayerContent {
             let width = (l.rough ? 2.0 : 3.0) * k / scale
             ctx.setLineDash(phase: 0, lengths: l.rough ? [4 / scale, 4 / scale] : [])
             let shown = l.importance.count == l.coords.count ? l.coords.indices.filter { l.importance[$0] >= cut } : Array(l.coords.indices)
-            if edged {
-                ctx.setStrokeColor(cgColor(Palette.text, dark: dark)); ctx.setLineWidth(width + 2 * k / scale)
-                ctx.addPath(renderer.curve(shown.map { l.coords[$0] })); ctx.strokePath()
-            }
             ctx.setLineWidth(width)
-            // Runs of one colour as one curve.
+            // Runs of one colour as one line, straight between kept points like the heat: a curve through them bulged
+            // off the road, by more than 10 m in 38 of 99 trips in a real backup (owner, 30 Nov).
             var a = 0
             for b in 1..<shown.count where b == shown.count - 1 || hex(l, shown[b]) != hex(l, shown[a]) {
                 ctx.setStrokeColor(cgColor(hex(l, shown[a]), dark: dark))
-                ctx.addPath(renderer.curve(shown[a...b].map { l.coords[$0] })); ctx.strokePath()
+                ctx.addPath(renderer.path(shown[a...b].map { l.coords[$0] })); ctx.strokePath()
                 a = b
             }
         }
+        if shadowed { ctx.endTransparencyLayer() }
         ctx.setLineDash(phase: 0, lengths: [])
     }
 }
@@ -279,8 +265,9 @@ struct HeatContent: LayerContent {
         let mid = MKMapPoint(x: rect.midX, y: rect.midY).coordinate.latitude
         let mpp = 1 / (Double(scale) * pointsPerMetre(mid))
         let thin = Swift.max(1 / 3, Swift.min(1, 1 - 0.47 * log10(Swift.max(mpp, 2) / 2)))
-        // Past region zoom (150 m per point) it grows again, gradually, so a whole country's heat stays visible (owner, 25 Nov).
-        let k = Swift.max(thin, Swift.min(1.2, sqrt(Swift.max(mpp, 150) / 150) / 3))
+        // Past region zoom (150 m per point) it grows again, gradually, so a whole country's heat stays visible (owner, 25 Nov),
+        // up to country zoom (~860 m per point) and no further: over all of Europe 1.2 was too big (owner, 30 Nov).
+        let k = Swift.max(thin, Swift.min(0.8, sqrt(Swift.max(mpp, 150) / 150) / 3))
         let width = CGFloat(Swift.max(2, 4 * k)), row = Self.row(sigma: 2.45 * k), gain = Self.gain(width: width, row: row)
         let w = Int((rect.width * px).rounded(.up)) + 2 * m, h = Int((rect.height * px).rounded(.up)) + 2 * m
         let ow = Swift.max(1, Int((rect.width * Double(scale)).rounded())), oh = Swift.max(1, Int((rect.height * Double(scale)).rounded()))

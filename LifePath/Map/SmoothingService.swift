@@ -1,6 +1,18 @@
 import BackgroundTasks
 import Core
 import Diary
+import Observation
+
+/// What the background work is doing to all your old trips, for the bar on the map; nil while it only handles new trips.
+@MainActor @Observable final class Processing {
+    static let shared = Processing()
+    var label: String?
+    var fraction = 0.0
+    /// Awaited, so updates land in order; the runs clear it whatever way they end.
+    nonisolated static func show(_ label: String?, _ fraction: Double = 0) async {
+        await MainActor.run { shared.label = label; shared.fraction = min(max(fraction, 0), 1) }
+    }
+}
 
 /// Smooths finished trips into the derived `smoothedPoint` cache. Only while the app is open or the phone is charging.
 enum SmoothingService {
@@ -55,8 +67,11 @@ enum SmoothingService {
         // A first build covers all history: read it a month at a time (empty stretches skipped), the open trip carried across edges.
         let end = Date().addingTimeInterval(-margin), month: TimeInterval = 30 * 86_400
         var after = min(smoothFrom, linesFrom).addingTimeInterval(-0.001), carry: [FilteredPoint] = []   // reads are `t > after`
+        // A rebuild of all history shows a bar: the share of time from the first point to now that is done.
+        let origin = try resmooth ? diary.points(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180, after: after, to: end, limit: 1).first?.t : nil
         while let first = try diary.points(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180, after: after, to: end, limit: 1).first {
             try Task.checkCancellation()
+            if let origin { await Processing.show("Redoing your old trips…", first.t.timeIntervalSince(origin) / max(1, end.timeIntervalSince(origin))) }
             let chunk = try diary.points(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180, after: after, to: min(end, first.t.addingTimeInterval(month)), limit: Int.max)
             try await process(Trips.split(chunk: chunk, carry: &carry))
             after = chunk[chunk.count - 1].t
@@ -72,8 +87,9 @@ enum SmoothingService {
         guard let diary = await MainActor.run(body: { ImportService.shared.merging ? nil : Recorder.shared.readDiary }) else { return }
         let detail: String, wroteLines: Bool
         do { let r = try await run(diary); detail = "trips=\(r.trips) points=\(r.points) lines=\(r.lines)"; wroteLines = r.lines > 0 }
-        catch is CancellationError { return }
+        catch is CancellationError { await Processing.show(nil); return }
         catch { detail = "failed"; wroteLines = false }
+        await Processing.show(nil)
         await MainActor.run {
             Recorder.shared.log("smooth", detail); Recorder.shared.flush()
             if wroteLines { NotificationCenter.default.post(name: linesChanged, object: nil) }   // the map reloads once if visible

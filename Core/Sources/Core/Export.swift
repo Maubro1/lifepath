@@ -2,7 +2,7 @@ import Foundation
 
 public enum ExportFormat: String, CaseIterable, Sendable { case gpx, geojson, kml }
 
-/// Trips as GPX, GeoJSON or KML text. Stored positions, rough fixes left out.
+/// Trips as GPX, GeoJSON or KML text: cleaned lines (`line`) where the map has them, else stored positions with rough fixes left out.
 public enum Export {
     /// Points in order, broken at every run of rough points (dropped); pieces under 2 points are dropped.
     public static func segments(_ trip: Trip) -> [[FilteredPoint]] {
@@ -51,6 +51,24 @@ public enum Export {
             s += "</gx:MultiTrack></Placemark>\n"
         }
         return s
+    }
+
+    /// A cleaned trip line as the map draws it (smoothed, on its streets and rails, 3 m detail). Its vertices carry no time of
+    /// their own (a vertex on a street has none), so the trip carries its start and end instead; nothing is invented between.
+    public static func line(_ l: TripLine, _ f: ExportFormat, first: Bool) -> String {
+        guard l.coords.count >= 2 else { return "" }
+        let name = time(l.start), end = time(l.end)
+        switch f {
+        case .gpx:
+            return "<trk><name>\(name)</name><desc>\(name) to \(end)</desc><trkseg>"
+                + l.coords.map { "<trkpt lat=\"\(num($0.lat))\" lon=\"\(num($0.lon))\"/>" }.joined() + "</trkseg></trk>\n"
+        case .geojson:
+            let coords = l.coords.map { "[\(num($0.lon)),\(num($0.lat))]" }.joined(separator: ",")
+            return (first ? "" : ",\n") + "{\"type\":\"Feature\",\"geometry\":{\"type\":\"LineString\",\"coordinates\":[\(coords)]},\"properties\":{\"start\":\"\(name)\",\"end\":\"\(end)\"}}"
+        case .kml:
+            return "<Placemark><name>\(name)</name><TimeSpan><begin>\(name)</begin><end>\(end)</end></TimeSpan><LineString><coordinates>"
+                + l.coords.map { "\(num($0.lon)),\(num($0.lat)),0" }.joined(separator: " ") + "</coordinates></LineString></Placemark>\n"
+        }
     }
 
     private static func num(_ v: Double) -> String { String(format: "%.7f", v) }

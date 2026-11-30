@@ -11,8 +11,9 @@ enum StreetService {
     static func run(_ diary: Diary) async {
         let detail: String
         do { detail = try await work(diary) }
-        catch is CancellationError { return }
+        catch is CancellationError { await Processing.show(nil); return }
         catch { detail = "failed" }
+        await Processing.show(nil)
         await MainActor.run { Recorder.shared.log("streets", detail); Recorder.shared.flush() }
     }
 
@@ -47,8 +48,11 @@ enum StreetService {
         defer { session?.finishTasksAndInvalidate() }
         var fetching = session != nil
 
-        trips: for line in try diary.tripLines(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180, from: from, to: .distantFuture) {
+        let lines = try diary.tripLines(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180, from: from, to: .distantFuture)
+        // Re-matching all history shows a bar (it can take a while when streets have to be downloaded); `run` clears it.
+        trips: for (index, line) in lines.enumerated() {
             try Task.checkCancellation()
+            if rematch { await Processing.show("Putting old trips on streets and rails…", Double(index) / Double(max(1, lines.count))) }
             // shortcut: a trip re-cut with a new start leaves its old matches as an unread cache row, upgrade if the diary grows from it
             guard let trip = try Trips.split(diary.points(from: line.start, to: line.end)).first(where: { $0.start == line.start }) else { continue }
             // Tiles along the path within the matcher's candidate radius, not the whole box: a long diagonal ride would need thousands.

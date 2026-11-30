@@ -24,6 +24,7 @@ public enum MotionEvent: Sendable {
     case spotCheckDue, spotCheckEnded
     case deepSleepChanged(Bool)             // effective deep sleep (manual setting OR thermal/low power/battery)
     case enteredPlace(PlaceShape?)          // the visible pin around the rest area, from the app on Settling; nil: none
+    case nearStation(Bool)                  // the newest precise fix lies within 250 m of a mapped train station (from the app)
 }
 
 public enum Command: Sendable, Equatable {
@@ -80,6 +81,7 @@ public struct MotionEngine: Sendable {
     private var roughSince: Date?             // every fix since then was rough
     private var struggle = false
     private var lastProbe = Date.distantPast
+    private var atStation = false             // near a train station, by the app's latest check
 
     /// A steps/walking wake is still being checked for a wander; the app keeps counting steps meanwhile.
     public var wandering: Bool { wanderFence != nil }
@@ -97,6 +99,7 @@ public struct MotionEngine: Sendable {
             return [.armGeofence(departure(f))]                // a fallback Still learns its place after arming
         }
         if case .walked(let m) = e { walked = m; return [] }
+        if case .nearStation(let on) = e { atStation = on; return [] }
         if case .activity(let a, let confident) = e, a.isVehicle || (confident && a != .unknown && a != .stationary) {
             inVehicle = a.isVehicle
         }
@@ -125,7 +128,7 @@ public struct MotionEngine: Sendable {
         case .wakeFix(let s, _) where (0...100).contains(s.hAcc):   // a vague fix must not pin the place
             lastKnown = Self.pin(s.lat, s.lon, s.hAcc); lastFixAt = now
             wanderOutside(s.lat, s.lon, s.hAcc)
-        case .steps, .wakeFix, .geofenceExit, .spotCheckDue, .spotCheckEnded, .deepSleepChanged, .enteredPlace, .walked: break
+        case .steps, .wakeFix, .geofenceExit, .spotCheckDue, .spotCheckEnded, .deepSleepChanged, .enteredPlace, .walked, .nearStation: break
         }
         return []
     }
@@ -206,6 +209,11 @@ public struct MotionEngine: Sendable {
         place == nil && stopStart.map { now.timeIntervalSince($0) < 900 } == true
     }
 
+    /// At a train station recording goes on instead of resting, however long the wait, so the ride is recorded from the platform
+    /// and the trip split puts it on its own (owner, 30 Nov: "when my location is at or near a train station, don't stop tracking",
+    /// "indefinitely"). Not on one of your pins: a home beside a station would keep GPS on all night.
+    private func waitingForTrain(_ now: Date) -> Bool { atStation && place == nil }
+
     /// Still points sit on the pin at a known place.
     private func stillPoint(_ f: Fence, _ now: Date) -> FilteredPoint {
         (place.map { Fence(lat: $0.pin.lat, lon: $0.pin.lon, radius: f.radius) } ?? f).stillPoint(at: now)
@@ -263,7 +271,7 @@ public struct MotionEngine: Sendable {
     /// Still once the window is proven by fixes (the oldest inside, so a walk-in is never tolerated) and the outlier
     /// tolerance holds, so one multipath outlier does not restart the clock.
     private mutating func settleCheck(_ now: Date) -> [Command] {
-        guard state == .settling, let f = fence, !(wanderFence != nil && walking(now)) else { return [] }   // a resumed walk is no stop
+        guard state == .settling, let f = fence, !(wanderFence != nil && walking(now)), !waitingForTrain(now) else { return [] }   // a resumed walk is no stop
         let window: TimeInterval = lastVehicle.map { now.timeIntervalSince($0) <= 600 } == true ? 360 : 120
         guard let oldest = windowFixes(now).first, oldest.t <= now.addingTimeInterval(-window),
               f.contains(oldest), tolerates(f, now) else { return [] }
@@ -276,7 +284,7 @@ public struct MotionEngine: Sendable {
         let settled = settleCheck(now)
         if !settled.isEmpty { return settled }
         func quiet(_ d: Date?, _ limit: TimeInterval) -> Bool { d.map { now.timeIntervalSince($0) >= limit } ?? true }
-        guard quiet(quietSince, needFixAfterWake ? 120 : 300), quiet(lastConfidentVehicle, 300) else { return [] }
+        guard quiet(quietSince, needFixAfterWake ? 120 : 300), quiet(lastConfidentVehicle, 300), !waitingForTrain(now) else { return [] }
         // The settling fence trails behind a walking arrival; pin to the last known position when it lies outside.
         var pinned = fence
         if let k = lastKnown, pinned.map({ Geo.distance(k.lat, k.lon, $0.lat, $0.lon) > $0.radius }) ?? true { pinned = k }
@@ -352,7 +360,7 @@ public struct MotionEngine: Sendable {
                 return wake("keepalive", now, wander: true)
             }
             return (confirm(s, now) ?? []) + stillPointIfDue(now)
-        case .fix, .deepSleepChanged, .enteredPlace, .walked, .roughFix:
+        case .fix, .deepSleepChanged, .enteredPlace, .walked, .roughFix, .nearStation:
             return []
         }
     }

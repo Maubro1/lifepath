@@ -1,6 +1,6 @@
 # Project state
 
-Last updated: 2026-11-23 (update this line and the sections below whenever the handoff is refreshed).
+Last updated: 2026-11-30 (update this line and the sections below whenever the handoff is refreshed).
 
 ## Released (installable from GitHub Releases, all pre-releases)
 
@@ -10,6 +10,7 @@ Last updated: 2026-11-23 (update this line and the sections below whenever the h
 | v0.1.0-preview.1 / .2 | Stage 1: the recorder. IMM Kalman filter with Doppler, motion engine (moving/settling/still, wander backoff, fidget-proof wakes, tunnels, indoor fallback), deep-sleep automatic mix (thermal fair only counts off the charger), diary, status box, health report, onboarding, SideStore reminder. |
 | v0.2.0-preview.1 | Stage 2a: map tab (lines by date or speed, time filters, satellite, heat map, rest dots, locate-me), offline RTS trip smoothing (open or charging only). |
 | v0.2.1-preview.1 | Life-long map: per-trip level-of-detail line cache; every trip shown at every zoom; chunked reads instead of any cap; heat and rest dots from all points. |
+| v0.9.24-preview.1 | Train rides: recording goes on at mapped train stations (not at pins) however long the wait; `Trips.rides` cuts a run into walk / ride / walk by speed (>40 km/h for 2+ min, cut at the last walking-pace point before and the first after; a walk is cut off only if it goes 150 m at under 25 km/h top). Cache v8 + modes v6 redo all history with a progress bar on the map. Street lines straight between points (the Catmull-Rom curve bulged >10 m off the road in 38 of 99 trips) with a soft drop shadow instead of the outline. Export writes the cleaned lines (trip start/end times only, no invented point times). Heat growth capped at country zoom (0.8). Custom range and export dates limited to first recording..today. |
 | v0.9.23-preview.1 | Heat lines grow again past region zoom (from 150 m per point, square-root curve, up to 1.2x street width), so a country view stays visible. |
 | v0.9.22-preview.1 | Heat blur is one Gaussian whose width follows the zoom smoothly (no step from three passes to one). Lines left as they are: smooth widths during a pinch would need MapKit's built-in renderers (vectors since iOS 13, per WWDC19 236), giving up the custom renderer's stable, flicker-free, per-segment-coloured lines for an undocumented gain; owner said to leave it if it can't be done reliably. |
 | v0.9.21-preview.1 | Heat map thinner zoomed out: stroke width 4 to 2 buffer px and three blurs to one as you zoom out (same zoom curve as the lines), place glows shrink with it, counts kept true by a matching gain. |
@@ -46,13 +47,13 @@ Last updated: 2026-11-23 (update this line and the sections below whenever the h
 
 The owner runs these on their iPhone and reports that recording works well.
 
-## Now: v0.9.23-preview.1 released (owner said release without waiting for screenshots; fix and re-release if the checks find issues)
+## Now: v0.9.24-preview.1 released (owner said release without waiting for screenshots; fix and re-release if the checks find issues)
 
 Accuracy round 1 and the top-speed filter shipped. Next from the report, in its order: measure first (the health report now gives iOS's speed/direction accuracy and the walks' offset from their street with a fade time; feed the measured fade time into `Drift.phone`), then the `.fitness` vs `.other` walk experiment (needs the owner's test walks), walker-tuned map matching (beta by spacing, off-network option), drift states in the smoother. Speed filter follow-ups: per stretch instead of per trip (a walk to the station currently counts with the train), and speed pedelecs (32-45 km/h) straddle the 40 km/h line. Known: km during a signal gap are not counted in the day's distance.
 
-## In progress (2026-11-25): heat map check at several zoom levels on real data
+## Done (2026-11-30): heat map check at several zoom levels on real data (scratchpad heat_render.py / heat_cap.py); the Europe view was too big, fixed in v0.9.24.
 
-Owner asked for screenshots of the heat map at various zoom levels using their backup. Never via CI (screens branch is public). Plan: a local Python recreation of HeatContent (Layers.swift: stroke width 4*k buffer px at half resolution, one Gaussian with sigma 2.45*k, k = max(thin, min(1.2, sqrt(max(mpp,150)/150)/3)) with thin = clamp(1-0.47*log10(mpp/2), 1/3, 1); count = density/pass * gain; colours via Core/Sources/Core/HeatRamp.swift, full heat at 40 passes) fed with the trip lines from the owner's backup (scratchpad c74f3db1.../data/diary2.sqlite, tripLine coords = little-endian float64 triples lat, lon, speed), rendered at street, city, region and country zoom on a plain background; images stay in the scratchpad, sent only to the owner with SendUserFile. v0.9.23 (heat grows past 150 m/pt) is building.
+Background: owner asked for screenshots of the heat map at various zoom levels using their backup. Never via CI (screens branch is public). Plan: a local Python recreation of HeatContent (Layers.swift: stroke width 4*k buffer px at half resolution, one Gaussian with sigma 2.45*k, k = max(thin, min(1.2, sqrt(max(mpp,150)/150)/3)) with thin = clamp(1-0.47*log10(mpp/2), 1/3, 1); count = density/pass * gain; colours via Core/Sources/Core/HeatRamp.swift, full heat at 40 passes) fed with the trip lines from the owner's backup (scratchpad c74f3db1.../data/diary2.sqlite, tripLine coords = little-endian float64 triples lat, lon, speed), rendered at street, city, region and country zoom on a plain background; images stay in the scratchpad, sent only to the owner with SendUserFile. v0.9.23 (heat grows past 150 m/pt) is building.
 
 ## Next after the usage reset (owner, 2026-11-24 evening), in this order
 

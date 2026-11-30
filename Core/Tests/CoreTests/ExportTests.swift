@@ -77,6 +77,25 @@ final class ExportTests: XCTestCase {
         XCTAssertEqual(times.map { $0.count }, coords.map { $0.count })
     }
 
+    func testCleanLineInEveryFormat() throws {
+        let l = TripLine(start: Date(timeIntervalSince1970: 1_700_000_000), end: Date(timeIntervalSince1970: 1_700_000_600),
+                         minLat: 50, maxLat: 50.002, minLon: 4, maxLon: 4.002, distance: 300,
+                         coords: [(50, 4, 1), (50.001, 4.001, 1), (50.002, 4.002, 1)])
+        let gpx = parse(Export.head(.gpx) + Export.line(l, .gpx, first: true) + Export.tail(.gpx))
+        XCTAssertEqual(gpx.counts["trkpt"], 3)
+        XCTAssertNil(gpx.counts["time"])   // no invented point times
+        XCTAssertEqual(Double(try XCTUnwrap(gpx.firstAttrs?["lat"]))!, 50, accuracy: 1e-7)
+        let kml = parse(Export.head(.kml) + Export.line(l, .kml, first: true) + Export.tail(.kml))
+        XCTAssertEqual(kml.firstText["coordinates"]?.split(separator: " ").count, 3)
+        let json = Export.head(.geojson) + Export.line(l, .geojson, first: true) + Export.line(l, .geojson, first: false) + Export.tail(.geojson)
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        let feats = try XCTUnwrap(root["features"] as? [[String: Any]])
+        XCTAssertEqual(feats.count, 2)
+        let coords = try XCTUnwrap((feats[0]["geometry"] as? [String: Any])?["coordinates"] as? [[Double]])
+        XCTAssertEqual(coords[2], [4.002, 50.002])
+        XCTAssertEqual(Export.line(TripLine(start: l.start, end: l.end, minLat: 0, maxLat: 0, minLon: 0, maxLon: 0, distance: 0, coords: [(50, 4, 1)]), .gpx, first: true), "")
+    }
+
     func testKMLParsesWhenMatchesCoord() {
         let a = trip("mmrmm")
         let c = parse(Export.head(.kml) + Export.trip(a, .kml, first: true) + Export.tail(.kml))

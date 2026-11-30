@@ -101,6 +101,23 @@ final class MotionEngineTests: XCTestCase {
         XCTAssertEqual(with.stateLogs, base.stateLogs, "the tolerated outlier churned the state log")
     }
 
+    /// Waiting on a platform keeps recording however long it takes, with fixes or without (a station hall).
+    func testStationWaitKeepsRecording() throws {
+        var e = MotionEngine(deepSleep: false)
+        send(&e, .nearStation(true), 0)
+        var rng = SeededRandom(seed: 11)
+        let stand = (121...2000).map { standing(TimeInterval($0), east: 168, rng: &rng) }
+        XCTAssertNil(feed(&e, route(to: 168, speed: 1.4, seed: 1) + stand).stillAt)
+        var hall = MotionEngine(deepSleep: false)
+        send(&hall, .nearStation(true), 0)
+        XCTAssertNil(feed(&hall, route(to: 168, speed: 1.4, seed: 1)).stillAt)
+        XCTAssertNil(tickUntilStill(&hall, from: 150, through: 2400).stillAt)
+        // Away from the station again: the usual 2 min.
+        var away = MotionEngine(deepSleep: false)
+        send(&away, .nearStation(true), 0); send(&away, .nearStation(false), 60)
+        XCTAssertNotNil(walkThenStand(&away).stillAt)
+    }
+
     func testRedLightNotStop() {
         var e = MotionEngine(deepSleep: false)
         var rng = SeededRandom(seed: 12)

@@ -359,6 +359,7 @@ struct MapScreen: View {
     private var visible: Bool { onScreen && scenePhase == .active }
 
     @State private var panelHeight: CGFloat = 0
+    @State private var firstDay = Date.distantPast   // the first recorded day, read when the custom range opens
 
     var body: some View {
         ZStack {   // the map alone runs full screen; the controls on this stack keep to the safe area
@@ -441,6 +442,18 @@ struct MapScreen: View {
     /// Bottom: Streets or Fog, the period of your lines, and today in one line.
     private var bottom: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let label = Processing.shared.label {   // old trips being redone: a bar until it is finished
+                ProgressView(value: Processing.shared.fraction) {
+                    HStack {
+                        Text(label)
+                        Spacer(minLength: 8)
+                        Text(Processing.shared.fraction.formatted(.percent.precision(.fractionLength(0)))).monospacedDigit()
+                    }
+                    .font(.footnote).foregroundStyle(Color.muted)
+                }
+                .tint(Color.satsuma)
+                .accessibilityElement(children: .combine)
+            }
             Picker("Map", selection: $mode) {
                 ForEach(MapMode.allCases, id: \.self) { m in Label(m.rawValue, systemImage: m.symbol).tag(m) }
             }
@@ -480,11 +493,15 @@ struct MapScreen: View {
 
     private var dates: some View {
         NavigationStack {
-            Form {
-                DatePicker("From", selection: $loader.options.customFrom, displayedComponents: .date)
+            Form {   // only days you have recorded: from the first recording up to today
+                DatePicker("From", selection: $loader.options.customFrom, in: firstDay...Date(), displayedComponents: .date)
                     .accessibilityLabel("From date")
-                DatePicker("To", selection: $loader.options.customTo, displayedComponents: .date)
+                DatePicker("To", selection: $loader.options.customTo, in: min(max(firstDay, loader.options.customFrom), Date())...Date(), displayedComponents: .date)
                     .accessibilityLabel("To date")
+            }
+            .task {
+                let first = Recorder.shared.readDiary.flatMap { try? $0.firstPointTime() } ?? Date()
+                firstDay = Calendar.current.startOfDay(for: min(first, Date()))
             }
             .navigationTitle("Custom range")
             .toolbar { Button("Done") { choosingDates = false }.accessibilityLabel("Done choosing dates") }

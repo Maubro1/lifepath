@@ -95,7 +95,7 @@ struct TrackMapView: UIViewRepresentable {
         c.shownDark = dark
         c.fogRenderer.set(mode == .fog ? FogContent(data.fog, fills: data.fogFills, dark: dark) : nil)
         c.heatRenderer.set(mode == .heat ? HeatContent(data.heatLines, places: data.heatPlaces, max: data.heatMax, dark: dark) : nil)
-        c.linesRenderer.set(mode == .streets ? LinesContent(data.lines, colour: colour, edged: true, dark: dark) : nil)
+        c.linesRenderer.set(mode == .streets ? LinesContent(data.lines, colour: colour, shadowed: true, dark: dark) : nil)
         // Overlays are keyed: unchanged ones stay on the map, new ones are added before stale ones go, so nothing blinks.
         var wanted: [(key: String, level: MKOverlayLevel, make: () -> MKOverlay)] = []
         for (id, cells) in data.outlines {
