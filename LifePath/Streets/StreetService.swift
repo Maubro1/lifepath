@@ -5,7 +5,15 @@ import Foundation
 /// Fetches OpenStreetMap ways around smoothed trips and matches each trip to them. Runs at the end of each smoothing run,
 /// so only while the app is open or the phone is charging.
 enum StreetService {
-    private static let endpoint = URL(string: "https://overpass-api.de/api/interpreter")!
+    /// Free public servers with the same OpenStreetMap data. The main one is often "at capacity" (owner's phone, 30 Nov: every
+    /// download refused for days), so each request tries them in turn, starting with the last one that answered. Order from a test
+    /// on 30 Nov: the main one refuses in under a second when full, mail.ru answered a tile in 12 s, the other two timed out.
+    private static let endpoints = [
+        "https://overpass-api.de/api/interpreter",
+        "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter",
+    ].compactMap(URL.init(string:))
     private struct Remark: Decodable { var remark: String? }   // Overpass reports a server timeout as a remark beside partial data
 
     static func run(_ diary: Diary) async {
@@ -49,7 +57,7 @@ enum StreetService {
             : diary.meta("streetsUntil").flatMap(TimeInterval.init).map { Date(timeIntervalSince1970: $0) } ?? .distantPast
         var backoff = try diary.meta("streetsBackoff").flatMap(TimeInterval.init) ?? 0
         var retryAt = try diary.meta("streetsRetryAt").flatMap(TimeInterval.init) ?? 0
-        var tiles = 0, matched = 0, modeCount = 0, unsure = 0, waiting = false, borders = true
+        var tiles = 0, matched = 0, modeCount = 0, unsure = 0, waiting = false, borders = true, failures = 0
         var asked = Set<String>()   // ride ends already asked for routes in this run
         let session = download ? makeSession(cellular: cellular) : nil
         defer { session?.finishTasksAndInvalidate() }
@@ -81,13 +89,16 @@ enum StreetService {
                     if let e = error as? URLError, [URLError.Code.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed].contains(e.code) {
                         waiting = true; fetching = false; break
                     }
-                    // Any failure waits, remembered across launches: 60 s, doubling to 30 min.
+                    // Every server failed this piece: skip it for now (this trip is redone next run, so it is fetched again then) and
+                    // go on with the rest, so one piece never holds back later trips. Three such pieces in a run: the servers are
+                    // struggling, so downloads pause, remembered across launches: 60 s, doubling to 30 min.
+                    waiting = true; failures += 1
+                    guard failures >= 3 else { continue }
                     backoff = min(max(60, backoff * 2), 1800)
                     retryAt = Date().timeIntervalSince1970 + backoff
                     try diary.setMeta("streetsBackoff", String(backoff))
                     try diary.setMeta("streetsRetryAt", String(retryAt))
-                    // shortcut: a tile that always fails (too dense for 60 s) holds back every later trip, upgrade to skipping it after a few tries if the log shows it
-                    waiting = true; fetching = false; break
+                    fetching = false; break
                 }
                 try diary.saveTile(tile, ways: fetched.ways, stops: fetched.stops, version: OSM.version)
                 tiles += 1
@@ -270,7 +281,26 @@ enum StreetService {
         return try index.areas + OSM.parseAreas(await post(OSM.areaGeometryQuery(ids: needed), session)).areas
     }
 
+    /// One query, tried on each server in turn from the last one that answered; the phone's own lack of network ends it at once.
     private static func post(_ query: String, _ session: URLSession) async throws -> Data {
+        let first = UserDefaults.standard.integer(forKey: "overpassServer") % endpoints.count
+        var failure: Error = URLError(.badServerResponse)
+        for k in endpoints.indices {
+            let i = (first + k) % endpoints.count
+            do {
+                let data = try await post(query, to: endpoints[i], session)
+                if i != first { UserDefaults.standard.set(i, forKey: "overpassServer") }
+                return data
+            } catch {
+                if Task.isCancelled { throw CancellationError() }
+                if let e = error as? URLError, [URLError.Code.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed].contains(e.code) { throw e }
+                failure = error
+            }
+        }
+        throw failure
+    }
+
+    private static func post(_ query: String, to endpoint: URL, _ session: URLSession) async throws -> Data {
         var allowed = CharacterSet.alphanumerics; allowed.insert(charactersIn: "-._~")
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"   // the rectangle travels in the body, not the URL
