@@ -32,12 +32,73 @@ final class TripsTests: XCTestCase {
     /// A clock set by hand made LifePath fill in rests during rides: a rest you drove through never cuts the trip.
     func testARestInTheMiddleOfADriveIsIgnored() {
         func drive(_ speed: Double) -> [FilteredPoint] {
-            var p = (0..<20).map { i in var q = pt(i, dt: Double(i), dLat: Double(i) * 0.0001); q.speed = speed; return q }
+            var p = (0..<20).map { i in var q = pt(i, dt: Double(i), dLat: 0.001 + Double(i - 10) * 0.00001 * speed); q.speed = speed; return q }
             p.insert(pt(0, dt: 10.3, dLat: 0.001, kind: .still), at: 11)
             return p
         }
         XCTAssertEqual(Trips.split(drive(11)).count, 1)
         XCTAssertEqual(Trips.split(drive(0.5)).count, 2)   // slow on both sides: a real stop
+    }
+
+    /// The same rest, moved onto the fix before it by `RestCheck`, with no speed known: you went on, so it cuts nothing; a real stop does.
+    func testARestMovedOntoARideIsIgnored() {
+        func ride(_ step: Double) -> [FilteredPoint] {
+            var p = (0..<60).map { i in var q = pt(i, dt: Double(i) * 2, dLat: Double(i) * step); q.speed = -1; return q }
+            var rest = p[30]; rest.t += 1; rest.kind = .still
+            p.insert(rest, at: 31)
+            return p
+        }
+        XCTAssertEqual(Trips.split(ride(0.0001)).count, 1)
+        XCTAssertEqual(Trips.split(ride(0.00001)).count, 2)   // 1 m every 2 s: hardly moving
+    }
+
+    /// Standing beside the car, GPS out, back 200 m on for a few seconds before the drive: the gap is the drive's, not a walk of its own.
+    /// A walk to the car stays a walk, up to the gap.
+    func testGapBeforeADriveBelongsToTheDrive() throws {
+        func leave(_ walk: Double) -> [FilteredPoint] {
+            var p = legs([(300, walk), (20, 0), (600, 20)])
+            for i in p.indices where i >= 30 { p[i].t += 200; p[i].lat += 0.0018; p[i].rawLat = p[i].lat }
+            return p
+        }
+        XCTAssertEqual(Trips.split(leave(0)).count, 1)
+        let p = leave(1.4), trips = Trips.split(p)
+        XCTAssertEqual(trips.map(\.start), [p[0].t, p[29].t])
+        XCTAssertEqual(Trips.split(trips[1].points), [trips[1]])   // read on its own, the same trip
+    }
+
+    /// A train stops at 9000 m, GPS runs on past the platform and slides back at 5 m/s while it reports standing: no point past the platform is
+    /// left, in one read or in pieces, and the walk after it starts there. Walking on at a walk's speed, or getting off farther on, stays.
+    func testGPSRunningPastTheStationIsLeftOut() {
+        func arrive(back: Double, speed: Double) -> [FilteredPoint] {
+            var p: [FilteredPoint] = [], t = 0.0
+            func add(_ m: Double, _ v: Double) { p.append(at(t, 52 + m / 111_195, 5)); p[p.count - 1].speed = v }
+            for i in 0..<306 { add(Double(i) * 30, 30); t += 1 }   // to 9150 m: 9000 is the platform
+            for i in 0..<30 { add(9180 - back * Double(i), speed); t += 1 }
+            for i in 0..<300 { add(9180 - back * 30 - 1.4 * Double(i), 1.4); t += 1 }
+            return p
+        }
+        let north = { (trips: [Trip]) -> Double in (trips.flatMap(\.points).map(\.lat).max()! - 52) * 111_195 }
+        let p = arrive(back: 6, speed: 0.5), whole = Trips.split(p)
+        XCTAssertLessThan(north(whole), 9035)
+        XCTAssertEqual(whole.count, 2)
+        for size in [50, 311, 317, 330] {
+            var carry: [FilteredPoint] = [], got: [Trip] = []
+            for start in stride(from: 0, to: p.count, by: size) { got += Trips.split(chunk: Array(p[start..<min(p.count, start + size)]), carry: &carry) }
+            XCTAssertEqual(got + Trips.split(carry), whole, "chunk size \(size)")
+        }
+        XCTAssertEqual(north(Trips.split(arrive(back: 1.4, speed: 1.4))), 9180, accuracy: 1)
+        XCTAssertEqual(north(Trips.split(arrive(back: -1.4, speed: 1.4))), 9180 + 1.4 * 30, accuracy: 30)
+    }
+
+    /// GPS wakes 90 m off and slides back to the rest you never left: no trip. A walk that then follows starts at the rest.
+    func testGPSWakingBesideARestIsNoTrip() {
+        var rest = at(0, 52, 5, kind: .still, hAcc: 20)
+        let wake = (0..<12).map { i -> FilteredPoint in var q = at(60 + Double(i) * 2, 52 + max(0, 90 - Double(i) * 10) / 111_195, 5); q.speed = i < 3 ? -1 : 0.3; return q }
+        var end = rest; end.t = Date(timeIntervalSince1970: 200)
+        XCTAssertTrue(Trips.split([rest] + wake + [end]).isEmpty)
+        let walk = (0..<30).map { at(90 + Double($0) * 10, 52 - Double($0) * 14 / 111_195, 5) }
+        rest.t = Date(timeIntervalSince1970: 10)
+        XCTAssertLessThan(Trips.split([rest] + wake + walk)[0].points.map(\.lat).max()!, 52 + 25 / 111_195)
     }
 
     func testGapSplitsTrip() {

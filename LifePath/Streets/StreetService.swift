@@ -249,12 +249,16 @@ enum StreetService {
                 }
                 if try diary.meta(asked(p, q)) == nil { complete = false }
             }
-            guard let a = piece.first?.t, let z = piece.last?.t, let m else { continue }
+            guard !piece.isEmpty, let m else { continue }
             modes[k].mode = m.route.mode
             modes[k].confidence = max(modes[k].confidence, 0.9)
-            matches.removeAll { $0.start <= z && $0.end >= a }
-            matches.append(Transit.stretch(m.route, from: m.from, to: m.to, start: a, end: z))
+            let a = modes[k].start, z = modes[k].end
+            let s = Transit.placed(Transit.stretch(m.route, from: m.from, to: m.to, start: a, end: z), on: m.route, &modes, k, trip.points,
+                                   before: around.last { $0.t < a && $0.kind != .rough }, after: around.first { $0.t > z && $0.kind != .rough })
+            matches.removeAll { $0.start <= s.end && $0.end >= s.start }
+            matches.append(s)
         }
+        modes.removeAll { $0.end < $0.start }
         for w in try diary.ways(ids: matches.map(\.wayId).filter { $0 < 0 }) { byId[w.id] = w }
         try Task.checkCancellation()   // the days recount and the linking below must follow every saved match
         // Before the trip counts as done: a run stopped before `finish` leaves its rides to the next one.
@@ -360,13 +364,19 @@ enum StreetService {
                 let trip = owner[shares[0].piece].trip
                 var modes = try diary.modes(tripStart: start), matches = try diary.matches(tripStart: start)
                 for share in shares {
-                    let s = share.stretch
-                    matches.removeAll { $0.start <= s.end && $0.end >= s.start }
-                    matches.append(s)
+                    var s = share.stretch
                     if let k = modes.firstIndex(where: { $0.seq == owner[share.piece].seq }) {
                         modes[k].mode = share.mode; modes[k].confidence = max(modes[k].confidence, 0.9)
+                        if let r = routes.first(where: { $0.id == -s.wayId }) {   // only the ends of the whole ride: its pieces follow on each other
+                            let first = !linked.contains { $0.piece == share.piece - 1 && $0.stretch.wayId == s.wayId && $0.stretch.toM == s.fromM }
+                            let last = !linked.contains { $0.piece == share.piece + 1 && $0.stretch.wayId == s.wayId && $0.stretch.fromM == s.toM }
+                            s = Transit.placed(s, on: r, &modes, k, trip.points, before: first ? run[share.piece].lead : nil, after: last ? run[share.piece].tail : nil)
+                        }
                     }
+                    matches.removeAll { $0.start <= s.end && $0.end >= s.start }
+                    matches.append(s)
                 }
+                modes.removeAll { $0.end < $0.start }
                 try diary.saveMatches(tripStart: start, matches, modes: modes, hits: Set(hits!.filter { $0.tripStart == start }.map(\.hit)))
                 let ways = Dictionary(try diary.ways(ids: matches.map(\.wayId)).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
                 let smooth = Dictionary(try diary.smoothed(from: trip.start, to: trip.end).map { ($0.t, (lat: $0.lat, lon: $0.lon)) },

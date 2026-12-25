@@ -16,10 +16,16 @@ public enum Trips {
     /// Pottering is no trip: a run between two rests at the same spot (at most 30 min after the first) that never leaves it,
     /// within max(50 m, the rest's radius + 30 m), is dropped. In the owner's history that was 129 of 224 "trips": wake-ups
     /// at home at night and wandering inside a shop.
-    /// A train ride inside a run becomes a trip of its own (see `rides`).
+    /// GPS running past a stop and sliding back is no movement (see `settled`). A train ride inside a run becomes a trip of its own (see `rides`).
     public static func split(_ points: [FilteredPoint], maxGap: TimeInterval = 600, maxJump: Double = 500) -> [Trip] {
+        let (done, open, _) = cut(points, maxGap: maxGap, maxJump: maxJump)
+        return done + open
+    }
+
+    /// The finished trips, those of the run still open at the end, and where that run starts in `points`.
+    private static func cut(_ points: [FilteredPoint], maxGap: TimeInterval, maxJump: Double) -> (done: [Trip], open: [Trip], from: Int) {
         var trips: [Trip] = []
-        var run: [FilteredPoint] = []
+        var run: [FilteredPoint] = [], from = points.count
         var rest: FilteredPoint?   // the last still point
         func flush() {
             defer { run = [] }
@@ -31,6 +37,7 @@ public enum Trips {
             if p.kind == .moving, p.hAcc > coarse { p.kind = .rough }   // battery saving stored kilometre-wide fixes as moving (30 Nov: one train ride became four trips)
             guard p.kind != .still else {
                 defer { rest = p }
+                run = settled(run, after: rest)
                 if let a = rest, let first = run.first, first.t.timeIntervalSince(a.t) <= 1800 {
                     let r = max(50, a.hAcc + 30)
                     if Geo.distance(a.lat, a.lon, p.lat, p.lon) <= r, run.allSatisfy({ Geo.distance(a.lat, a.lon, $0.lat, $0.lon) <= r }) {
@@ -54,46 +61,77 @@ public enum Trips {
             if let last = run.last,
                p.t.timeIntervalSince(last.t) > maxGap
                 || (p.kind == .moving && last.kind == .moving && Geo.distance(last.lat, last.lon, p.lat, p.lon) > maxJump) {
+                run = settled(run, after: rest)
                 flush()
             }
+            if run.isEmpty { from = i }
             run.append(p)
         }
+        if run.isEmpty { from = points.count }
+        let done = trips
+        trips = []; run = settled(run, after: rest)
         flush()
-        return trips
+        return (done, trips, from)
+    }
+
+    /// The run without GPS settling. Under a station roof GPS can run on after the train stopped, then slide back within a
+    /// minute; and GPS that just woke starts beside where you are and slides there. What tells: up to a minute at reported speeds
+    /// under 2 m/s, yet moving faster than any walk (3 m/s and 30 m of doubt), back to where you were less than a minute before, or to the
+    /// rest before the run. Everything between is left out. Accuracy says nothing here: those fixes report 7 to 20 m.
+    static func settled(_ run: [FilteredPoint], after rest: FilteredPoint?) -> [FilteredPoint] {
+        func far(_ a: FilteredPoint, _ b: FilteredPoint) -> Double { Geo.distance(a.lat, a.lon, b.lat, b.lon) }
+        let good = run.indices.filter { run[$0].kind == .moving && run[$0].hAcc <= 50 }
+        var gone = Set<Int>(), n = 0   // n: position in `good`
+        while n < good.count {
+            let a = run[good[n]]
+            var known = 0, last: Int?
+            for m in good.indices[(n + 1)...] {
+                let b = run[good[m]], dt = b.t.timeIntervalSince(a.t)
+                if dt > 60 || b.speed >= 2 { break }
+                if b.speed >= 0 { known += 1 }
+                if known >= 3, far(a, b) > 3 * dt + 30 { last = m }
+            }
+            guard let last else { n += 1; continue }
+            let b = run[good[last]], near = far(a, b) / 3
+            let before = good[..<n].filter { a.t.timeIntervalSince(run[$0].t) <= 60 }.min { far(run[$0], b) < far(run[$1], b) }
+            if let k = before, far(run[k], b) <= near { gone.formUnion((k + 1)..<good[last]) }
+            else if let rest, rest.hAcc <= 50, a.t.timeIntervalSince(run[0].t) <= 60, far(rest, b) <= near { gone.formUnion(0..<good[last]) }
+            else { n += 1; continue }
+            n = last
+        }
+        return gone.isEmpty ? run : run.indices.filter { !gone.contains($0) }.map { run[$0] }
     }
 
     /// A rest that the fixes within 10 s on both sides contradict: you moved faster than 3 m/s, or were over 100 m away. A phone clock
-    /// set by hand can fill in a rest every 5 min, right through later rides.
+    /// set by hand can fill in a rest every 5 min, right through later rides. `RestCheck` may have moved such a rest onto the fix before
+    /// it: then what tells is that you went on, over 50 m within a minute on both sides and over 100 m in all.
     // shortcut: a rest at the very edge of a read chunk has no neighbour to judge it by and still cuts; upgrade if one ever shows
     static func contradicted(_ p: [FilteredPoint], _ i: Int) -> Bool {
         guard p[i].kind == .still, i > 0, i + 1 < p.count else { return false }
         let a = p[i - 1], b = p[i + 1], s = p[i]
         guard a.kind == .moving, b.kind == .moving, s.t.timeIntervalSince(a.t) <= 10, b.t.timeIntervalSince(s.t) <= 10 else { return false }
         func away(_ q: FilteredPoint) -> Bool { q.hAcc <= 50 && Geo.distance(q.lat, q.lon, s.lat, s.lon) > 100 + s.hAcc + q.hAcc }
-        return (a.speed > 3 && b.speed > 3) || (away(a) && away(b))
+        if (a.speed > 3 && b.speed > 3) || (away(a) && away(b)) { return true }
+        /// The farthest precise fix from `q` within a minute, up to the next rest.
+        func onward(_ q: FilteredPoint, _ side: some Sequence<FilteredPoint>) -> FilteredPoint? {
+            side.prefix { $0.kind != .still && abs($0.t.timeIntervalSince(s.t)) <= 60 }.filter { $0.kind == .moving && $0.hAcc <= 50 }
+                .max { Geo.distance($0.lat, $0.lon, q.lat, q.lon) < Geo.distance($1.lat, $1.lon, q.lat, q.lon) }
+        }
+        guard let u = onward(a, p[..<i].lazy.reversed()), let v = onward(b, p[(i + 1)...].lazy) else { return false }
+        return Geo.distance(u.lat, u.lon, a.lat, a.lon) > 50 && Geo.distance(v.lat, v.lon, b.lat, b.lon) > 50 && Geo.distance(u.lat, u.lon, v.lat, v.lon) > 100
     }
 
     /// `split` over time-ordered chunks: trips that may run on past the chunk stay in `carry` for the next call; `split(carry)` finishes.
     public static func split(chunk: [FilteredPoint], carry: inout [FilteredPoint], maxGap: TimeInterval = 600, maxJump: Double = 500) -> [Trip] {
         let all = carry + chunk
-        var trips = split(all, maxGap: maxGap, maxJump: maxJump)
+        let (done, open, from) = cut(all, maxGap: maxGap, maxJump: maxJump)
         carry = []
-        guard let last = all.last else { return trips }
-        guard last.kind != .still else { carry = [last]; return trips }   // the next chunk starts after this rest
+        guard let last = all.last else { return done }
+        guard last.kind != .still else { carry = [last]; return done + open }   // the next chunk starts after this rest
         // The open run starts fresh after a flush, so re-splitting it with the next chunk gives the same trips as one pass;
         // the rest before it travels along, so pottering is judged the same way.
-        func before(_ t: Date) -> [FilteredPoint] {   // the last still point ahead of the run in reading order
-            guard let i = all.lastIndex(where: { $0.t == t && $0.kind != .still }) else { return [] }
-            return all[..<i].last { $0.kind == .still }.map { [$0] } ?? []
-        }
-        // The open run may have been cut into rides: its pieces share their boundary points, and the whole run is carried.
-        if let open = trips.last, open.end == last.t {
-            var k = trips.count - 1
-            while k > 0, trips[k - 1].end == trips[k].start { k -= 1 }
-            carry = before(trips[k].start) + trips[k].points + trips[(k + 1)...].flatMap { $0.points.dropFirst() }
-            trips.removeSubrange(k...)
-        } else { carry = before(last.t) + [last] }
-        return trips
+        carry = (all[..<from].last { $0.kind == .still }.map { [$0] } ?? []) + all[from...]
+        return done
     }
 
     static func trip(_ run: [FilteredPoint]) -> Trip {
@@ -139,7 +177,9 @@ public enum Trips {
             let a = g.first { !slow($0) } ?? g[0], b = g.last { !slow($0) } ?? g[g.count - 1]
             let e = ((b + 1)..<p.count).first(where: slow) ?? p.count - 1
             if floor > a { bounds[bounds.count - 1].e = e; continue }   // no stop since the last fast stretch: the same ride
-            let s = (floor..<a).last(where: slow) ?? floor
+            var s = (floor..<a).last(where: slow) ?? floor
+            // GPS that woke less than a minute before the ride: the gap before it belongs to the ride, as nobody saw a walk there.
+            if s > floor, let g = ((floor + 1)...s).last(where: { p[$0 - 1].kind == .moving && p[$0].kind == .moving && MapMatcher.dropout(p[$0 - 1], p[$0]) && p[s].t.timeIntervalSince(p[$0].t) <= 60 }) { s = g - 1 }
             bounds.append((s, e))
         }
         // A piece outside the rides counts as a walk when it goes somewhere at foot or bike speed.
