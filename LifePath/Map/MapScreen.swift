@@ -335,7 +335,7 @@ struct MapOptions: Equatable {
             let b = Self.fogBox(q)
             // Past 50 km a city block is about a screen point: its streets are not worth reading.
             let ways = (b.maxLat - b.minLat) * 111_320 > 50_000 ? []
-                : try diary.ways(minLat: b.minLat, maxLat: b.maxLat, minLon: b.minLon, maxLon: b.maxLon).filter { $0.kind != .ferry }
+                : try diary.ways(minLat: b.minLat, maxLat: b.maxLat, minLon: b.minLon, maxLon: b.maxLon).filter { $0.kind != .ferry && $0.kind != .rail }   // nobody walks the tracks: they don't keep a gap foggy
             var stored: [Tile: Bool] = [:]
             out.fogFills = Fog.enclosedGaps(out.fog.map(\.stroke), minLat: b.minLat, maxLat: b.maxLat, minLon: b.minLon, maxLon: b.maxLon,
                                             ways: ways.map(\.coords)) { lat, lon in

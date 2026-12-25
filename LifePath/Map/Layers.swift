@@ -235,6 +235,7 @@ struct LinesContent: LayerContent {
             // The colours fill the smoothed outline, a little wider so they reach all of it.
             let flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 2 * renderer.rect(for: near).midY)   // images draw upwards, the map runs down
             ctx.saveGState()
+            ctx.interpolationQuality = .high
             if let shape = outline(lines, near, scale: scale, pixels: abs(ctx.ctm.a), renderer: renderer) {
                 ctx.concatenate(flip); ctx.clip(to: renderer.rect(for: near), mask: shape); ctx.concatenate(flip)
             }
@@ -251,7 +252,13 @@ struct LinesContent: LayerContent {
     /// All solid lines as one shape with its edge smoothed: bumps and slits between passes of one street go, nothing drawn disappears
     /// (owner, 25 Dec: a visual filter at the end, when the lines are already together). Blurred by half a line's width and cut
     /// where a single line keeps its own width.
-    private func outline(_ lines: [(rect: MKMapRect, line: MapLine)], _ rect: MKMapRect, scale: MKZoomScale, pixels: CGFloat, renderer: MKOverlayRenderer) -> CGImage? {
+    private func outline(_ lines: [(rect: MKMapRect, line: MapLine)], _ rect: MKMapRect, scale: MKZoomScale, pixels device: CGFloat, renderer: MKOverlayRenderer) -> CGImage? {
+        let middle = MKMapPoint(x: rect.midX, y: rect.midY).coordinate.latitude
+        let metres: Double = 1 / (Double(scale) * pointsPerMetre(middle))
+        // Zoomed out the blur is only a pixel or two, which left slits between lines half see-through: drawn up to three times finer there.
+        let blur: Double = 1.5 * thin(metres) * Double(device) / Double(scale)
+        let fine: Double = Swift.max(1, Swift.min(3, (4 / blur).rounded(.up)))
+        let pixels: CGFloat = device * CGFloat(fine)
         let r = renderer.rect(for: rect), w = Int((r.width * pixels).rounded(.up)), h = Int((r.height * pixels).rounded(.up))
         guard w > 0, h > 0, w * h < 16_000_000,
               let mask = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
@@ -261,9 +268,7 @@ struct LinesContent: LayerContent {
         mask.setLineCap(.round); mask.setLineJoin(.round)
         for (box, l) in lines where !l.rough && box.intersects(rect) && l.coords.count > 1 { stroke(l, scale: scale, white: true, in: mask, renderer: renderer) }
         guard let data = mask.data else { return nil }
-        let middle = MKMapPoint(x: rect.midX, y: rect.midY).coordinate.latitude
-        let perPoint: Double = Double(pixels) / Double(scale), metres: Double = 1 / (Double(scale) * pointsPerMetre(middle))
-        let sigma: Double = 1.5 * thin(metres) * perPoint   // pixels
+        let sigma: Double = blur * fine   // pixels
         let reach = Int((sqrt(6 * sigma * sigma + 1) - 1).rounded()), size = UInt32(2 * reach + 1)   // a tent of this size spreads as much
         guard reach > 0 else { return mask.makeImage() }
         var src = vImage_Buffer(data: data, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: w)
