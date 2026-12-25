@@ -142,6 +142,10 @@ public final class Diary: Sendable {
             // Additive cache column: how far street matching got with this line (`setMatched`); NULL, also after a line is saved again: not yet.
             try db.execute(sql: "ALTER TABLE tripLine ADD COLUMN matched TEXT")
         }
+        migrator.registerMigration("v15") { db in
+            // City borders arrived without shapes until now, so nothing was stored for the tiles ticked off: ask for them again.
+            try db.execute(sql: "DELETE FROM areaTile")
+        }
         return migrator
     }
 

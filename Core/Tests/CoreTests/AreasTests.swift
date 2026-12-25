@@ -84,7 +84,7 @@ final class AreasTests: XCTestCase {
         XCTAssertEqual(g.areas[0].level, 8)
         XCTAssertEqual(g.areas[0].name, "Utrecht")
         XCTAssertTrue(g.areas[0].contains(lat: 1, lon: 1))
-        XCTAssertTrue(OSM.areaGeometryQuery(ids: [10, 11]).contains("rel(id:10,11)"))
+        XCTAssertTrue(OSM.areaGeometryQuery(ids: [10, 11]).hasSuffix("rel(id:10,11);out geom;"))
         XCTAssertTrue(OSM.areaIndexQuery(minLat: 52, minLon: 5, maxLat: 52.1, maxLon: 5.1).contains("(52.0,5.0,52.1,5.1)"))
     }
 }

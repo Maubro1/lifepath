@@ -65,7 +65,7 @@ enum StreetService {
         var backoff = try diary.meta("streetsBackoff").flatMap(TimeInterval.init) ?? 0
         let retryAt = try diary.meta("streetsRetryAt").flatMap(TimeInterval.init) ?? 0
         var left = try diary.unmatched(version: version)
-        if download, try !left.isEmpty || diary.meta("askFrom")?.isEmpty == false, now.timeIntervalSince1970 >= retryAt {
+        if download, try !left.isEmpty || diary.meta("askFrom")?.isEmpty == false || !diary.tilesWithoutAreas().isEmpty, now.timeIntervalSince1970 >= retryAt {
             // The two newest trips first, the rest in random order: pieces no server ever delivers can't keep the same trips from their turn.
             left = Array(left.prefix(2)) + left.dropFirst(2).shuffled()
             let net = Downloads(session: makeSession(cellular: cellular))
@@ -84,11 +84,15 @@ enum StreetService {
             // trip after it, waiting for days. A failure stops them for this run only.
             if !net.offline, net.failures < 3 {
                 for tile in try diary.tilesWithoutAreas() {
-                    do { try diary.saveAreas(await fetchAreas(tile, net.session, diary), tile: tile); net.pieces += 1 } catch {
+                    do {
+                        try diary.saveAreas(await fetchAreas(tile, net.session, diary), tile: tile); net.pieces += 1
+                        try diary.setMeta("coverageDirty", "1")   // the percentages per place are counted again with it
+                    } catch {
                         if Task.isCancelled { throw CancellationError() }
                         break
                     }
                 }
+                try finish(diary, &count)
             }
             // Three pieces that every server failed: the servers are struggling, so downloads pause, remembered across launches: 60 s,
             // doubling to 30 min.

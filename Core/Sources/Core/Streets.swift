@@ -147,7 +147,7 @@ public enum OSM {
     }
 
     public static func areaGeometryQuery(ids: [Int64]) -> String {
-        "[out:json][timeout:90];rel(id:\(ids.map(String.init).joined(separator: ",")));out tags geom;"
+        "[out:json][timeout:90];rel(id:\(ids.map(String.init).joined(separator: ",")));out geom;"   // not "out tags geom": that leaves the members, and so every shape, out
     }
 
     /// Areas with a shape, and the relation ids whose shape still has to be fetched.
