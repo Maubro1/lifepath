@@ -41,6 +41,10 @@ for appearance in light dark; do
   xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen streets -appearance "$appearance" -lineColour "By speed" -showFastTrips NO -layers 1
   sleep 15
   xcrun simctl io "$UDID" screenshot "screens/layers-speed-$appearance.png"
+  # The live breakdown while old trips are redone, opened.
+  xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen streets -appearance "$appearance" -progress 1
+  sleep 15
+  xcrun simctl io "$UDID" screenshot "screens/progress-$appearance.png"
   # Lines by age, with the layers panel's age bar.
   xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen streets -appearance "$appearance" -lineColour "By age" -layers 1
   sleep 15

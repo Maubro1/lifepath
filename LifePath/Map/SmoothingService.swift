@@ -1,18 +1,7 @@
 import BackgroundTasks
 import Core
 import Diary
-import Observation
-
-/// What the background work is doing to all your old trips, for the bar on the map; nil while it only handles new trips.
-@MainActor @Observable final class Processing {
-    static let shared = Processing()
-    var label: String?
-    var fraction = 0.0
-    /// Awaited, so updates land in order; the runs clear it whatever way they end.
-    nonisolated static func show(_ label: String?, _ fraction: Double = 0) async {
-        await MainActor.run { shared.label = label; shared.fraction = min(max(fraction, 0), 1) }
-    }
-}
+import Foundation
 
 /// Smooths finished trips into the derived `smoothedPoint` cache. Only while the app is open or the phone is charging.
 enum SmoothingService {
@@ -36,12 +25,19 @@ enum SmoothingService {
         let stored = try resmooth ? [] : diary.tripSpans(), linesFrom = TripLines.restart(stored) ?? resume ?? .distantPast
         var trips = 0, points = 0, lines = 0, kept = Set<Date>()
         var lastEnd: Date?   // end of the last line saved in this run
+        let end = Date().addingTimeInterval(-margin)
+        var origin: Date?   // the first point, when all history is rebuilt: the card then shows how far it is
         func process(_ split: [Trip]) async throws {
             for journey in TripLines.journeys(split) where journey[journey.count - 1].end >= linesFrom {   // earlier ones are already cached
                 // Nothing new since the last run (184 of the owner's 332 app openings): its lines and street matching stay.
                 if journey.allSatisfy({ t in stored.contains { $0.start == t.start && $0.end == t.end } }) {
                     kept.formUnion(journey.map(\.start)); lastEnd = journey[journey.count - 1].end
                     continue
+                }
+                if let origin {
+                    let at = journey[0].start
+                    await Processing.set(.lines, .running(at.timeIntervalSince(origin) / max(1, end.timeIntervalSince(origin))),
+                                         "\(trips.formatted()) trips redrawn, now at \(at.formatted(.dateTime.day().month(.wide).year()))", old: true)
                 }
                 var drawn: [TripLine] = []
                 for trip in journey {
@@ -70,14 +66,12 @@ enum SmoothingService {
             }
         }
         // A first build covers all history: read it a month at a time (empty stretches skipped), the open trip carried across edges.
-        let end = Date().addingTimeInterval(-margin), month: TimeInterval = 30 * 86_400
+        let month: TimeInterval = 30 * 86_400
         // Half an hour before the first trip: the rest before it decides whether it is a trip or pottering.
         var after = linesFrom.addingTimeInterval(-1800.001), carry: [FilteredPoint] = []   // reads are `t > after`
-        // A rebuild of all history shows a bar: the share of time from the first point to now that is done.
-        let origin = try resmooth ? diary.points(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180, after: after, to: end, limit: 1).first?.t : nil
+        origin = try resmooth ? diary.points(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180, after: after, to: end, limit: 1).first?.t : nil
         while let first = try diary.points(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180, after: after, to: end, limit: 1).first {
             try Task.checkCancellation()
-            if let origin { await Processing.show("Redoing your old trips…", first.t.timeIntervalSince(origin) / max(1, end.timeIntervalSince(origin))) }
             let chunk = try diary.points(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180, after: after, to: min(end, first.t.addingTimeInterval(month)), limit: Int.max)
             try await process(Trips.split(chunk: chunk, carry: &carry))
             after = chunk[chunk.count - 1].t
@@ -91,26 +85,42 @@ enum SmoothingService {
     private static func execute() async {
         // Locked before first unlock; during a restore's merge nothing starts (the restore runs the chain after it).
         guard let diary = await MainActor.run(body: { ImportService.shared.merging || Recorder.shared.clockChanged ? nil : Recorder.shared.readDiary }) else { return }
-        if let fixed = try? diary.repairRests() {
+        await Processing.begin()
+        await Processing.set(.rests, .running(nil))
+        let fixed = try? diary.repairRests()
+        let corrected = fixed.map { $0.moved + $0.removed } ?? 0
+        if fixed == nil { await Processing.failed(.rests) } else {
+            await Processing.set(.rests, .done, corrected > 0 ? "\(corrected.formatted()) rest points corrected" : "Nothing to correct", old: corrected > 0)
+        }
+        if let fixed {
             await MainActor.run { Recorder.shared.log("rests", "moved=\(fixed.moved) removed=\(fixed.removed)") }
             // The old places would go on storing rests at the wrong spot if the run below is cut off.
             if fixed.moved + fixed.removed > 0 { await MainActor.run { PlaceService.shared.places = [] } }
         }
         // Places first after a correction, also when an earlier run was cut off: the recorder needs them, and smoothing all trips takes longer.
         if (try? diary.meta("placesProcessedUntil")) == nil || (try? diary.meta("placeNames")) != nil { await PlaceService.execute(diary) }
+        await Processing.set(.lines, .running(nil))
         let detail: String, wroteLines: Bool
-        do { try await StreetService.copyActivity(diary); let r = try await run(diary); detail = "trips=\(r.trips) points=\(r.points) lines=\(r.lines)"; wroteLines = r.lines > 0 }
-        catch is CancellationError { await Processing.show(nil); return }
-        catch { detail = "failed"; wroteLines = false }
-        await Processing.show(nil)
+        do { try await StreetService.copyActivity(diary); let r = try await run(diary); detail = "trips=\(r.trips) points=\(r.points) lines=\(r.lines)"; wroteLines = r.lines > 0
+            await Processing.set(.lines, .done, r.trips == 1 ? "1 trip redrawn" : "\(r.trips.formatted()) trips redrawn") }
+        catch is CancellationError { await Processing.hide(); return }
+        catch { detail = "failed"; wroteLines = false; await Processing.failed(.lines) }
         await MainActor.run {
             Recorder.shared.log("smooth", detail); Recorder.shared.flush()
             if wroteLines { NotificationCenter.default.post(name: linesChanged, object: nil) }   // the map reloads once if visible
         }
+        await Processing.set(.places, .running(nil))
         await PlaceService.execute(diary)   // same cancellation: a cancelled smooth run returned above, and the places run checks it too
+        await Processing.set(.places, .done)
+        await Processing.set(.days, .running(nil))
         await DayService.run(diary)   // before streets too: iOS keeps steps for 7 days, and downloads can outlast every visit to the app
+        await Processing.set(.days, .done)
         await StreetService.run(diary)   // after places: downloads may wait on the network, the places run never waits on them
+        await Processing.set(.totals, .running(nil))
         await DayService.run(diary)   // after streets: re-matched trips change the days' walked distance
+        if Task.isCancelled { await Processing.hide(); return }
+        await Processing.set(.totals, .done)
+        await Processing.end()
     }
 
     /// At most once per foreground and never two at once; the work never touches the main actor.

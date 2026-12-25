@@ -1,0 +1,162 @@
+import Observation
+import SwiftUI
+
+/// What the background work is doing to your old trips, step by step, for the card on the map. Shown only when old trips are redone,
+/// not for the few new ones of a normal day.
+@MainActor @Observable final class Processing {
+    enum Step: Int, CaseIterable {
+        case rests, lines, places, days, match, download, totals
+        var title: String {
+            switch self {
+            case .rests: "Correcting your diary"
+            case .lines: "Redrawing your trips"
+            case .places: "Updating your places"
+            case .days: "Saving steps and distances"
+            case .match: "Putting trips on streets and rails"
+            case .download: "Downloading missing maps"
+            case .totals: "Updating your totals"
+            }
+        }
+    }
+    /// `running` holds the share done, nil when it can't be told.
+    enum State: Equatable { case waiting, running(Double?), done, paused }
+    struct Row: Equatable { var state = State.waiting, detail = "" }
+
+    static let shared = Processing()
+    var rows: [Step: Row] = [:]
+    var visible = false, finished = false
+
+    var current: Step? { Step.allCases.first { if case .running = rows[$0]?.state { true } else { false } } }
+    var paused: Row? { Step.allCases.compactMap { rows[$0] }.first { $0.state == .paused } }
+
+    nonisolated static func begin() async {
+        await MainActor.run { shared.rows = [:]; shared.finished = false; shared.visible = false }
+    }
+    /// Awaited, so updates land in order. `old`: this step redoes old trips, so the card appears.
+    nonisolated static func set(_ step: Step, _ state: State, _ detail: String = "", old: Bool = false) async {
+        await MainActor.run {
+            shared.rows[step] = Row(state: state, detail: detail)
+            if old { shared.visible = true }
+        }
+    }
+    /// The step that was busy went wrong.
+    nonisolated static func failed(_ fallback: Step) async {
+        await MainActor.run {
+            shared.rows[shared.current ?? fallback] = Row(state: .paused, detail: "Something went wrong. It tries again the next time you open LifePath.")
+        }
+    }
+    /// The run ended: the card stays with its result until you close it.
+    nonisolated static func end() async { await MainActor.run { shared.finished = true } }
+    /// Cut off because the app left the screen; the next run shows it again.
+    nonisolated static func hide() async { await MainActor.run { shared.visible = false } }
+
+    /// For screenshots (`-progress 1`).
+    func sample() {
+        rows = [.rests: Row(state: .done, detail: "1,204 rest points corrected"), .lines: Row(state: .done, detail: "428 trips redrawn"),
+                .places: Row(state: .done), .days: Row(state: .done),
+                .match: Row(state: .running(0.62), detail: "Trip 265 of 428, from 12 March")]
+        visible = true
+    }
+}
+
+/// One line with a bar; tap it for every step.
+struct ProcessingCard: View {
+    @State private var open = DemoData.argument("-progress") != nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let work = Processing.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Button { withAnimation(reduceMotion ? nil : .snappy) { open.toggle() } } label: {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+                            if !subtitle.isEmpty { Text(subtitle).font(.footnote).foregroundStyle(Color.muted).monospacedDigit() }
+                        }
+                        .multilineTextAlignment(.leading)
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.up").font(.footnote.weight(.semibold)).foregroundStyle(Color.muted)
+                            .rotationEffect(.degrees(open ? 180 : 0))
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(open ? "Hides the steps" : "Shows every step")
+                if work.finished {
+                    Button { work.visible = false } label: {
+                        Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(Color.muted)
+                            .frame(width: 44, height: 44).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close")
+                }
+            }
+            if !open, let step = work.current { bar(step) }
+            if open {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(Processing.Step.allCases, id: \.self) { row($0) }
+                        if !work.finished {
+                            Text("You can keep using LifePath or close it. It continues where it left off the next time you open it.")
+                                .font(.footnote).foregroundStyle(Color.muted)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: 340)
+            }
+        }
+    }
+
+    private var title: String {
+        if work.finished { return work.paused == nil ? "Your old trips are up to date" : "Your old trips are almost done" }
+        return work.current?.title ?? "Updating your old trips"
+    }
+    private var subtitle: String {
+        if work.finished { return work.paused?.detail ?? "" }
+        guard let step = work.current else { return "" }
+        return "Step \(step.rawValue + 1) of \(Processing.Step.allCases.count)"
+    }
+
+    @ViewBuilder private func bar(_ step: Processing.Step) -> some View {
+        if case .running(let share?) = work.rows[step]?.state {
+            ProgressView(value: min(max(share, 0), 1)).tint(Color.satsuma)
+                .accessibilityLabel(step.title)
+        }
+    }
+
+    private func row(_ step: Processing.Step) -> some View {
+        let r = work.rows[step] ?? Processing.Row()
+        return HStack(alignment: .top, spacing: 10) {
+            icon(r.state).frame(width: 20, height: 20)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text(step.title).font(.subheadline).foregroundStyle(r.state == .waiting ? Color.muted : Color.ink)
+                    Spacer(minLength: 8)
+                    if case .running(let share?) = r.state {
+                        Text(min(max(share, 0), 1).formatted(.percent.precision(.fractionLength(0)))).font(.footnote).foregroundStyle(Color.muted).monospacedDigit()
+                    }
+                }
+                bar(step)
+                if !r.detail.isEmpty { Text(r.detail).font(.footnote).foregroundStyle(Color.muted).monospacedDigit() }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(spoken(r.state))
+    }
+
+    @ViewBuilder private func icon(_ state: Processing.State) -> some View {
+        switch state {
+        case .waiting: Image(systemName: "circle").foregroundStyle(Color.muted)
+        case .running: ProgressView().controlSize(.small)
+        case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.satsuma)
+        case .paused: Image(systemName: "pause.circle").foregroundStyle(Color.ink)
+        }
+    }
+    private func spoken(_ state: Processing.State) -> String {
+        switch state { case .waiting: "Waiting"; case .running: "Busy"; case .done: "Done"; case .paused: "Paused" }
+    }
+}

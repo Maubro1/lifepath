@@ -20,14 +20,16 @@ enum StreetService {
         catch is CancellationError {
             // Stopped when the app left the screen: log what is left, so the health report shows whether old trips are reached.
             let left = (try? diary.unmatched(version: version)) ?? []
-            await Processing.show(nil)
+            await Processing.hide()
             await MainActor.run {
                 Recorder.shared.log("streets", "stopped, new=\(left.filter(\.fresh).count) incomplete=\(left.filter { !$0.fresh }.count)"); Recorder.shared.flush()
             }
             return
         }
-        catch { detail = "failed" }
-        await Processing.show(nil)
+        catch {
+            detail = "failed"
+            await Processing.failed(.match)
+        }
         await MainActor.run { Recorder.shared.log("streets", detail); Recorder.shared.flush() }
     }
 
@@ -65,14 +67,18 @@ enum StreetService {
         let fresh = try diary.unmatched(version: version).filter(\.fresh)
         for (i, line) in fresh.enumerated() {
             try Task.checkCancellation()
-            if fresh.count > 5 { await Processing.show("Putting trips on streets and rails…", Double(i) / Double(fresh.count)) }
+            await Processing.set(.match, .running(Double(i) / Double(fresh.count)),
+                                 "Trip \((i + 1).formatted()) of \(fresh.count.formatted()), from \(line.start.formatted(.dateTime.day().month(.wide)))", old: fresh.count > 5)
             try await match(line, diary, nil, tiles: false, &count)
         }
+        await Processing.set(.match, .running(nil), "Joining train rides and counting streets")
         try finish(diary, &count)
         await redraw(count)
+        await Processing.set(.match, .done, fresh.count == 1 ? "1 trip done" : "\(fresh.count.formatted()) trips done")
+        await Processing.set(.download, .running(nil))
 
         var backoff = try diary.meta("streetsBackoff").flatMap(TimeInterval.init) ?? 0
-        let retryAt = try diary.meta("streetsRetryAt").flatMap(TimeInterval.init) ?? 0
+        var retryAt = try diary.meta("streetsRetryAt").flatMap(TimeInterval.init) ?? 0, offline = false
         var left = try diary.unmatched(version: version)
         if download, try !left.isEmpty || diary.meta("askFrom")?.isEmpty == false || !diary.tilesWithoutAreas().isEmpty, now.timeIntervalSince1970 >= retryAt {
             // The two newest trips first, the rest in random order: pieces no server ever delivers can't keep the same trips from their turn.
@@ -84,7 +90,8 @@ enum StreetService {
             let work = rides.map { ($0, false) } + left.map { ($0, true) }
             for (i, (line, tiles)) in work.enumerated() where !net.offline && net.failures < 3 {
                 try Task.checkCancellation()
-                if work.count > 5 { await Processing.show("Downloading streets and rails for old trips…", Double(i) / Double(work.count)) }
+                await Processing.set(.download, .running(Double(i) / Double(work.count)),
+                                     "\(left.count.formatted()) trips need a map, \(net.pieces.formatted()) map pieces downloaded", old: work.count > 5)
                 try await match(line, diary, net, tiles: tiles, &count)
             }
             try finish(diary, &count)
@@ -92,6 +99,7 @@ enum StreetService {
             // Borders for progress per place, after every trip: unanswered border requests kept a ride with all its streets stored, and every
             // trip after it, waiting for days. A failure stops them for this run only.
             if !net.offline, net.failures < 3 {
+                await Processing.set(.download, .running(nil), "Getting city borders and joining train rides")
                 for tile in try diary.tilesWithoutAreas() {
                     do {
                         try diary.saveAreas(await fetchAreas(tile, net.session, diary), tile: tile); net.pieces += 1
@@ -107,13 +115,22 @@ enum StreetService {
             // doubling to 30 min.
             if net.failures >= 3 {
                 backoff = min(max(60, backoff * 2), 1800)
-                try diary.setMeta("streetsRetryAt", String(Date().timeIntervalSince1970 + backoff))
+                retryAt = Date().timeIntervalSince1970 + backoff
+                try diary.setMeta("streetsRetryAt", String(retryAt))
                 try diary.setMeta("streetsBackoff", String(backoff))
             } else if net.pieces > 0, backoff > 0 { try diary.setMeta("streetsBackoff", "0") }
-            count.tiles = net.pieces
+            count.tiles = net.pieces; offline = net.offline
             await redraw(count)
         }
         let incomplete = try diary.unmatched(version: version).count
+        if incomplete == 0 { await Processing.set(.download, .done, "All maps are in") } else {
+            let need = incomplete == 1 ? "1 trip still needs its map." : "\(incomplete.formatted()) trips still need their map."
+            let next = !download ? "Downloading is turned off in Settings."
+                : offline ? "There was no internet to use. It continues the next time you open LifePath."
+                : retryAt > Date().timeIntervalSince1970 ? "The map servers are busy. Open LifePath again after \(Date(timeIntervalSince1970: retryAt).formatted(date: .omitted, time: .shortened))."
+                : "It continues the next time you open LifePath."
+            await Processing.set(.download, .paused, "\(need) \(next)")
+        }
         return "tiles=\(count.tiles) matched=\(count.matched) modes=\(count.modes) unsure=\(count.unsure) incomplete=\(incomplete)" + count.walked
     }
 

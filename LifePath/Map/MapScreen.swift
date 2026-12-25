@@ -374,7 +374,7 @@ struct MapScreen: View {
         }
         .overlay(alignment: .topLeading) { chip }
         .overlay(alignment: .bottom) { bottom.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 } }
-        .onAppear { onScreen = true; if DemoData.argument("-layers") != nil { choosingLayers = true } }   // screenshots of the panel
+        .onAppear { onScreen = true; if DemoData.argument("-layers") != nil { choosingLayers = true }; if DemoData.argument("-progress") != nil { Processing.shared.sample() } }   // screenshots of the panel
         .onDisappear { onScreen = false }
         .onChange(of: visible, initial: true) { _, v in loader.setActive(v) }
         .onChange(of: mode, initial: true) { _, m in loader.options.mode = m }
@@ -445,18 +445,7 @@ struct MapScreen: View {
     /// Bottom: Streets or Fog, the period of your lines, and today in one line.
     private var bottom: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let label = Processing.shared.label {   // old trips being redone: a bar until it is finished
-                ProgressView(value: Processing.shared.fraction) {
-                    HStack {
-                        Text(label)
-                        Spacer(minLength: 8)
-                        Text(Processing.shared.fraction.formatted(.percent.precision(.fractionLength(0)))).monospacedDigit()
-                    }
-                    .font(.footnote).foregroundStyle(Color.muted)
-                }
-                .tint(Color.satsuma)
-                .accessibilityElement(children: .combine)
-            }
+            if Processing.shared.visible { ProcessingCard() }   // old trips being redone
             Picker("Map", selection: $mode) {
                 ForEach(MapMode.allCases, id: \.self) { m in Label(m.rawValue, systemImage: m.symbol).tag(m) }
             }
