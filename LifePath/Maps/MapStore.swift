@@ -103,15 +103,16 @@ import UIKit
         installed = found.installed; near = found.near
         // Downloaded, but LifePath was closed before it was checked.
         for name in found.arrived {
-            if let r = regions.first(where: { $0.file + ".new" == name }) {
-                if busyStates[r.id] != .checking { await check(r) }
-            } else if !busyStates.values.contains(.checking), let url = try? Self.folder().appendingPathComponent(name) { try? FileManager.default.removeItem(at: url) }
+            // Only what is still there and not being checked already.
+            guard !busyStates.values.contains(.checking), let url = try? Self.folder().appendingPathComponent(name),
+                  FileManager.default.fileExists(atPath: url.path) else { continue }
+            if let r = regions.first(where: { $0.file + ".new" == name }) { await check(r) } else { try? FileManager.default.removeItem(at: url) }
         }
         let missing = regions.filter { wanted($0) && busyStates[$0.id] != .checking }
         guard settings.bool(forKey: "mapTask") || !missing.isEmpty else { return }
         var running = Set<String>()
         for task in await session.allTasks {
-            guard let r = MapDownloads.region(task) else { continue }
+            guard task.state == .running, let r = MapDownloads.region(task) else { continue }
             running.insert(r.id)
             if task.originalRequest?.allowsCellularAccess == true { mobile.insert(r.id) }
             progress(r, task.countOfBytesReceived)
@@ -316,7 +317,8 @@ private final class MapDownloads: NSObject, URLSessionDownloadDelegate {
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
                     totalBytesExpectedToWrite: Int64) {
         let step: Int64 = 1_000_000   // the picture changes once a megabyte, not thousands of times
-        guard totalBytesWritten / step != (totalBytesWritten - bytesWritten) / step, let r = Self.region(downloadTask) else { return }
+        guard totalBytesWritten / step != (totalBytesWritten - bytesWritten) / step,
+              downloadTask.state == .running, let r = Self.region(downloadTask) else { return }   // a stopped one may still report
         MainActor.assumeIsolated { MapStore.shared.progress(r, totalBytesWritten) }
     }
 

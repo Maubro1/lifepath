@@ -35,7 +35,8 @@ public final class MapFile: Sendable {
             try Row.fetchOne(db, sql: "SELECT data FROM tile WHERE x = ? AND y = ? AND partial = 0", arguments: [t.x, t.y])
         }
         guard let row else { return nil }
-        guard let data: Data = row["data"] else { return ([], []) }
+        let packed: Data? = row["data"]
+        guard let data = packed else { return ([], []) }
         return try MapPack.decodeTile(Self.inflate(data))
     }
 
