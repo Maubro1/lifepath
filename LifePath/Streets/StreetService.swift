@@ -5,14 +5,12 @@ import Foundation
 /// Fetches OpenStreetMap ways around smoothed trips and matches each trip to them. Runs at the end of each smoothing run,
 /// so only while the app is open or the phone is charging.
 enum StreetService {
-    /// Free public servers with the same OpenStreetMap data. The main one is often "at capacity" (owner's phone, 30 Nov: every
-    /// download refused for days), so each request tries them in turn, starting with the last one that answered. Order from a test
-    /// on 30 Nov: the main one refuses in under a second when full, mail.ru answered a tile in 12 s, the other two timed out.
+    /// Free public servers with the same OpenStreetMap data, run by OpenStreetMap volunteers in Europe. Either can be "at capacity"
+    /// for a while (owner's phone, 30 Nov: every download refused for days), so each request tries both, starting with the last one
+    /// that answered. Every server here sees map rectangles around trips, so only add one the owner would trust with that.
     private static let endpoints = [
+        "https://overpass.private.coffee/api/interpreter",   // welcomes any project
         "https://overpass-api.de/api/interpreter",
-        "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
-        "https://overpass.kumi.systems/api/interpreter",
-        "https://overpass.private.coffee/api/interpreter",
     ].compactMap(URL.init(string:))
     private struct Remark: Decodable { var remark: String? }   // Overpass reports a server timeout as a remark beside partial data
 

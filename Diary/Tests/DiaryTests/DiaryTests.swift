@@ -178,13 +178,11 @@ final class DiaryTests: XCTestCase {
 
     func testSmoothedReplace() throws {
         let diary = try Diary(path: tempPath())
-        XCTAssertNil(try diary.smoothedUntil())
         try diary.saveSmoothed([(d(100), 1, 2), (d(200), 3, 4)])
         try diary.saveSmoothed([(d(200), 5, 6)])   // replaces t=200
         let got = try diary.smoothed(from: d(0), to: d(1000))
         XCTAssertEqual(got.map(\.t), [d(100), d(200)])
         XCTAssertEqual(got.map(\.lat), [1, 5])
-        XCTAssertEqual(try diary.smoothedUntil(), d(200))
         XCTAssertEqual(try diary.smoothed(from: d(150), to: d(1000)).count, 1)
     }
 
@@ -789,9 +787,9 @@ final class DiaryTests: XCTestCase {
     func testTripLinesReplacedInPlace() throws {
         let diary = try Diary(path: tempPath())
         try diary.saveTripLines([line(100, 200), line(250, 260), line(300, 400), line(500, 600)], replacingFrom: d(0))
-        try diary.replaceTripLines(with: line(100, 210), from: d(100))
+        try diary.replaceTripLines(with: [line(100, 210)], from: d(100))
         XCTAssertEqual(try diary.tripLines(from: d(0), to: d(1000)).map(\.end), [d(210), d(260), d(400), d(600)], "later lines stay")
-        try diary.replaceTripLines(with: line(300, 400), from: d(210))   // the pottering line at 250 goes
+        try diary.replaceTripLines(with: [line(300, 400)], from: d(210))   // the pottering line at 250 goes
         XCTAssertEqual(try diary.tripLines(from: d(0), to: d(1000)).map(\.start), [d(100), d(300), d(500)])
         try diary.deleteTripLines(from: d(300), except: [d(300)])
         XCTAssertEqual(try diary.tripLines(from: d(0), to: d(1000)).map(\.start), [d(100), d(300)])
@@ -808,7 +806,7 @@ final class DiaryTests: XCTestCase {
         XCTAssertEqual(left.map(\.fresh), [true, false])
         try diary.replaceTripLine(line(100, 200))   // the matcher's own save keeps the state
         XCTAssertEqual(try diary.unmatched(version: "1").count, 2)
-        try diary.replaceTripLines(with: line(100, 200), from: d(100))
+        try diary.replaceTripLines(with: [line(100, 200)], from: d(100))
         left = try diary.unmatched(version: "1")
         XCTAssertEqual(left.map(\.start), [d(400), d(200), d(100)].filter { s in left.contains { $0.start == s } })
         XCTAssertTrue(left.contains { $0.start == d(100) && $0.fresh })

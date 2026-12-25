@@ -44,7 +44,7 @@ enum ExportService {
                     progress(written)
                     m = next; firstChunk = false
                 }
-                after = max(after, stop, lastEnd)
+                after = max(after, stop, lastEnd).addingTimeInterval(-0.001)   // from the last cleaned point itself, so the lines join
             }
             // The loop of SmoothingService.run: a month at a time (empty stretches skipped), the open trip carried across edges.
             while let first = try diary.points(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180, after: after, to: to, limit: 1).first {

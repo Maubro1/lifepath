@@ -167,7 +167,8 @@ struct MapOptions: Equatable {
                 return (coords: c.coords.map { (lat: $0.lat, lon: $0.lon) }, speeds: MapColors.filledSpeeds(c.coords.map(\.speed)),
                         modes: [TravelMode?](repeating: mode, count: c.coords.count), start: c.start, segment: 0, rough: false)
             }
-            after = max(after, min(until, q.to), cached.map(\.end).max() ?? after)
+            // From the last cached point itself: it links the live line to the cached one (up to 2.4 km stayed undrawn in a train).
+            after = max(after, min(until, q.to), cached.map(\.end).max() ?? after).addingTimeInterval(-0.001)
         }
         let tripsAfter = after
         var ways: [Int64: Way] = [:]   // the streets confident stretches use, each read once

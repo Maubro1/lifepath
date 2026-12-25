@@ -110,4 +110,14 @@ final class TripLineTests: XCTestCase {
         let line = TripLines.snapped(t, smoothed: smoothed, matches: [], ways: [:])
         XCTAssertTrue(line.coords.allSatisfy { Geo.distance($0.lat, $0.lon, 50, $0.lon) < 1 }, "no spike: \(line.coords)")
     }
+
+    func testJoinedLinesTouch() {
+        func line(_ a: Double, _ b: Double, _ lat: Double) -> TripLine {
+            TripLine(start: Date(timeIntervalSince1970: a), end: Date(timeIntervalSince1970: b), minLat: lat, maxLat: lat, minLon: 5, maxLon: 5, distance: 1,
+                     coords: [(lat, 5, 1), (lat, 5.1, 1)])
+        }
+        let out = TripLines.joined([line(0, 100, 52), line(100, 200, 52.001), line(300, 400, 53)])
+        XCTAssertEqual(out.map(\.coords.count), [3, 2, 2])   // only the pieces of one journey
+        XCTAssertEqual(out[0].coords.last?.lat, 52.001)
+    }
 }

@@ -217,12 +217,6 @@ public final class Diary: Sendable {
         }
     }
 
-    public func smoothedUntil() throws -> Date? {
-        try pool.read { db in
-            try Double.fetchOne(db, sql: "SELECT MAX(t) FROM smoothedPoint").map { Date(timeIntervalSince1970: $0) }
-        }
-    }
-
     /// Derived cache: replaced freely, never the stored points.
     /// Assumes points only ever arrive newer than the cache: any future backup merge/import must clear tripLine, or older points stay uncached.
     public func saveTripLines(_ lines: [TripLine], replacingFrom: Date) throws {
@@ -237,15 +231,18 @@ public final class Diary: Sendable {
         }
     }
 
-    /// Replaces the cached lines touching `from...line.end` with `line` (stale ones in the gap before it go too); lines after
-    /// it stay until their own trip is saved, so a rebuild never empties the map while it runs.
-    public func replaceTripLines(with l: TripLine, from: Date) throws {
+    /// Replaces the cached lines touching `from...` the journey's end with its lines, all or none (stale ones in the gap before it go
+    /// too); lines after it stay until their own journey is saved, so a rebuild never empties the map while it runs.
+    public func replaceTripLines(with lines: [TripLine], from: Date) throws {
+        guard let end = lines.last?.end else { return }
         try pool.write { db in
-            try db.execute(sql: "DELETE FROM tripLine WHERE end > ? AND start <= ?", arguments: [from.timeIntervalSince1970, l.end.timeIntervalSince1970])
-            try db.execute(
-                sql: "INSERT OR REPLACE INTO tripLine(start, end, minLat, maxLat, minLon, maxLon, distance, coords, topSpeed) VALUES (?,?,?,?,?,?,?,?,?)",
-                arguments: [l.start.timeIntervalSince1970, l.end.timeIntervalSince1970, l.minLat, l.maxLat, l.minLon, l.maxLon,
-                            l.distance, Self.encode(l.coords), l.topSpeed])
+            try db.execute(sql: "DELETE FROM tripLine WHERE end > ? AND start <= ?", arguments: [from.timeIntervalSince1970, end.timeIntervalSince1970])
+            for l in lines {
+                try db.execute(
+                    sql: "INSERT OR REPLACE INTO tripLine(start, end, minLat, maxLat, minLon, maxLon, distance, coords, topSpeed) VALUES (?,?,?,?,?,?,?,?,?)",
+                    arguments: [l.start.timeIntervalSince1970, l.end.timeIntervalSince1970, l.minLat, l.maxLat, l.minLon, l.maxLon,
+                                l.distance, Self.encode(l.coords), l.topSpeed])
+            }
         }
     }
 
@@ -332,14 +329,14 @@ public final class Diary: Sendable {
 
     public func tripLines(minLat: Double, maxLat: Double, minLon: Double, maxLon: Double, from: Date, to: Date) throws -> [TripLine] {
         try pool.read { db in
-            try Row.fetchAll(db, sql: """
+            TripLines.joined(try Row.fetchAll(db, sql: """
                 SELECT * FROM tripLine WHERE maxLat >= ? AND minLat <= ? AND maxLon >= ? AND minLon <= ?
                 AND end >= ? AND start <= ? ORDER BY start
                 """, arguments: [minLat, maxLat, minLon, maxLon, from.timeIntervalSince1970, to.timeIntervalSince1970]).map { r in
                 TripLine(start: Date(timeIntervalSince1970: r["start"]), end: Date(timeIntervalSince1970: r["end"]),
                          minLat: r["minLat"], maxLat: r["maxLat"], minLon: r["minLon"], maxLon: r["maxLon"],
                          distance: r["distance"], coords: Self.decode(r["coords"]), topSpeed: r["topSpeed"] ?? -1)
-            }
+            })
         }
     }
 
@@ -395,12 +392,12 @@ public final class Diary: Sendable {
     // shortcut: a trip longer than a day before its card's day is missed in the drawing, upgrade if one exists
     public func tripLines(from: Date, to: Date) throws -> [TripLine] {
         try pool.read { db in
-            try Row.fetchAll(db, sql: "SELECT * FROM tripLine WHERE start >= ? AND start < ? AND end >= ? ORDER BY start",
+            TripLines.joined(try Row.fetchAll(db, sql: "SELECT * FROM tripLine WHERE start >= ? AND start < ? AND end >= ? ORDER BY start",
                              arguments: [from.timeIntervalSince1970 - 86400, to.timeIntervalSince1970, from.timeIntervalSince1970]).map { r in
                 TripLine(start: Date(timeIntervalSince1970: r["start"]), end: Date(timeIntervalSince1970: r["end"]),
                          minLat: r["minLat"], maxLat: r["maxLat"], minLon: r["minLon"], maxLon: r["maxLon"],
                          distance: r["distance"], coords: Self.decode(r["coords"]), topSpeed: r["topSpeed"] ?? -1)
-            }
+            })
         }
     }
 

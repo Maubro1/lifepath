@@ -17,57 +17,60 @@ import Observation
 /// Smooths finished trips into the derived `smoothedPoint` cache. Only while the app is open or the phone is charging.
 enum SmoothingService {
     static let taskID = "app.lifepath.LifePath.smooth"
-    private static let margin: TimeInterval = 600   // newest 10 min stay raw; also the re-smoothing overlap
+    private static let margin: TimeInterval = 600   // newest 10 min stay raw
     private static let versionKey = "smoothingVersion"
     @MainActor private static var ranThisForeground = false
     @MainActor static var running: Task<Void, Never>?
     static let linesChanged = Notification.Name("app.lifepath.tripLinesChanged")   // posted on the main actor after a run wrote trip lines
 
-    /// Cancellable between trips (each trip is saved whole, in time order, so a cancel leaves a clean prefix).
+    /// Cancellable between trips (each journey is saved whole, in time order, so a cancel leaves a clean prefix).
     static func run(_ diary: Diary) async throws -> (trips: Int, points: Int, lines: Int) {
         // A new smoother version re-smooths all history once: both cursors start over, the version is stored at the end.
         // shortcut: a cancelled re-smooth starts over next time; upgrade to a resumable cursor if the log shows it never finishing
         // The trip-line version is part of it: a new line format rebuilds the cache once.
         let version = "\(TripSmoother.version).\(TripLines.version)"
         let resmooth = try diary.meta(versionKey) != version
-        // Load a margin before the overlap so the re-smoothed seam has context; save only the overlap onward.
-        let until = try resmooth ? nil : diary.smoothedUntil()
-        let smoothFrom = until?.addingTimeInterval(-2 * margin) ?? .distantPast
-        let keepFrom = until?.addingTimeInterval(-margin) ?? .distantPast
         // Trip lines restart at the newest cached trip (it may have been cut by the last run's end), with the whole journey when a train
         // ride cut it into trips; an empty cache covers all history.
-        let linesFrom: Date = try resmooth ? .distantPast : TripLines.restart(diary.tripSpans()) ?? .distantPast
+        let stored = try resmooth ? [] : diary.tripSpans(), linesFrom = TripLines.restart(stored) ?? .distantPast
         var trips = 0, points = 0, lines = 0, kept = Set<Date>()
         var lastEnd: Date?   // end of the last line saved in this run
         func process(_ split: [Trip]) async throws {
-            for trip in split {
-                try Task.checkCancellation()
-                trips += 1
-                let fixes = trip.points.map { Sample(t: $0.t, lat: $0.rawLat, lon: $0.rawLon, hAcc: $0.hAcc, speed: $0.speed, course: $0.course) }
-                let rough = Set(trip.points.indices.filter { trip.points[$0].kind == .rough })
-                // Walks within CoreMotion's 7-day history get the step counter's pace; older trips smooth without it.
-                let pace = TripSmoother.medianSpeed(fixes, rough: rough) < 2.5 && trip.start > Date().addingTimeInterval(-7 * 86_400)
-                    ? await MotionService.pace(from: trip.start, to: trip.end) : []
-                let smooth = TripSmoother.smooth(fixes, rough: rough, pace: pace)
-                let line = smooth.filter { $0.t >= keepFrom }
-                try diary.saveSmoothed(line)
-                points += line.count
-                guard trip.end >= linesFrom else { continue }   // earlier trips are already cached
-                // Smoothed where smoothed, snapped where matched (as the map draws it).
-                let byT = Dictionary(smooth.map { ($0.t, (lat: $0.lat, lon: $0.lon)) }, uniquingKeysWith: { a, _ in a })
-                let matches = try diary.matches(tripStart: trip.start)
-                let ways = Dictionary(try diary.ways(ids: Array(Set(matches.map(\.wayId)))).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-                // In place: the old line stays drawn until this one replaces it, and stale lines between trips go with it.
-                try diary.replaceTripLines(with: TripLines.snapped(trip, smoothed: byT, matches: matches, ways: ways), from: lastEnd ?? trip.start)
-                lastEnd = trip.end
-                kept.insert(trip.start)
-                lines += 1
+            for journey in TripLines.journeys(split) where journey[journey.count - 1].end >= linesFrom {   // earlier ones are already cached
+                // Nothing new since the last run (184 of the owner's 332 app openings): its lines and street matching stay.
+                if journey.allSatisfy({ t in stored.contains { $0.start == t.start && $0.end == t.end } }) {
+                    kept.formUnion(journey.map(\.start)); lastEnd = journey[journey.count - 1].end
+                    continue
+                }
+                var drawn: [TripLine] = []
+                for trip in journey {
+                    try Task.checkCancellation()
+                    let fixes = trip.points.map { Sample(t: $0.t, lat: $0.rawLat, lon: $0.rawLon, hAcc: $0.hAcc, speed: $0.speed, course: $0.course) }
+                    let rough = Set(trip.points.indices.filter { trip.points[$0].kind == .rough })
+                    // Walks within CoreMotion's 7-day history get the step counter's pace; older trips smooth without it.
+                    let pace = TripSmoother.medianSpeed(fixes, rough: rough) < 2.5 && trip.start > Date().addingTimeInterval(-7 * 86_400)
+                        ? await MotionService.pace(from: trip.start, to: trip.end) : []
+                    // The whole trip each time: saving only the newest part left steps of up to 81 m where two runs met.
+                    let smooth = TripSmoother.smooth(fixes, rough: rough, pace: pace)
+                    try diary.saveSmoothed(smooth)
+                    points += smooth.count
+                    // Smoothed where smoothed, snapped where matched (as the map draws it).
+                    let byT = Dictionary(smooth.map { ($0.t, (lat: $0.lat, lon: $0.lon)) }, uniquingKeysWith: { a, _ in a })
+                    let matches = try diary.matches(tripStart: trip.start)
+                    let ways = Dictionary(try diary.ways(ids: Array(Set(matches.map(\.wayId)))).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                    drawn.append(TripLines.snapped(trip, smoothed: byT, matches: matches, ways: ways))
+                    kept.insert(trip.start)
+                }
+                // In place and whole: the old lines stay drawn until the journey replaces them, and stale lines between trips go with it.
+                try diary.replaceTripLines(with: drawn, from: lastEnd ?? linesFrom)
+                lastEnd = journey[journey.count - 1].end
+                trips += drawn.count; lines += drawn.count
             }
         }
         // A first build covers all history: read it a month at a time (empty stretches skipped), the open trip carried across edges.
         let end = Date().addingTimeInterval(-margin), month: TimeInterval = 30 * 86_400
         // Half an hour before the first trip: the rest before it decides whether it is a trip or pottering.
-        var after = min(smoothFrom, linesFrom.addingTimeInterval(-1800)).addingTimeInterval(-0.001), carry: [FilteredPoint] = []   // reads are `t > after`
+        var after = linesFrom.addingTimeInterval(-1800.001), carry: [FilteredPoint] = []   // reads are `t > after`
         // A rebuild of all history shows a bar: the share of time from the first point to now that is done.
         let origin = try resmooth ? diary.points(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180, after: after, to: end, limit: 1).first?.t : nil
         while let first = try diary.points(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180, after: after, to: end, limit: 1).first {

@@ -147,4 +147,56 @@ final class TripsTests: XCTestCase {
         got += Trips.split(chunk: Array(all[6...]), carry: &carry) + Trips.split(carry)
         XCTAssertTrue(got.isEmpty)
     }
+
+    /// Whenever the app is opened, and closed halfway through its work, the stored trips end up equal to one clean build. v0.9.24
+    /// restarted at the newest piece of a journey, so a ride kept only its last minutes. The store follows SmoothingService and
+    /// Diary.replaceTripLines / deleteTripLines.
+    func testStoredTripsMatchACleanBuildWheneverTheAppIsOpened() {
+        for seed in 1...150 {
+            var g = Seeded(s: UInt64(seed)), pts: [FilteredPoint] = [], t = 0.0, lat = 0.0
+            func move(_ s: Double, _ v: Double, _ kind: PointKind = .moving) {
+                for _ in 0..<Int(s / 10) {
+                    t += 10; lat += v * 10 / 111_195
+                    pts.append(FilteredPoint(t: Date(timeIntervalSince1970: t), lat: lat, lon: 0, rawLat: lat, rawLon: 0, hAcc: 25, speed: v, kind: kind))
+                }
+            }
+            for _ in 0..<12 {
+                switch Int.random(in: 0...5, using: &g) {
+                case 0: move(.random(in: 60...400, using: &g), 1.4)                                                // walk
+                case 1: move(300, 1.4); move(60, 0); move(.random(in: 120...400, using: &g), 25); move(40, 0); move(300, 1.4)   // walk, train, walk
+                case 2: move(.random(in: 10...400, using: &g), 0)                                                  // wait
+                case 3: move(10, 0, .still)                                                                        // rest
+                case 4: move(10, 0, .still); move(.random(in: 20...1500, using: &g), 0.01); move(10, 0, .still)    // pottering
+                default: t += .random(in: 300...4000, using: &g)                                                   // no signal
+                }
+            }
+            guard let end = pts.last?.t else { continue }
+            var stored: [Trip] = []
+            for open in (0..<Int.random(in: 3...20, using: &g)).map({ _ in pts.randomElement(using: &g)!.t }).sorted() + [end] {
+                let from = TripLines.restart(stored.map { ($0.start, $0.end) }) ?? .distantPast
+                let closed = open == end || Bool.random(using: &g) ? Int.max : Int.random(in: 0...2, using: &g)   // saves before the app is closed
+                let journeys = TripLines.journeys(Trips.split(pts.filter { $0.t >= from.addingTimeInterval(-1800) && $0.t <= open })).filter { $0.last!.end >= from }
+                var lastEnd = from
+                for j in journeys.prefix(closed) {
+                    stored.removeAll { $0.end > lastEnd && $0.start <= j.last!.end || j.map(\.start).contains($0.start) }
+                    stored = (stored + j).sorted { $0.start < $1.start }
+                    lastEnd = j.last!.end
+                }
+                guard closed >= journeys.count else { continue }
+                let kept = Set(journeys.joined().map(\.start))
+                stored.removeAll { $0.start >= from && !kept.contains($0.start) }
+                XCTAssertEqual(stored, Trips.split(pts.filter { $0.t <= open }), "seed \(seed)")
+            }
+        }
+    }
+
+    struct Seeded: RandomNumberGenerator {   // SplitMix64
+        var s: UInt64
+        mutating func next() -> UInt64 {
+            s &+= 0x9E37_79B9_7F4A_7C15
+            var z = s
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9; z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
 }

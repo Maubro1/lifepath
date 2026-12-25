@@ -35,6 +35,24 @@ public enum TripLines {
         return from
     }
 
+    /// Trips cut from one run (they share boundary points), grouped: a run is saved in one step, because an app closed between its
+    /// pieces would leave a journey whose newest piece hides that the others are missing.
+    public static func journeys(_ trips: [Trip]) -> [[Trip]] {
+        trips.reduce(into: []) { out, t in
+            if let last = out.last?.last, last.end == t.start { out[out.count - 1].append(t) } else { out.append([t]) }
+        }
+    }
+
+    /// Lines in time order, each running on to where the next piece of its journey starts: pieces are smoothed and snapped apart,
+    /// so a walk stopped up to 109 m short of the train line it leads to.
+    public static func joined(_ lines: [TripLine]) -> [TripLine] {
+        var out = lines
+        for i in out.indices.dropLast() where out[i].end == out[i + 1].start {
+            if let a = out[i].coords.last, let b = out[i + 1].coords.first, (a.lat, a.lon) != (b.lat, b.lon) { out[i].coords.append((b.lat, b.lon, a.speed)) }
+        }
+        return out
+    }
+
     /// The trip's top speed (m/s): the highest mean speed it held for 15 s, so a one-second GPS spike cannot decide it while a
     /// bus or car reaching 50 km/h between lights still counts (Huss et al. 2014: a high speed percentile splits walk/bike from
     /// motorised best); -1 when no speed is known. Each point counts for the time to the next one (at most 30 s), so
