@@ -51,6 +51,8 @@ import UIKit
     @ObservationIgnored private var probing = false          // a 20 s full-accuracy probe during struggle
     @ObservationIgnored private var lastStationCheck = Date.distantPast
     @ObservationIgnored private var nearStation = false
+    @ObservationIgnored private lazy var stations = Stations(Bundle.main.url(forResource: "Stations", withExtension: "bin")
+        .flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) } ?? Data())
 
     private static let log = Logger(subsystem: "app.lifepath.LifePath", category: "recorder")
     private static let version: String = {
@@ -143,8 +145,12 @@ import UIKit
 
     /// 01:00-05:30 at rest on a pinned place: save extra battery (owner, 2026-11-24).
     private func nightRest(_ now: Date) -> Bool {
-        let c = Calendar.current.dateComponents([.hour, .minute], from: now), m = (c.hour ?? 0) * 60 + (c.minute ?? 0)
-        return (60..<330).contains(m) && engine.state == .still && knownPlace(now) != nil
+        isNight(now) && engine.state == .still && knownPlace(now) != nil
+    }
+
+    private func isNight(_ t: Date) -> Bool {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: t), m = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+        return (60..<330).contains(m)
     }
 
     /// The visible pin whose shape holds the rest's centre, from the places last loaded; nil elsewhere.
@@ -161,21 +167,26 @@ import UIKit
         } else if recordingWanted {
             guard let p = filter.process(s, receivedAt: Date(), activity: lastActivity) else { return send(.tick) }
             buffer.add(p, at: Date())
+            if p.hAcc <= 200 { stationCheck(p) }   // under a station roof often only rough fixes arrive
             guard p.kind != .rough else { return send(.roughFix(s)) }   // stored for later judging; the engine decides on precise fixes
             lastPoint = p.t
-            stationCheck(p)
             send(.fix(p))
         }
     }
 
-    /// Every 30 s of precise fixes: a mapped train station within 250 m keeps the engine recording through the wait.
-    /// Only stations already downloaded with the streets around past trips are known.
+    /// Every 30 s: a train station within 400 m (mapped as one point, while platforms run 200 m and more) keeps the engine recording
+    /// through the wait. Europe's stations come with the app, others from the streets downloaded around past trips. Not where you
+    /// usually stay long, or from 01:00 to 05:30: sleeping beside a station would keep GPS on all night.
     private func stationCheck(_ p: FilteredPoint) {
-        guard p.t.timeIntervalSince(lastStationCheck) >= 30, let diary else { return }
+        guard p.t.timeIntervalSince(lastStationCheck) >= 30 else { return }
         lastStationCheck = p.t
-        let r = 250.0, dLat = r / 111_320, dLon = r / (111_320 * cos(p.lat * .pi / 180))
-        let stops = (try? diary.stops(minLat: p.lat - dLat, maxLat: p.lat + dLat, minLon: p.lon - dLon, maxLon: p.lon + dLon)) ?? []
-        let near = stops.contains { $0.kind == .rail && Geo.distance($0.lat, $0.lon, p.lat, p.lon) <= r }
+        let r = 400.0, dLat = r / 111_320, dLon = r / (111_320 * cos(p.lat * .pi / 180))
+        var near = stations.distance(lat: p.lat, lon: p.lon, within: r) != nil
+            || ((try? diary?.stops(minLat: p.lat - dLat, maxLat: p.lat + dLat, minLon: p.lon - dLon, maxLon: p.lon + dLon)) ?? [])
+                .contains { $0.kind == .rail && Geo.distance($0.lat, $0.lon, p.lat, p.lon) <= r }
+        if near, isNight(p.t) || PlaceService.shared.places.contains(where: { place in
+            place.isLongStay && place.pin.map { Geo.distance($0.lat, $0.lon, p.lat, p.lon) <= 150 } == true
+        }) { near = false }
         if near != nearStation { nearStation = near; log("station", near ? "near" : "away") }
         _ = engine.handle(.nearStation(near), at: Date())
     }

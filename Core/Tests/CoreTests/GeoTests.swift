@@ -15,7 +15,7 @@ final class GeoTests: XCTestCase {
     func testQualityLowerChain() {
         XCTAssertEqual(Quality.max.lower, .precise)
         XCTAssertEqual(Quality.precise.lower, .balanced)
-        XCTAssertEqual(Quality.balanced.lower, .saver)
+        XCTAssertEqual(Quality.balanced.lower, .balanced)
         XCTAssertEqual(Quality.saver.lower, .saver)
     }
 }

@@ -49,7 +49,9 @@ public enum Quality: String, CaseIterable, Sendable, Codable {
     public var spacing: Double {
         switch self { case .saver: 100; case .balanced: 10; case .precise: 5; case .max: 2 }
     }
+    /// One step down for a hot phone or Low Power Mode, never to `.saver` by itself: its kilometre accuracy leaves gaps and lines off
+    /// the road (30 Nov 2026: a train ride on a hot phone kept only rough fixes).
     public var lower: Quality {
-        switch self { case .max: .precise; case .precise: .balanced; case .balanced, .saver: .saver }
+        switch self { case .max: .precise; case .precise, .balanced: .balanced; case .saver: .saver }
     }
 }

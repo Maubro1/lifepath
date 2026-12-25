@@ -138,6 +138,10 @@ public final class Diary: Sendable {
             // Additive cache column; NULL (a line cached before v13) reads as unknown until the trip-line rebuild refills it.
             try db.execute(sql: "ALTER TABLE tripLine ADD COLUMN topSpeed REAL")
         }
+        migrator.registerMigration("v14") { db in
+            // Additive cache column: how far street matching got with this line (`setMatched`); NULL, also after a line is saved again: not yet.
+            try db.execute(sql: "ALTER TABLE tripLine ADD COLUMN matched TEXT")
+        }
         return migrator
     }
 
@@ -245,9 +249,40 @@ public final class Diary: Sendable {
         }
     }
 
-    /// Drops cached lines that start after `t`: what a finished rebuild did not save again (pottering that is no trip now).
-    public func deleteTripLines(startingAfter t: Date) throws {
-        try pool.write { db in try db.execute(sql: "DELETE FROM tripLine WHERE start > ?", arguments: [t.timeIntervalSince1970]) }
+    /// Marks a cached line as matched to streets and rails by `version`; `complete`: with every street and route it needs.
+    public func setMatched(tripStart: Date, version: String, complete: Bool) throws {
+        try pool.write { db in
+            try db.execute(sql: "UPDATE tripLine SET matched = ? WHERE start = ?", arguments: [version + (complete ? "+" : ""), tripStart.timeIntervalSince1970])
+        }
+    }
+
+    /// Cached lines not completely matched by `version`, newest first; `fresh`: this version never saw them.
+    public func unmatched(version: String) throws -> [(start: Date, end: Date, fresh: Bool)] {
+        try pool.read { db in
+            try Row.fetchAll(db, sql: "SELECT start, end, matched FROM tripLine WHERE matched IS NOT ? ORDER BY start DESC", arguments: [version + "+"]).map { r in
+                let m: String? = r["matched"]
+                return (Date(timeIntervalSince1970: r["start"]), Date(timeIntervalSince1970: r["end"]), m != version)
+            }
+        }
+    }
+
+    /// Every cached line's start and end, in time order.
+    public func tripSpans() throws -> [(start: Date, end: Date)] {
+        try pool.read { db in
+            try Row.fetchAll(db, sql: "SELECT start, end FROM tripLine ORDER BY start").map {
+                (Date(timeIntervalSince1970: $0["start"]), Date(timeIntervalSince1970: $0["end"]))
+            }
+        }
+    }
+
+    /// Drops the cached lines that start at or after `t` and are not in `kept`: pottering an earlier run saved while it was still open.
+    public func deleteTripLines(from t: Date, except kept: Set<Date>) throws {
+        try pool.write { db in
+            for s in try Double.fetchAll(db, sql: "SELECT start FROM tripLine WHERE start >= ?", arguments: [t.timeIntervalSince1970])
+            where !kept.contains(Date(timeIntervalSince1970: s)) {
+                try db.execute(sql: "DELETE FROM tripLine WHERE start = ?", arguments: [s])
+            }
+        }
     }
 
     /// Deletes everything recorded in `from..<to` (local days the caller chose): points, smoothed points, trip lines and
@@ -923,7 +958,7 @@ public final class Diary: Sendable {
                 if result.fresh {
                     // The backup's caches and cursors describe exactly its points.
                     for t in ["smoothedPoint", "tripLine", "matchedStretch", "modeStretch", "segmentHit", "coveredWay", "day"] { try copy(t) }
-                    try db.execute(sql: "INSERT OR REPLACE INTO main.meta(key, value) SELECT key, value FROM b.meta")
+                    try db.execute(sql: "INSERT OR REPLACE INTO main.meta(key, value) SELECT key, value FROM b.meta WHERE key NOT LIKE 'ride %'")   // routes don't travel along, so rides ask again
                 } else if result.addedPoints > 0 {
                     try db.execute(sql: "DELETE FROM main.meta WHERE key IN ('smoothingVersion', 'matcherVersion', 'daysVersion')")
                     // Visits already stored are skipped by Places.settle, so the rewind cannot count a visit twice.

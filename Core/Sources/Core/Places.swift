@@ -21,6 +21,10 @@ public struct Place: Sendable, Equatable, Codable, Identifiable {
         self.updatedAt = updatedAt; self.lastVisit = lastVisit; self.totalSeconds = totalSeconds; self.visits = visits; self.isCandidate = isCandidate; self.realDays = realDays
     }
 
+    /// Somewhere you live, sleep or work, pin or not yet: at least 3 stays, 45 min or longer on average. Beside a train station,
+    /// recording may rest here (waiting for a train is shorter).
+    public var isLongStay: Bool { recentDurations.count >= 3 && recentDurations.reduce(0, +) / Double(recentDurations.count) >= 2700 }
+
     /// 4 per day with a visit plus 1 per hour spent; 100 makes the place a pin.
     public var points: Double { 4 * Double(visitDays.count) + totalSeconds / 3600 }
 

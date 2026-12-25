@@ -117,9 +117,15 @@ public struct MotionEngine: Sendable {
             // Far beyond its own error from the last precise fix: travelling, whatever CoreMotion says (trains often read as
             // stationary). shortcut: 2 × hAcc rules out most bad cell fixes at home; add a second consecutive fix if one slips through.
             if let k = lastKnown, Geo.distance(s.lat, s.lon, k.lat, k.lon) > max(300, 2 * s.hAcc) { inVehicle = true }
+            // One precise fix between two stretches of rough ones in a train started a stop, and 6 min later it counted as proven: a
+            // rest 9 km behind the train cut the ride (19, 20 and 27 Nov 2026). A rough fix beyond its own error from it ends it.
+            var out: [Command] = []
+            if inVehicle, state == .settling, let f = fence, outside(s, f) {
+                state = .moving; fixes = []; out = [log("state", "moving", now)]
+            }
             if inVehicle { quietSince = now }   // a train can bring only rough fixes for an hour: the ride goes on
             roughSince = roughSince ?? now
-            return struggleCheck(now) + (wanderReturn(now) ?? onTick(now))
+            return out + struggleCheck(now) + (wanderReturn(now) ?? onTick(now))
         case .steps(let n) where wanderFence != nil: logSteps(n, now)
         case .activity(let a, let confident) where a.isVehicle:
             lastVehicle = now
@@ -303,7 +309,7 @@ public struct MotionEngine: Sendable {
         walked = 0; stepsPending = false; paceSince = nil
         var out: [Command] = endStruggle(now) + [.stopRecording]
         if let f { out.append(.armGeofence(departure(f))) }
-        out.append(.scheduleSpotCheck(after: deepSleep ? 900 : spotDelay))
+        out.append(.scheduleSpotCheck(after: deepSleep ? (fresh(now) ? 60 : 900) : spotDelay))   // a short stop never sleeps through its departure
         if let f, writePoint, confirmed(now) { out.append(.writeStillPoint(stillPoint(f, now))) }
         return out + [log("state", "still", now)]
     }
@@ -349,7 +355,7 @@ public struct MotionEngine: Sendable {
                 spotChecking = false
                 let calm = place != nil && stillSince.map { now.timeIntervalSince($0) >= 1800 } == true   // 30 min at a known place
                 spotDelay = fresh(now) ? 15 : min(max(spotDelay, 15) * 2, calm ? 900 : 300)
-                out = [.stopSpotCheck, .scheduleSpotCheck(after: deepSleep ? 900 : spotDelay)]
+                out = [.stopSpotCheck, .scheduleSpotCheck(after: deepSleep ? (fresh(now) ? 60 : 900) : spotDelay)]
             }
             return out + stillPointIfDue(now)
         case .tick:
@@ -359,6 +365,9 @@ public struct MotionEngine: Sendable {
             if stepsPending, stepLog.last.map({ now.timeIntervalSince($0.t) <= 300 }) == true, s.hAcc >= 0, let f = fence, outside(s, f) {
                 return wake("keepalive", now, wander: true)
             }
+            // Away from your places a reading outside the rest area is a departure by itself: under a station roof a spot check gets no
+            // GPS fix, and the train was 2 km on before anything else noticed (17 and 19 Nov 2026).
+            if place == nil, s.hAcc >= 0, let f = fence, outside(s, f) { return wake("keepalive", now, wander: true) }
             return (confirm(s, now) ?? []) + stillPointIfDue(now)
         case .fix, .deepSleepChanged, .enteredPlace, .walked, .roughFix, .nearStation:
             return []

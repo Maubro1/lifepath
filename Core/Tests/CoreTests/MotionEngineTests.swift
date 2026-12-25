@@ -611,8 +611,8 @@ final class MotionEngineTests: XCTestCase {
     func testDeepSleepKeepsKeepAliveAndSlowsSpotChecks() throws {
         var (e, s, entry) = try stillEngine(deepSleep: true)
         XCTAssertFalse(entry.contains(.setKeepAlive(false)))                 // keeps the app alive for spot checks
-        XCTAssertEqual(scheduled(entry), [900])                              // spot checks go on, every 15 min
-        XCTAssertEqual(send(&e, .spotCheckDue, s + 900), [.startSpotCheck])
+        XCTAssertEqual(scheduled(entry), [60])                               // a fresh stop away from a place: every minute at first
+        XCTAssertEqual(send(&e, .spotCheckDue, s + 900), [.startSpotCheck])  // then every 15 min
         XCTAssertEqual(scheduled(send(&e, .spotCheckEnded, s + 920)), [900])
         XCTAssertEqual(e.state, .still)
     }

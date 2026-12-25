@@ -34,11 +34,10 @@ enum SmoothingService {
         let until = try resmooth ? nil : diary.smoothedUntil()
         let smoothFrom = until?.addingTimeInterval(-2 * margin) ?? .distantPast
         let keepFrom = until?.addingTimeInterval(-margin) ?? .distantPast
-        // Trip lines restart at the newest cached trip (it may have been cut by the last run's end); an empty cache covers all history.
-        let linesFrom: Date = try resmooth ? .distantPast : diary.tripLinesUntil().map { u in
-            try diary.tripLines(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180, from: u, to: .distantFuture).map(\.start).min() ?? u
-        } ?? .distantPast
-        var trips = 0, points = 0, lines = 0
+        // Trip lines restart at the newest cached trip (it may have been cut by the last run's end), with the whole journey when a train
+        // ride cut it into trips; an empty cache covers all history.
+        let linesFrom: Date = try resmooth ? .distantPast : TripLines.restart(diary.tripSpans()) ?? .distantPast
+        var trips = 0, points = 0, lines = 0, kept = Set<Date>()
         var lastEnd: Date?   // end of the last line saved in this run
         func process(_ split: [Trip]) async throws {
             for trip in split {
@@ -61,12 +60,14 @@ enum SmoothingService {
                 // In place: the old line stays drawn until this one replaces it, and stale lines between trips go with it.
                 try diary.replaceTripLines(with: TripLines.snapped(trip, smoothed: byT, matches: matches, ways: ways), from: lastEnd ?? trip.start)
                 lastEnd = trip.end
+                kept.insert(trip.start)
                 lines += 1
             }
         }
         // A first build covers all history: read it a month at a time (empty stretches skipped), the open trip carried across edges.
         let end = Date().addingTimeInterval(-margin), month: TimeInterval = 30 * 86_400
-        var after = min(smoothFrom, linesFrom).addingTimeInterval(-0.001), carry: [FilteredPoint] = []   // reads are `t > after`
+        // Half an hour before the first trip: the rest before it decides whether it is a trip or pottering.
+        var after = min(smoothFrom, linesFrom.addingTimeInterval(-1800)).addingTimeInterval(-0.001), carry: [FilteredPoint] = []   // reads are `t > after`
         // A rebuild of all history shows a bar: the share of time from the first point to now that is done.
         let origin = try resmooth ? diary.points(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180, after: after, to: end, limit: 1).first?.t : nil
         while let first = try diary.points(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180, after: after, to: end, limit: 1).first {
@@ -77,7 +78,7 @@ enum SmoothingService {
             after = chunk[chunk.count - 1].t
         }
         try await process(Trips.split(carry))
-        if resmooth, let lastEnd { try diary.deleteTripLines(startingAfter: lastEnd) }   // a finished rebuild drops what it did not save
+        if !resmooth || lastEnd != nil { try diary.deleteTripLines(from: linesFrom, except: kept) }   // a finished run drops what it did not save
         if resmooth { try diary.setMeta(versionKey, version) }
         return (trips, points, lines)
     }

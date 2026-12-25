@@ -793,7 +793,26 @@ final class DiaryTests: XCTestCase {
         XCTAssertEqual(try diary.tripLines(from: d(0), to: d(1000)).map(\.end), [d(210), d(260), d(400), d(600)], "later lines stay")
         try diary.replaceTripLines(with: line(300, 400), from: d(210))   // the pottering line at 250 goes
         XCTAssertEqual(try diary.tripLines(from: d(0), to: d(1000)).map(\.start), [d(100), d(300), d(500)])
-        try diary.deleteTripLines(startingAfter: d(400))
+        try diary.deleteTripLines(from: d(300), except: [d(300)])
         XCTAssertEqual(try diary.tripLines(from: d(0), to: d(1000)).map(\.start), [d(100), d(300)])
+    }
+
+    /// Each trip keeps its own matching state; a line saved again starts over, other trips are not touched.
+    func testMatchingStatePerTrip() throws {
+        let diary = try Diary(path: tempPath())
+        try diary.saveTripLines([line(100, 200), line(200, 300), line(400, 500)], replacingFrom: d(0))
+        try diary.setMatched(tripStart: d(100), version: "1", complete: true)
+        try diary.setMatched(tripStart: d(200), version: "1", complete: false)
+        var left = try diary.unmatched(version: "1")
+        XCTAssertEqual(left.map(\.start), [d(400), d(200)])
+        XCTAssertEqual(left.map(\.fresh), [true, false])
+        try diary.replaceTripLine(line(100, 200))   // the matcher's own save keeps the state
+        XCTAssertEqual(try diary.unmatched(version: "1").count, 2)
+        try diary.replaceTripLines(with: line(100, 200), from: d(100))
+        left = try diary.unmatched(version: "1")
+        XCTAssertEqual(left.map(\.start), [d(400), d(200), d(100)].filter { s in left.contains { $0.start == s } })
+        XCTAssertTrue(left.contains { $0.start == d(100) && $0.fresh })
+        XCTAssertEqual(try diary.unmatched(version: "2").allSatisfy(\.fresh), true)
+        XCTAssertEqual(try diary.tripSpans().first?.start, d(100))
     }
 }

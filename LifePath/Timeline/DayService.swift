@@ -43,13 +43,12 @@ enum DayService {
         let version = "\(Days.version).\(smoothingVersion).\(matcherVersion)"
         // shortcut: a cancelled full rebuild starts over next time, upgrade to a resumable cursor if the log shows it never finishing
         let from: Date
-        let streetsUntil = try diary.meta("streetsUntil"), daysStreets = try diary.meta("daysStreets")
+        let streetsUntil = try diary.meta("streetsUntil")   // the earliest trip matched since the last count
         if try diary.meta("daysVersion") != version { from = .distantPast } else {
-            // From yesterday; only when the street cursor moved since the last run, also from the older cursor: trips from there on were re-matched.
+            // From yesterday, or from the earliest trip matched to streets since the last count.
             let yesterday = calendar.date(byAdding: .day, value: -1, to: now) ?? now
-            func date(_ s: String?) -> Date { s.flatMap(TimeInterval.init).map { Date(timeIntervalSince1970: $0) } ?? yesterday }
-            let back = streetsUntil != daysStreets ? min(yesterday, min(date(daysStreets), date(streetsUntil))) : yesterday
-            from = calendar.startOfDay(for: back)
+            let matched = streetsUntil.flatMap(TimeInterval.init).map { Date(timeIntervalSince1970: $0) } ?? yesterday
+            from = calendar.startOfDay(for: min(yesterday, matched))
         }
 
         var days: [String: DaySummary] = [:]
@@ -76,7 +75,7 @@ enum DayService {
         let fromKey = Days.key(from, calendar)
         try diary.saveDays(Array(days.values), from: fromKey)
         do { try diary.saveSteps(steps) } catch { await MainActor.run { Recorder.shared.log("days", "steps-failed") } }
-        if let streetsUntil { try diary.setMeta("daysStreets", streetsUntil) }
+        if try diary.meta("streetsUntil") == streetsUntil { try diary.setMeta("streetsUntil", "") }   // counted; a run matching meanwhile keeps its own mark
         try diary.setMeta("daysVersion", version)
         return "from=\(fromKey) days=\(days.count) steps=\(steps.count)"
     }
