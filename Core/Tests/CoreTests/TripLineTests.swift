@@ -111,6 +111,33 @@ final class TripLineTests: XCTestCase {
         XCTAssertTrue(line.coords.allSatisfy { Geo.distance($0.lat, $0.lon, 50, $0.lon) < 1 }, "no spike: \(line.coords)")
     }
 
+    /// The smoother moved the path 20 m on along the street it joins and leaves: no spur up the street and back at either end.
+    func testStreetPieceStartsWhereTheRecordedPathReachesIt() {
+        func at(_ n: Double, _ e: Double) -> (lat: Double, lon: Double) { Geo.offset(lat: 48.2, lon: 16.37, north: n, east: e) }
+        let street = Way(id: 1, kind: .road, name: nil, oneway: false, nodes: [1, 2], coords: [at(0, 0), at(300, 0)])
+        let path = [at(30, -40), at(30, -20)] + (3...12).map { at(Double($0) * 20, 0) } + [at(210, 20), at(210, 40)]
+        let t = trip(path), smoothed = Dictionary(uniqueKeysWithValues: zip(t.points.map(\.t), path))
+        let m = MatchedStretch(seq: 0, wayId: 1, fromM: 10, toM: 240, confidence: 1, start: t.points[2].t, end: t.points[11].t)
+        let line = TripLines.snapped(t, smoothed: smoothed, matches: [m], ways: [1: street]).coords
+        let length = zip(line, line.dropFirst()).reduce(0) { $0 + Geo.distance($1.0.lat, $1.0.lon, $1.1.lat, $1.1.lon) }
+        XCTAssertEqual(length, 40 + 180 + 40, accuracy: 3)
+    }
+
+    /// Guesses from the phone masts while you stand still are no way out and back; the same fixes on the way to somewhere else are kept.
+    func testMastGuessesWhileStandingAreNotDrawn() {
+        func reach(_ fixes: [(e: Double, acc: Double)]) -> Double {   // how far east the line goes
+            var t = trip(fixes.map { let p = Geo.offset(lat: 50, lon: 4, north: 0, east: $0.e); return (p.lat, p.lon) })
+            for (i, f) in fixes.enumerated() where f.acc > 65 { t.points[i].kind = .rough; t.points[i].hAcc = f.acc }
+            let smoothed = Dictionary(uniqueKeysWithValues: t.points.map { ($0.t, (lat: $0.lat, lon: $0.lon)) })
+            return TripLines.snapped(t, smoothed: smoothed, matches: [], ways: [:]).coords.map { Geo.distance(50, 4, 50, $0.lon) }.max()!
+        }
+        let walk = [(e: 0.0, acc: 10.0), (20, 10), (40, 10)]
+        XCTAssertLessThan(reach(walk + [(100, 130), (300, 700), (680, 750)]), 41)             // the trip ends on them
+        XCTAssertLessThan(reach(walk + [(300, 700), (680, 750), (45, 10), (60, 10)]), 61)      // back at the same spot
+        XCTAssertGreaterThan(reach(walk + [(300, 100), (680, 100)]), 600)                      // farther than they may be off
+        XCTAssertGreaterThan(reach(walk + [(300, 700), (680, 750), (1000, 10)]), 900)          // on the way
+    }
+
     func testJoinedLinesTouch() {
         func line(_ a: Double, _ b: Double, _ lat: Double) -> TripLine {
             TripLine(start: Date(timeIntervalSince1970: a), end: Date(timeIntervalSince1970: b), minLat: lat, maxLat: lat, minLon: 5, maxLon: 5, distance: 1,
@@ -119,5 +146,6 @@ final class TripLineTests: XCTestCase {
         let out = TripLines.joined([line(0, 100, 52), line(100, 200, 52.001), line(300, 400, 53)])
         XCTAssertEqual(out.map(\.coords.count), [3, 2, 2])   // only the pieces of one journey
         XCTAssertEqual(out[0].coords.last?.lat, 52.001)
+        XCTAssertEqual(TripLines.joined([line(0, 100, 52), line(102, 200, 52.001)]).map(\.coords.count), [3, 2])   // no time for a rest between
     }
 }

@@ -46,6 +46,8 @@ public enum Transit {
         guard let first = piece.first, let last = piece.last else { return nil }
         var best: (route: Route, from: Int, to: Int, path: [(lat: Double, lon: Double)], passed: Int, length: Double)?
         var tied = false
+        let moving = piece.filter { $0.kind == .moving }
+        let ridden = zip(moving, moving.dropFirst()).map { Geo.distance($0.lat, $0.lon, $1.lat, $1.lon) }.reduce(0) { $0 + ($1 > 200 ? 1.5 * $1 : $1) }
         for r in routes where r.stops.count >= 2 && r.path.count >= 2 {
             let rad = radius(r.mode)
             func nearest(_ p: FilteredPoint) -> Int? {
@@ -73,6 +75,10 @@ public enum Transit {
             if rough.count >= 5, rough[rough.count / 2] > 1500 { continue }
             let passed = r.stops[(i + 1)..<j].filter { s in piece.contains { Geo.distance($0.lat, $0.lon, s.lat, s.lon) <= rad } }.count
             let length = zip(slice, slice.dropFirst()).map { Geo.distance($0.lat, $0.lon, $1.lat, $1.lon) }.reduce(0, +)
+            // A bus may be sent round a closed road, which makes the ride longer than its line, but it never leaves a part of the line out:
+            // a drive that shares most of a line would be drawn round the loops it never took. (Fixes beside the track prove nothing:
+            // inside a bus GPS can drift far off while claiming to be good.) Steps over 200 m are GPS gaps, perhaps round a bend.
+            if r.mode == .bus, length > 1.1 * ridden + 200 { continue }
             if let b = best {
                 if passed > b.passed { best = (r, i, j, slice, passed, length); tied = false }
                 else if passed == b.passed && abs(length - b.length) > 0.1 * b.length { tied = true }   // a different track: unsure
@@ -194,14 +200,84 @@ public enum Transit {
                 var from = base
                 for k in i...j {
                     let to = k == j ? end : min(end, max(from, base + along(pieces[k + 1].points[0])))
-                    out.append((k, MatchedStretch(seq: 0, wayId: -r.id, fromM: from, toM: to, confidence: 1,
-                                                  start: pieces[k].points[0].t, end: pieces[k].points.last!.t), r.mode))
+                    let share = MatchedStretch(seq: 0, wayId: -r.id, fromM: from, toM: to, confidence: 1, start: pieces[k].points[0].t, end: pieces[k].points.last!.t)
+                    out.append((k, share, r.mode))
                     from = to
                 }
             }
             i = found ? j + 1 : i + 1
         }
         return out
+    }
+
+    /// The ride `k` of a trip on its track, with its ends where it really began and ended. `before`, `after`: the last precise fix before
+    /// it and the first after it; nil keeps that end. Two things move an end:
+    /// - Rough fixes between the stop where you last stood and the ride are the ride's. Underground, GPS comes back with the train on
+    ///   its way, and its first metres would be drawn as a run beside the rails, then again on them.
+    /// - The map has one spot per stop, but a train is 100-300 m long: the ride ends beside the fix where the walk takes over, or the
+    ///   lines of the two would end apart along the track.
+    /// A walk that is taken whole ends before it starts: drop it after the last ride.
+    public static func placed(_ s: MatchedStretch, on r: Route, _ modes: inout [ModeStretch], _ k: Int, _ trip: [FilteredPoint],
+                              before: FilteredPoint?, after: FilteredPoint?) -> MatchedStretch {
+        let foot: Set<TravelMode> = [.walk, .run, .bike], points = trip.filter { $0.kind != .still }
+        func at(_ p: FilteredPoint, _ metre: Double) -> Bool {
+            var m = 0.0
+            for (a, b) in zip(r.path, r.path.dropFirst()) {
+                let l = Geo.distance(a.lat, a.lon, b.lat, b.lon)
+                if l > 0, m + l >= metre - 1 {
+                    let f = min(1, max(0, (metre - m) / l))
+                    return Geo.distance(p.lat, p.lon, a.lat + f * (b.lat - a.lat), a.lon + f * (b.lon - a.lon)) <= radius(r.mode)
+                }
+                m += l
+            }
+            return false
+        }
+        /// The metre on the track beside a fix, within a train's length of the stop.
+        func beside(_ p: FilteredPoint, _ stop: Double) -> Double {
+            let reach = r.mode == .train ? 200.0 : 60, k = cos(p.lat * .pi / 180)
+            var best = (at: stop, off: 60.0), m = 0.0
+            for (a, b) in zip(r.path, r.path.dropFirst()) {
+                let l = Geo.distance(a.lat, a.lon, b.lat, b.lon)
+                defer { m += l }
+                guard l > 0, m + l >= stop - reach, m <= stop + reach else { continue }
+                let dx = (b.lon - a.lon) * k, dy = b.lat - a.lat
+                let f = (((p.lon - a.lon) * k * dx + (p.lat - a.lat) * dy) / (dx * dx + dy * dy)) * l
+                let at = min(max(f, 0, stop - reach - m), l, stop + reach - m), c = (lat: a.lat + at / l * (b.lat - a.lat), lon: a.lon + at / l * (b.lon - a.lon))
+                let off = Geo.distance(p.lat, p.lon, c.lat, c.lon)
+                if off < best.off { best = (m + at, off) }
+            }
+            return best.at
+        }
+        func end(_ p: FilteredPoint?, _ outside: FilteredPoint?, _ stop: Double) -> Double {
+            guard let p, let outside else { return stop }
+            let b = beside(outside, stop)
+            // Nothing precise from the ride itself: where the walk stopped, if that is clear.
+            guard p.kind == .moving else { return outside.hAcc <= 30 ? b : stop }
+            // The last fix elsewhere: GPS woke in the moving ride, and that is not where you got in.
+            guard abs(p.t.timeIntervalSince(outside.t)) <= 30 || Geo.distance(p.lat, p.lon, outside.lat, outside.lon) <= 100 else { return stop }
+            let a = beside(p, stop)
+            return abs(a - stop) < abs(b - stop) ? a : b   // GPS often runs past the platform for a moment
+        }
+        if before != nil, let n = points.lastIndex(where: { $0.t < modes[k].start && $0.kind != .rough }), points[n + 1].t < modes[k].start, at(points[n], s.fromM) {
+            let taken = modes.indices.filter { $0 < k && modes[$0].end > points[n].t }
+            if taken.allSatisfy({ foot.contains(modes[$0].mode) }) {
+                for q in taken { modes[q].end = points[n].t }
+                modes[k].start = points[n + 1].t
+            }
+        }
+        if after != nil, let n = points.firstIndex(where: { $0.t > modes[k].end && $0.kind != .rough }), points[n - 1].t > modes[k].end, at(points[n], s.toM) {
+            let taken = modes.indices.filter { $0 > k && modes[$0].start < points[n].t }
+            if taken.allSatisfy({ foot.contains(modes[$0].mode) }) {
+                for q in taken { modes[q].start = points[n].t }
+                modes[k].end = points[n - 1].t
+            }
+        }
+        let ride = points.filter { $0.t >= modes[k].start && $0.t <= modes[k].end }
+        var s = s
+        s.start = modes[k].start; s.end = modes[k].end
+        let from = end(ride.first, before, s.fromM), to = end(ride.last, after, s.toM)
+        if from < to { s.fromM = from; s.toM = to }
+        return s
     }
 
     /// The matched ride as a stretch on the route's track (way id = -relation id), from stop `i` to stop `j`.

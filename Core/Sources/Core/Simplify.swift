@@ -96,7 +96,8 @@ public enum Simplify {
     /// Indices of `c` without out-and-back jumps: a run of at most `maxRun` vertices that strays more than `out` metres from the
     /// vertex before it while the vertex after it lies within `back` metres of that one. GPS noise draws these (a fix 30-150 m
     /// out and straight back, a trip end wandering around the room); the owner's walks showed 35 in four days (2026-11-24).
-    public static func dropSpikes(_ c: [(lat: Double, lon: Double)], maxRun: Int = 4, out: Double = 25, back: Double = 20) -> [Int] {
+    /// A run of which most vertices are `walked` stays: up a street and back is only a few vertices, so it looked like a jump.
+    public static func dropSpikes(_ c: [(lat: Double, lon: Double)], walked: [Bool] = [], maxRun: Int = 4, out: Double = 25, back: Double = 20) -> [Int] {
         var keep = Array(c.indices), changed = true
         while changed {
             changed = false
@@ -107,7 +108,7 @@ public enum Simplify {
                 if Geo.distance(a.lat, a.lon, c[keep[k]].lat, c[keep[k]].lon) > out, let len = (1...maxRun).first(where: { L in
                     k + L < keep.count && Geo.distance(a.lat, a.lon, c[keep[k + L]].lat, c[keep[k + L]].lon) <= back
                         && (k..<k + L).contains { Geo.distance(a.lat, a.lon, c[keep[$0]].lat, c[keep[$0]].lon) > out }
-                }) {
+                }), walked.isEmpty || 2 * keep[k..<k + len].filter({ walked[$0] }).count <= len {
                     keep.removeSubrange(k..<k + len); changed = true
                 } else { k += 1 }
             }

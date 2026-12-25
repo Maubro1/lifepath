@@ -314,6 +314,10 @@ public struct RoadGraph: Sendable {
         guard let ai = index[a.wayId], let bi = index[b.wayId] else { return nil }
         let aw = ways[ai], bw = ways[bi], al = lens[ai][a.segment], bl = lens[bi][b.segment]
         func at(_ w: Int, _ node: Int) -> Double { lens[w][..<node].reduce(0, +) }
+        if ai == bi, a.segment == b.segment, b.t >= a.t || !(oneway && aw.oneway) {   // no node between them
+            let u = at(ai, a.segment) + a.t * al, v = at(ai, a.segment) + b.t * al
+            return abs(v - u) <= limit ? [(a.wayId, u, v)] : nil
+        }
         var dist: [Int64: Double] = [:], from: [Int64: (node: Int64, way: Int, a: Int, b: Int)] = [:], heap = MinHeap()
         dist[aw.nodes[a.segment + 1]] = (1 - a.t) * al; heap.push((1 - a.t) * al, aw.nodes[a.segment + 1])
         if !(oneway && aw.oneway), a.t * al < dist[aw.nodes[a.segment], default: .infinity] {

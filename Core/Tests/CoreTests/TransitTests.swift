@@ -210,6 +210,52 @@ final class TransitTests: XCTestCase {
         XCTAssertEqual(r.path.count, 3)
     }
 
+    /// A drive along a road that a bus line shares, but for a loop through a side street (900 m in and out): not that bus. A bus sent
+    /// round a closed road, longer than its line, stays one.
+    func testADriveThatSkipsTheLinesLoopIsNoBus() {
+        let stops = [0.0, 6000].map { Route.Stop(id: Int64($0), lat: at($0).lat, lon: at($0).lon) }
+        func fixes(_ corners: [(Double, Double)]) -> [FilteredPoint] {   // every 25 m
+            var out: [FilteredPoint] = []
+            for (a, b) in zip(corners, corners.dropFirst()) {
+                let n = Int(max(abs(b.0 - a.0), abs(b.1 - a.1)) / 25)
+                for k in 0..<n {
+                    let f = Double(k) / Double(n), p = at(a.0 + f * (b.0 - a.0), a.1 + f * (b.1 - a.1))
+                    out.append(FilteredPoint(t: t0 + Double(out.count) * 2, lat: p.lat, lon: p.lon, rawLat: p.lat, rawLon: p.lon, hAcc: 5, speed: 12, kind: .moving))
+                }
+            }
+            return out
+        }
+        let straight = [(0.0, 0.0), (6000.0, 0.0)], loop = [(0.0, 0.0), (3000.0, 0.0), (3000.0, 400.0), (3300.0, 400.0), (3300.0, 0.0), (6000.0, 0.0)]
+        func bus(_ line: [(Double, Double)]) -> Route { Route(id: 7, mode: .bus, stops: stops, path: line.map { at($0.0, $0.1) }) }
+        let long = [(0.0, 0.0), (3000.0, 0.0), (3000.0, 900.0), (3300.0, 900.0), (3300.0, 0.0), (6000.0, 0.0)]
+        XCTAssertNil(Transit.match(fixes(straight), routes: [bus(long)]))
+        XCTAssertNotNil(Transit.match(fixes(loop), routes: [bus(loop)]))
+        XCTAssertNotNil(Transit.match(fixes(loop), routes: [bus(straight)]))
+    }
+
+    /// You wait 90 m along the platform and GPS comes back with the train on its way: the ride has the rough fixes since the platform,
+    /// starts beside where you stood and ends beside where the walk goes on. A ride GPS woke in keeps its whole track.
+    func testARideStartsAndEndsWhereTheWalkHandsOver() {
+        func fix(_ t: Double, _ e: Double, _ kind: PointKind = .moving) -> FilteredPoint {
+            let p = at(e, 5); return FilteredPoint(t: t0 + t, lat: p.lat, lon: p.lon, rawLat: p.lat, rawLon: p.lon, hAcc: kind == .rough ? 500 : 10, speed: -1, kind: kind)
+        }
+        var trip: [FilteredPoint] = [fix(0, 2080), fix(20, 2090), fix(60, 2200, .rough), fix(80, 2700, .rough)]
+        for k in 0..<12 { trip.append(fix(100 + Double(k) * 10, 3200 + Double(k) * 400)) }
+        trip += [fix(220, 7941), fix(225, 7941), fix(240, 7950)]
+        let modes = [ModeStretch(seq: 0, mode: .walk, confidence: 1, start: t0, end: t0 + 20), ModeStretch(seq: 1, mode: .run, confidence: 1, start: t0 + 60, end: t0 + 80),
+                     ModeStretch(seq: 2, mode: .train, confidence: 1, start: t0 + 100, end: t0 + 220), ModeStretch(seq: 3, mode: .walk, confidence: 1, start: t0 + 225, end: t0 + 240)]
+        let r = line(1), whole = Transit.stretch(r, from: 1, to: 4, start: t0 + 100, end: t0 + 220)
+        var m = modes
+        let s = Transit.placed(whole, on: r, &m, 2, trip, before: trip[1], after: trip[17])
+        XCTAssertEqual(s.start, t0 + 60); XCTAssertEqual(m[2].start, t0 + 60)
+        XCTAssertLessThan(m[1].end, m[1].start, "the run was the train")
+        XCTAssertEqual(m[0].end, t0 + 20)
+        XCTAssertEqual(s.fromM, 2090, accuracy: 5); XCTAssertEqual(s.toM, 7941, accuracy: 5)
+        let far = fix(-300, -3000)
+        m = [modes[2]]
+        XCTAssertEqual(Transit.placed(whole, on: r, &m, 0, Array(trip[4...16]), before: far, after: nil), whole)
+    }
+
     func testStretchAlongTrack() throws {
         let r = line(1)
         let m = try XCTUnwrap(Transit.match(ride(2000, 8000), routes: [r]))

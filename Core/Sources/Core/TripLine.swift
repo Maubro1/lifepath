@@ -25,13 +25,14 @@ public struct TripLine: Sendable, Equatable {
 
 public enum TripLines {
     public static let tolerance: Double = 3  // m: detail kept in the cache; the map thins by Visvalingam area per zoom
-    public static let version = 10   // a new version rebuilds the cache once; 3: top speed per trip; 4: pottering is no trip; 5: rough fixes smoothed; 6: roundabouts the short way; 7: no out-and-back jumps; 8: train rides are trips of their own; 9: rides cut short by an app opening restored; 10: a rest filled in during a ride no longer cuts it
+    public static let version = 11   // a new version rebuilds the cache once; 3: top speed per trip; 4: pottering is no trip; 5: rough fixes smoothed; 6: roundabouts the short way; 7: no out-and-back jumps; 8: train rides are trips of their own; 9: rides cut short by an app opening restored; 10: a rest filled in during a ride no longer cuts it; 11: nor one moved onto the ride, and a gap before a ride is part of it, and GPS sliding back to a stop is left out
 
     /// Where an incremental rebuild restarts: the newest line's start, or, when a train ride cut its run into trips that share their
     /// boundary points, the start of that whole run. Restarting halfway replaced a full ride with its last minutes (v0.9.24).
+    /// A line that ended up to 10 s before counts along: the rest between them can still turn out to be none (`Trips.contradicted`).
     public static func restart(_ lines: [(start: Date, end: Date)]) -> Date? {
         guard var from = lines.max(by: { $0.end < $1.end })?.start else { return nil }
-        while let before = lines.first(where: { $0.end == from && $0.start < from }) { from = before.start }
+        while let before = lines.first(where: { $0.end <= from && from.timeIntervalSince($0.end) <= 10 && $0.start < from }) { from = before.start }
         return from
     }
 
@@ -44,10 +45,10 @@ public enum TripLines {
     }
 
     /// Lines in time order, each running on to where the next piece of its journey starts: pieces are smoothed and snapped apart,
-    /// so a walk stopped up to 109 m short of the train line it leads to.
+    /// so a walk would stop short of the train line it leads to. Within 2 s there was no rest between them either.
     public static func joined(_ lines: [TripLine]) -> [TripLine] {
         var out = lines
-        for i in out.indices.dropLast() where out[i].end == out[i + 1].start {
+        for i in out.indices.dropLast() where (0...2).contains(out[i + 1].start.timeIntervalSince(out[i].end)) {
             if let a = out[i].coords.last, let b = out[i + 1].coords.first, (a.lat, a.lon) != (b.lat, b.lon) { out[i].coords.append((b.lat, b.lon, a.speed)) }
         }
         return out
@@ -98,18 +99,58 @@ public enum TripLines {
         return best
     }
 
+    /// Per point: whether the phone's speed explains how far it lies from the one before, as a GPS jump's never does.
+    static func walked(_ p: [FilteredPoint], _ at: [(lat: Double, lon: Double)]) -> [Bool] {
+        p.indices.map { i in
+            guard i > 0, p[i].kind == .moving else { return false }
+            let v = max(p[i].speed, p[i - 1].speed), dt = p[i].t.timeIntervalSince(p[i - 1].t)
+            return v >= 0.5 && Geo.distance(at[i - 1].lat, at[i - 1].lon, at[i].lat, at[i].lon) <= 1.5 * v * dt + 5
+        }
+    }
+
     /// Kept points' speeds; unknown (< 0) take the trip's median valid speed, or stay -1 when none is valid.
     public static func make(_ trip: Trip) -> TripLine {
         let p = trip.points
         let valid = p.map(\.speed).filter { $0 >= 0 }.sorted()
         let median = valid.isEmpty ? -1 : valid[valid.count / 2]
-        let pts = p.map { (lat: $0.lat, lon: $0.lon) }, clean = Simplify.dropSpikes(pts)   // out-and-back jumps first
+        let pts = p.map { (lat: $0.lat, lon: $0.lon) }, clean = Simplify.dropSpikes(pts, walked: walked(p, pts))   // out-and-back jumps first
         let kept = Simplify.douglasPeucker(clean.map { pts[$0] }, tolerance: tolerance).map { clean[$0] }
         let lats = p.map(\.lat), lons = p.map(\.lon)
         return TripLine(start: trip.start, end: trip.end,
                         minLat: lats.min()!, maxLat: lats.max()!, minLon: lons.min()!, maxLon: lons.max()!,
                         distance: trip.distance,
                         coords: kept.map { (p[$0].lat, p[$0].lon, p[$0].speed >= 0 ? p[$0].speed : median) }, topSpeed: topSpeed(p))
+    }
+
+    /// Rough fixes that tell nothing: guesses from the phone masts with one same spot before and after them (50 m), or at the trip's end,
+    /// none farther from that spot than it says it may be off. Drawn, they are a long line out of the place where you stood. Only the line
+    /// leaves them out, and only off the matched tracks: they can also be the first metres of a train.
+    static func guesses(_ p: [FilteredPoint]) -> Set<Int> {
+        var out = Set<Int>(), a: FilteredPoint?, from = 0   // the last precise fix, and the first rough one after it
+        for i in 0...p.count {
+            let b = i < p.count ? p[i] : nil
+            if let b, b.kind == .rough { continue }
+            if from < i, let spot = a ?? b, a == nil || b == nil || Geo.distance(a!.lat, a!.lon, b!.lat, b!.lon) <= 50,
+               p[from..<i].allSatisfy({ Geo.distance($0.lat, $0.lon, spot.lat, spot.lon) <= $0.hAcc }) { out.formUnion(from..<i) }
+            a = b; from = i + 1
+        }
+        return p.count - out.count >= 2 ? out : []
+    }
+
+    /// A street piece as it leaves the recorded path: from its point nearest to `p`, at most 40 m on. Matched by the fixes but joined to
+    /// the smoothed path, it would run past the place where the two part and come back.
+    static func from(_ p: (lat: Double, lon: Double), _ street: [(lat: Double, lon: Double)]) -> [(lat: Double, lon: Double)] {
+        var best = Double.infinity, out = street, gone = 0.0
+        for i in street.indices.dropLast() where gone < 40 {
+            let a = street[i], b = street[i + 1], len = Geo.distance(a.lat, a.lon, b.lat, b.lon), kx = cos(a.lat * .pi / 180)
+            let dx = (b.lon - a.lon) * kx, dy = b.lat - a.lat, l2 = dx * dx + dy * dy
+            let on = l2 > 0 ? ((p.lon - a.lon) * kx * dx + (p.lat - a.lat) * dy) / l2 : 0
+            let f = max(0, min(1, on, (40 - gone) / max(len, 0.01)))
+            let q = (lat: a.lat + f * dy, lon: a.lon + f * (b.lon - a.lon)), d = Geo.distance(p.lat, p.lon, q.lat, q.lon)
+            if d < best - 0.5 { best = d; out = [q] + street[(i + 1)...] }
+            gone += len
+        }
+        return out
     }
 
     /// The trip as the map draws it: smoothed points (rough ones too), and every confident matched stretch drawn along its street, rail or
@@ -120,18 +161,39 @@ public enum TripLines {
         // Rough fixes too: the smoother weighs a lone one (iOS's "2 km" fix in a tram) almost to nothing, so drawing it raw
         // put a 700 m spike on the line (21 Nov 2026); a long rough run keeps its shape through its own consistency.
         var coords = p.map { q in smoothed[q.t] ?? (lat: q.lat, lon: q.lon) }
-        var speeds = MapColors.filledSpeeds(p.map(\.speed))
+        var speeds = MapColors.filledSpeeds(p.map(\.speed)), real = walked(p, coords)
         let at = Dictionary(p.enumerated().map { ($1.t, $0) }, uniquingKeysWith: { a, _ in a })
-        var nc: [(lat: Double, lon: Double)] = [], ns: [Double] = [], next = 0
+        let idle = guesses(p)
+        var nc: [(lat: Double, lon: Double)] = [], ns: [Double] = [], nr: [Bool] = [], next = 0, piece = 0, past = 0.0   // piece: where the last street begins in nc; past: metres of ways drawn past the fixes
+        func recorded(_ r: Range<Int>) -> Bool {   // the path as recorded between two streets
+            let kept = r.filter { !idle.contains($0) }
+            guard let first = kept.first else { return false }
+            if nc.count - piece > 1 {
+                let end = Array(from(coords[first], nc[piece...].reversed()).reversed()), n = nc.count - piece - end.count
+                nc.removeLast(n); ns.removeLast(n); nr.removeLast(n)
+                nc[nc.count - 1] = end[end.count - 1]
+            }
+            for i in kept { nc.append(coords[i]); ns.append(speeds[i]); nr.append(real[i]) }
+            return true
+        }
         let sure = matches.filter { $0.confidence >= MapMatcher.confident }.sorted { ($0.start, $0.seq) < ($1.start, $1.seq) }
         for (k, m) in sure.enumerated() {
             guard let first = at[m.start], let last = at[m.end], first >= next, first <= last, let way = ways[m.wayId] else { continue }
-            let street = way.slice(fromM: m.fromM, toM: m.toM, near: Array(coords[first...last]))
+            var street = way.slice(fromM: m.fromM, toM: m.toM, near: Array(coords[first...last]))
             // Two stretches that meet at a corner: the line turns on the corner, not through the fixes beside it.
-            let joined = nc.last.map { l in street.first.map { Geo.distance(l.lat, l.lon, $0.lat, $0.lon) <= 1 } ?? false } ?? false
-            if !joined {
-                nc += coords[next..<first]; ns += speeds[next..<first]
+            // Unless you went off and came back to it in between: over 40 m farther than by way of the corner.
+            func off(_ a: (lat: Double, lon: Double), _ b: (lat: Double, lon: Double)) -> Double { Geo.distance(a.lat, a.lon, b.lat, b.lon) }
+            var joined = false
+            if next > 0, let l = nc.last, let s = street.first, off(l, s) <= 1 {
+                let went = (next..<max(next, first + 1)).reduce(0.0) { $0 + (real[$1] ? off(coords[$1 - 1], coords[$1]) : 0) }
+                joined = went <= max(off(coords[next - 1], l) + off(l, coords[first]), past) + 40
             }
+            if !joined, recorded(next..<first), let l = nc.last { street = from(l, street) }
+            piece = nc.count
+            past = m.start == m.end ? past + zip(street, street.dropFirst()).reduce(0.0) { $0 + off($1.0, $1.1) } : 0
+            // Up a street and back down it (`MapMatcher.legs`) is walked too.
+            let turned = (k > 0 && sure[k - 1].wayId == m.wayId && sure[k - 1].end == m.start) || (k + 1 < sure.count && sure[k + 1].wayId == m.wayId && sure[k + 1].start == m.end)
+            nr += [Bool](repeating: turned, count: street.count)
             var j = first   // vertices run in travel order, so the nearest fix only moves forward
             for v in street {
                 while j < last, Geo.distance(v.lat, v.lon, coords[j + 1].lat, coords[j + 1].lon) < Geo.distance(v.lat, v.lon, coords[j].lat, coords[j].lon) { j += 1 }
@@ -140,9 +202,10 @@ public enum TripLines {
             // A way too short to hold a fix is timed at the next stretch's first fix: that fix belongs to the next stretch.
             next = k + 1 < sure.count && sure[k + 1].start == m.end ? last : last + 1
         }
-        if next > 0 { nc += coords[next...]; ns += speeds[next...]; coords = nc; speeds = ns }
+        _ = recorded(next..<p.count)
+        coords = nc; speeds = ns; real = nr
         guard next > 0 || !smoothed.isEmpty else { return make(trip) }
-        let clean = Simplify.dropSpikes(coords)   // out-and-back jumps first
+        let clean = Simplify.dropSpikes(coords, walked: real)   // out-and-back jumps first
         let kept = Simplify.douglasPeucker(clean.map { coords[$0] }, tolerance: tolerance).map { clean[$0] }
         let lats = coords.map(\.lat), lons = coords.map(\.lon)
         return TripLine(start: trip.start, end: trip.end, minLat: lats.min()!, maxLat: lats.max()!, minLon: lons.min()!, maxLon: lons.max()!,

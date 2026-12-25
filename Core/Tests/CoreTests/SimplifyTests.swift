@@ -88,6 +88,10 @@ final class SimplifyTests: XCTestCase {
         c.insert(at(50, 60), at: 6)
         c += [at(100, 40), at(110, 35), at(105, 2)]
         XCTAssertEqual(Simplify.dropSpikes(c).map { c[$0].lat }, ((0...10).map { at(Double($0) * 10, 0) } + [at(105, 2)]).map(\.lat))
+        // Walked there and back: the same shape stays; one standing fix at the turn changes nothing.
+        let tip = [at(0, 0), at(30, 0), at(60, 0), at(30, 0), at(0, 0)]
+        XCTAssertLessThan(Simplify.dropSpikes(tip).count, tip.count)
+        XCTAssertEqual(Simplify.dropSpikes(tip, walked: [false, true, true, false, true]).count, tip.count)
         // A real corner (east 100 m, then north 100 m) stays whole.
         let corner = (0...10).map { at(Double($0) * 10, 0) } + (1...10).map { at(100, Double($0) * 10) }
         XCTAssertEqual(Simplify.dropSpikes(corner).count, corner.count)
