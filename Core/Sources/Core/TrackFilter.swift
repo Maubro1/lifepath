@@ -7,7 +7,7 @@ public struct TrackFilter: Sendable {
     private struct Fix { var t: Date; var lat, lon, hAcc: Double }
     private var origin: Fix?            // first accepted sample; Kalman state is metres from here
     private var last: Fix?              // last accepted raw sample
-    private var lastRough: Date?        // last kept rough fix: at most one per 10 s
+    private var lastRough: (t: Date, hAcc: Double)?   // last kept rough fix: at most one per 10 s, unless one twice as accurate comes in
     // Two-model IMM: calm (qa) and manoeuvre (qa × manoeuvre); each a CV Kalman filter, mixed per fix.
     private var models = [CV(), CV()]
     private var mu = [0.9, 0.1]         // model probabilities
@@ -87,11 +87,13 @@ public struct TrackFilter: Sendable {
         guard s.hAcc >= 0 else { return drop("accuracy") }
         if s.speedAccuracy >= 0 { speedAccs.append(s.speedAccuracy) }
         if s.courseAccuracy >= 0 { courseAccs.append(s.courseAccuracy) }
-        guard receivedAt.timeIntervalSince(s.t) <= 10 else { return drop("stale") }
+        guard receivedAt.timeIntervalSince(s.t) <= 10 else {   // "late": newer than all we have, so it could have filled a hole; "stale" only repeats an old position
+            return drop([last?.t, lastRough?.t].compactMap { $0 }.max().map { s.t > $0 } == true ? "late" : "stale")
+        }
         guard s.t.timeIntervalSince(receivedAt) <= 2 else { return drop("future") }
         if s.hAcc >= quality.accuracyCeiling {   // kept raw, never fed to the Kalman state; Wi-Fi fixes report 65 m or more (Apple)
-            if let r = lastRough, s.t.timeIntervalSince(r) < 10 { return drop(s.t > r ? "rough-spacing" : "order") }
-            lastRough = s.t
+            if let r = lastRough, s.t.timeIntervalSince(r.t) < 10, s.t <= r.t || s.hAcc > r.hAcc / 2 { return drop(s.t > r.t ? "rough-spacing" : "order") }
+            lastRough = (s.t, s.hAcc)
             return FilteredPoint(t: s.t, lat: s.lat, lon: s.lon, rawLat: s.lat, rawLon: s.lon, hAcc: s.hAcc, speed: -1, kind: .rough)
         }
         let qa: Double   // acceleration noise of the calm model, m/s^2

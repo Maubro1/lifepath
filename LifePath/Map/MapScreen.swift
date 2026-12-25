@@ -89,7 +89,8 @@ struct MapOptions: Equatable {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var lastLoad = Date.distantPast
     @ObservationIgnored private var liveTask: Task<Void, Never>?
-    @ObservationIgnored private var loading = false, again = false   // a load is running; new data came in meanwhile
+    @ObservationIgnored private var loading = false   // a load is running
+    @ObservationIgnored private var again = false     // new data came in meanwhile
 
     private struct Query: Sendable {
         var minLat, maxLat, minLon, maxLon: Double

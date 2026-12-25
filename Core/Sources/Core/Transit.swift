@@ -103,7 +103,8 @@ public enum Transit {
     }
 
     /// Metres from a fix to a polyline (local flat projection around the fix).
-    static func distance(_ p: FilteredPoint, to line: [(lat: Double, lon: Double)]) -> Double {
+    static func distance(_ p: FilteredPoint, to line: [(lat: Double, lon: Double)]) -> Double { distance((lat: p.lat, lon: p.lon), to: line) }
+    static func distance(_ p: (lat: Double, lon: Double), to line: [(lat: Double, lon: Double)]) -> Double {
         let k = cos(p.lat * .pi / 180), m = 111_320.0
         func xy(_ c: (lat: Double, lon: Double)) -> (x: Double, y: Double) { ((c.lon - p.lon) * m * k, (c.lat - p.lat) * m) }
         var best = Double.infinity

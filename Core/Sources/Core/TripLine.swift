@@ -100,11 +100,12 @@ public enum TripLines {
     }
 
     /// Per point: whether the phone's speed explains how far it lies from the one before, as a GPS jump's never does.
+    /// At walking pace only: on wheels the speed would explain nearly any jump.
     static func walked(_ p: [FilteredPoint], _ at: [(lat: Double, lon: Double)]) -> [Bool] {
         p.indices.map { i in
             guard i > 0, p[i].kind == .moving else { return false }
             let v = max(p[i].speed, p[i - 1].speed), dt = p[i].t.timeIntervalSince(p[i - 1].t)
-            return v >= 0.5 && Geo.distance(at[i - 1].lat, at[i - 1].lon, at[i].lat, at[i].lon) <= 1.5 * v * dt + 5
+            return (0.5...2.5).contains(v) && Geo.distance(at[i - 1].lat, at[i - 1].lon, at[i].lat, at[i].lon) <= 1.5 * v * dt + 5
         }
     }
 

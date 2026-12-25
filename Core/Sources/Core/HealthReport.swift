@@ -88,7 +88,7 @@ public enum HealthReport {
                         if kv.count == 2, let c = Int(kv[1]) { drops[String(kv[0]), default: 0] += c }
                     }
                 }
-                let dropText = ["accuracy", "rough-spacing", "stale", "future", "order", "teleport"]
+                let dropText = ["accuracy", "rough-spacing", "stale", "late", "future", "order", "teleport"]
                     .compactMap { r in drops[r].flatMap { $0 > 0 ? "\(r)=\($0)" : nil } }.joined(separator: ",")
                 let spots = inHour.filter { $0.kind == "gps" && $0.detail == "on spotcheck" }.count
                 out.append("\(hm.string(from: a))  \(pct)%  \(inHour.filter(isWake).count)  \(spots)  "

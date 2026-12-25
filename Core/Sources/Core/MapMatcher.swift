@@ -80,7 +80,37 @@ public enum MapMatcher {
             chain.append(step)
         }
         flush()
+        // Where GPS jumped to for a moment there is a street too, and it was never yours.
+        let away = jumped(points)
+        if !away.isEmpty {
+            out.removeAll { m in
+                let own = points.indices.filter { m.start <= points[$0].t && points[$0].t <= m.end && points[$0].kind != .still }
+                return !own.isEmpty && own.allSatisfy(away.contains)
+            }
+        }
         return bridged(out, points, modeAt, graph)
+    }
+
+    /// Fixes GPS put somewhere else for up to 30 s: it got there and left again far faster than the phone's own speed, while the way past
+    /// them fits that speed.
+    static func jumped(_ p: [FilteredPoint]) -> Set<Int> {
+        let u = p.indices.filter { p[$0].kind == .moving && p[$0].hAcc <= 50 }
+        func leap(_ a: Int, _ b: Int) -> Bool {
+            guard p[a].speed >= 0, p[b].speed >= 0 else { return false }
+            let far = distance(p[a], p[b]) - p[a].hAcc - p[b].hAcc
+            return far > 25 && far > 2.5 * max(p[a].speed, p[b].speed, 1.5) * p[b].t.timeIntervalSince(p[a].t)
+        }
+        var out = Set<Int>(), k = 0
+        while k + 2 < u.count {
+            var next = k + 1
+            if leap(u[k], u[k + 1]) {
+                for m in k + 2..<u.count where p[u[m]].t.timeIntervalSince(p[u[k]].t) <= 30 {
+                    if leap(u[m - 1], u[m]), !leap(u[k], u[m]) { out.formUnion(u[(k + 1)..<m]); next = m; break }
+                }
+            }
+            k = next
+        }
+        return out
     }
 
     /// Where GPS dropped out (over 60 m and 20 s between two precise fixes, no street matched across), and on a bike or in a car also
@@ -104,11 +134,11 @@ public enum MapMatcher {
             from = j
         }
         // A car or bus is on a road, whatever its GPS says of itself: between two fixes on a road, past all those beside it.
+        // On foot too, but only for a path of over 100 m that runs along the street and is as long.
         var roads: [(i: Int, j: Int)] = [], road: Int?
         for (n, j) in used.enumerated() {
-            if modeAt[j] != .car && modeAt[j] != .bus { road = nil } else if onStreet[j] {
-                // Not where the ways between them are linked already, each too short to hold a fix.
-                if let i = road, n > 0, i != used[n - 1], !sure.contains(where: { $0.start == $0.end && $0.start > points[i].t && $0.start <= points[j].t }) { roads.append((i, j)) }
+            if ![.walk, .run, .car, .bus].contains(modeAt[j]) { road = nil } else if onStreet[j] {
+                if let i = road, n > 0, i != used[n - 1] { roads.append((i, j)) }
                 road = j
             }
         }
@@ -116,7 +146,7 @@ public enum MapMatcher {
         for (n, (i, j)) in (roads + pairs).enumerated() where !done.contains(where: { $0.i <= i && j <= $0.j }) && points[i].kind == .moving && points[j].kind == .moving && steady.contains(i) && steady.contains(j) {
             let a = points[i], b = points[j], straight = distance(a, b), dt = b.t.timeIntervalSince(a.t), between = points[(i + 1)..<j].filter { $0.kind != .still }
             // Fixes this poor jump around on their own (indoors): no walk to draw, unless you clearly got away.
-            guard max(a.hAcc, b.hAcc) <= max(30, straight / 4), !sure.contains(where: { ($0.start <= a.t && $0.end >= b.t) || ($0.start == $0.end && $0.start == b.t) }) else { continue }
+            guard max(a.hAcc, b.hAcc) <= max(30, straight / 4), !sure.contains(where: { ($0.start <= a.t && $0.end >= b.t) || ($0.start == $0.end && $0.start > a.t && $0.start <= b.t) }) else { continue }   // nor where the ways between them are linked already, each too short to hold a fix: drawn twice, the line jumps back
             let mode = modeAt[j] ?? modeAt[i], kinds: Set<WayKind>, walking: Bool
             switch mode {
             case .walk?, .run?, .bike?: kinds = [.foot, .cycle, .road]; walking = true
@@ -124,7 +154,9 @@ public enum MapMatcher {
             case nil: walking = straight / dt < 2.5; kinds = walking ? [.foot, .cycle, .road] : [.road]
             default: continue   // rides on rails and water follow their own track
             }
-            guard between.isEmpty || (straight > 40 && [.bike, .car, .bus].contains(mode)) else { continue }
+            let free = walking && n < roads.count   // on foot you may leave the street
+            guard between.isEmpty || (straight > (free ? 100 : 40) && (free || [.bike, .car, .bus].contains(mode))) else { continue }
+            let path = points[i...j].filter { $0.kind != .still }, went = zip(path, path.dropFirst()).reduce(0) { $0 + distance($1.0, $1.1) }
             func ends(_ p: FilteredPoint, _ at: Date, _ time: KeyPath<MatchedStretch, Date>) -> [Candidate] {
                 let all = graph.candidates(lat: p.lat, lon: p.lon, radius: max(30, 2 * p.hAcc)).filter { kinds.contains(graph.ways[graph.index[$0.wayId]!].kind) }
                 let on = sure.first { $0[keyPath: time] == at }?.wayId   // already on a street: go on from there
@@ -141,7 +173,11 @@ public enum MapMatcher {
                     if !between.isEmpty {   // round a corner (1.41 times the straight line), never there and back
                         guard l - off <= 1.45 * Geo.distance(u.lat, u.lon, v.lat, v.lon) + 5 else { continue }
                         let line = r.flatMap { w in graph.ways[graph.index[w.way]!].slice(fromM: w.fromM, toM: w.toM) }
-                        guard line.count > 1, between.allSatisfy({ Transit.distance($0, to: line) <= max(1.2 * $0.hAcc, n < roads.count ? 50 : 0) }) else { continue }
+                        guard line.count > 1, between.allSatisfy({ Transit.distance($0, to: line) <= max(1.2 * $0.hAcc, n >= roads.count ? 0 : free ? 35 : 50) }) else { continue }
+                        // Beside the street and as long, that is GPS drifting (up to 31 m while it claims 14). A short cut is shorter or far
+                        // from the corner, up and down the street is much longer: those stay as recorded.
+                        guard !free || (l - off <= went + 5 && went <= 1.35 * (l - off)
+                            && line.allSatisfy { Transit.distance($0, to: path.map { (lat: $0.lat, lon: $0.lon) }) <= 30 }) else { continue }
                     }
                     best = r; length = l
                 }

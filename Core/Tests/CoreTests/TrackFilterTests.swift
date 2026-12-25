@@ -72,6 +72,16 @@ final class TrackFilterTests: XCTestCase {
         XCTAssertNil(feed(&f, sample(9, hAcc: 900)))
         XCTAssertNotNil(feed(&f, sample(11, hAcc: 900)))
         XCTAssertEqual(f.takeDropCounts()["rough-spacing"], 1)
+        XCTAssertNotNil(feed(&f, sample(13, hAcc: 90)), "a far better one does not wait")
+        XCTAssertNil(feed(&f, sample(15, hAcc: 80)))
+    }
+
+    /// An old position newer than all we have is counted apart from one that repeats what we had.
+    func testLateAndStaleCountedApart() {
+        var f = primed()
+        XCTAssertNil(feed(&f, sample(20), at: 31))
+        XCTAssertNil(feed(&f, sample(0), at: 31))
+        XCTAssertEqual(f.takeDropCounts(), ["late": 1, "stale": 1])
     }
 
     func testCourseSetOnlyWhenAccurate() {
@@ -238,7 +248,7 @@ final class TrackFilterTests: XCTestCase {
         _ = feed(&f, sample(33), at: 30)
         _ = feed(&f, sample(0))
         _ = feed(&f, sample(1, north: 1000))
-        XCTAssertEqual(f.takeDropCounts(), ["accuracy": 1, "stale": 1, "future": 1, "order": 1, "teleport": 1])
+        XCTAssertEqual(f.takeDropCounts(), ["accuracy": 1, "late": 1, "future": 1, "order": 1, "teleport": 1])
         XCTAssertEqual(f.takeDropCounts(), [:])
     }
 }

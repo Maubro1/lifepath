@@ -298,6 +298,42 @@ final class MapMatcherTests: XCTestCase {
         XCTAssertFalse(off(good + drift.map { Fix($0.t, $0.n, $0.e * 2, $0.acc, -1) } + east, .bike).m.contains { $0.start == $0.end })
     }
 
+    /// (seconds, north, east) fixes, matched and drawn on `g`.
+    private func drawn(_ f: [(Double, Double, Double)], _ mode: TravelMode, speed: Double, on g: RoadGraph) -> (m: [MatchedStretch], line: [(north: Double, east: Double)]) {
+        let pts = f.map { (t, n, e) -> FilteredPoint in
+            let c = Geo.offset(lat: 52.37, lon: 4.90, north: n, east: e)
+            return FilteredPoint(t: t0.addingTimeInterval(t), lat: c.lat, lon: c.lon, rawLat: c.lat, rawLon: c.lon, hAcc: 8, speed: speed, kind: .moving)
+        }
+        let m = MapMatcher.match(pts, graph: g, modes: [whole(mode, pts)])
+        let trip = Trip(points: pts, start: pts[0].t, end: pts.last!.t, distance: 1, movingTime: 1)
+        let line = TripLines.snapped(trip, smoothed: [:], matches: m, ways: Dictionary(uniqueKeysWithValues: g.ways.map { ($0.id, $0) })).coords
+        let k = 111_320 * cos(52.37 * Double.pi / 180)
+        return (m, line.map { (north: ($0.lat - 52.37) * 111_320, east: ($0.lon - 4.90) * k) })
+    }
+
+    /// GPS puts a few fixes of a bike ride on another street and comes back: that street was never yours.
+    func testStreetWhereGPSJumpedToIsLeftOut() {
+        let g = RoadGraph(ways: [way(1, .road, [(1, 0, 0), (2, 600, 0)]), way(2, .road, [(3, 0, 150), (4, 600, 150)])])
+        let ride = (0..<60).map { k -> (Double, Double, Double) in (Double(k) * 2, Double(k) * 10, (30...33).contains(k) ? 150 : 0) }
+        XCTAssertFalse(drawn(ride, .bike, speed: 5, on: g).m.contains { $0.wayId == 2 })
+        // Really going there takes time, and stays.
+        let first = (0..<20).map { k -> (Double, Double, Double) in (Double(k) * 2, Double(k) * 10, 0) }
+        let then = (0..<20).map { k -> (Double, Double, Double) in (80 + Double(k) * 2, 200 + Double(k) * 10, 150) }
+        XCTAssertTrue(drawn(first + then, .bike, speed: 5, on: g).m.contains { $0.wayId == 2 })
+    }
+
+    /// A walk that GPS puts 25 m beside the street, as long as the street itself, was on it. A short cut across a corner is not.
+    func testWalkBesideAStreetIsOnIt() {
+        let straight = RoadGraph(ways: [way(1, .road, [(1, 0, 0), (2, 600, 0)])])
+        let beside = (0..<100).map { k -> (Double, Double, Double) in (Double(k) * 4, Double(k) * 6, (35...62).contains(k) ? 25 : 0) }
+        XCTAssertLessThan(drawn(beside, .walk, speed: 1.5, on: straight).line.map { abs($0.east) }.max()!, 8)
+        let corner = RoadGraph(ways: [way(1, .road, [(1, 0, 0), (2, 300, 0)]), way(2, .road, [(2, 300, 0), (3, 300, 300)])])
+        let up = (0..<30).map { k -> (Double, Double, Double) in (Double(k) * 4, Double(k) * 6, 0) }
+        let across = (0..<28).map { k -> (Double, Double, Double) in (120 + Double(k) * 4, 180 + Double(k) * 4.3, Double(k) * 4.3) }
+        let on = (0..<30).map { k -> (Double, Double, Double) in (232 + Double(k) * 4, 300, 120 + Double(k) * 6) }
+        XCTAssertFalse(drawn(up + across + on, .walk, speed: 1.5, on: corner).line.contains { hypot($0.north - 300, $0.east) < 20 })
+    }
+
     /// GPS wakes 70 m off and jumps to the walk a second later: the walk is on its street, the jump along the cross street is not.
     func testJumpAfterGPSWakesIsNoStreet() {
         let w = walk(path: [(0, 0), (600, 0)], speed: 1.4, every: 1, noise: 3, seed: 7, start: t0, doppler: .foot).samples
