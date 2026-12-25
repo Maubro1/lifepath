@@ -193,7 +193,7 @@ struct SettingsView: View {
             Toggle("Download street maps", isOn: settings.$downloadStreets).id("map")
             Toggle("Also on mobile data", isOn: settings.$streetsOnCellular).disabled(!settings.downloadStreets)
         } header: { Text("Map") } footer: {
-            Text("Puts your lines on the real streets and rails. LifePath asks for an area of the map and never sends your trips.")
+            Text("Puts your lines on the real streets and rails. LifePath only asks for pieces of the map, and for train rides roughly where they start and end.")
         }
         Section {
             Toggle("Count cycling in Streets walked", isOn: settings.$countCycling).listRowSeparator(.hidden)
