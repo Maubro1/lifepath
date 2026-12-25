@@ -411,7 +411,9 @@ final class DiaryTests: XCTestCase {
         let diary = try Diary(path: tempPath())
         var w2 = way(2); w2.countable = false
         try diary.saveTile(Tile(x: 0, y: 0), ways: [way(1), w2], stops: [], version: 1)
-        XCTAssertEqual(try diary.countableWays().map(\.id), [1])
+        var got: [Int64] = []
+        try diary.countableWays { got += $0.map(\.id) }
+        XCTAssertEqual(got, [1])
     }
 
     func testHitsReplacedWithMatches() throws {

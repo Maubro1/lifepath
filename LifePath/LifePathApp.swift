@@ -26,7 +26,7 @@ struct LifePathApp: App {
             .onChange(of: scenePhase, initial: true) { _, phase in   // initial: a cold launch is already .active
                 guard !DemoData.active else { return }
                 if phase == .background { Recorder.shared.log("app", "closed"); Recorder.shared.flush(); SmoothingService.appWentToBackground() }
-                if phase == .active { Recorder.shared.log("app", "open"); SigningReminder.schedule(); SmoothingService.appBecameActive() }
+                if phase == .active { Recorder.shared.log("app", "open"); SigningReminder.schedule(); SmoothingService.appBecameActive(); MapStore.shared.start() }
             }
     }
 }

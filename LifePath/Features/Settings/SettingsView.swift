@@ -87,6 +87,7 @@ struct SettingsView: View {
                     Text("System follows your iPhone's light or dark mode.")
                 }
                 Section {
+                    MapRows()
                     Toggle("Download street maps automatically", isOn: settings.$downloadStreets)
                 } header: { Text("Street maps") } footer: {
                     Text("Downloads a map of the streets around your trips, so your lines can follow the real roads and rails. Only the map area is sent, never where you went.")
