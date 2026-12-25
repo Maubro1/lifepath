@@ -28,6 +28,8 @@ import UIKit
     @ObservationIgnored private var engine = MotionEngine(deepSleep: false)
     @ObservationIgnored private var filter = TrackFilter(quality: .balanced)
     @ObservationIgnored private var buffer = PointBuffer()
+    @ObservationIgnored private var clock = SafeClock()
+    @ObservationIgnored private let steady = ContinuousClock.now
     @ObservationIgnored private var diary: Diary?
     @ObservationIgnored private var started = false
     @ObservationIgnored private var recordingWanted = true   // the engine starts in Moving without a command
@@ -66,12 +68,37 @@ import UIKit
         motion = MotionService(recorder: self)
     }
 
+    /// The time the diary goes by: the phone's clock, unless it was set within the last hour (`SafeClock`).
+    private func time() -> Date {
+        let before = clock.offset, now = clock.read(wall: Date(), steady: (ContinuousClock.now - steady) / .seconds(1))
+        if clock.offset != before { buffer.add(LoggedEvent(t: now, kind: "clock", detail: "ahead \(Int(clock.offset)) s")) }
+        return now
+    }
+
+    /// The phone's clock was set a short while ago: places, trips and days wait, they would count time that never passed.
+    var clockChanged: Bool { _ = time(); return clock.offset != 0 }
+
+    /// A changed clock that stayed: rest, filter and timers start over as after a launch, and nothing marked as done lies in the future.
+    private func followClock() {
+        _ = time()
+        guard let change = clock.follow() else { return }
+        let now = time()
+        buffer.add(LoggedEvent(t: now, kind: "clock", detail: "followed \(Int(change)) s"))
+        buffer.add(LoggedEvent(t: now, kind: "state", detail: "moving"))
+        engine = MotionEngine(deepSleep: deepSleep); filter.reset(); motion.stopSteps(); spotTimer?.invalidate()
+        state = .moving; stillSince = nil; lastStill = nil; recordingWanted = true; spotChecking = false; struggle = false; probing = false
+        lastStationCheck = .distantPast; nearStation = false; flushFailedAt = nil
+        guard change < 0 else { return }
+        for key in ["placesProcessedUntil", "activityUntil"] { try? diary?.rewindMeta(key, to: now) }
+        try? diary?.setMeta("smoothingVersion", "")   // trips saved ahead of time would hide the ones before them
+    }
+
     /// Idempotent. Called from `LifePathApp.init` once onboarded (so every background relaunch re-arms everything),
     /// otherwise from the last onboarding page; nothing prompts before it.
     func start() {
         guard !started else { return }
         started = true
-        let now = Date()
+        let now = time()
         buffer.add(LoggedEvent(t: now, kind: "launch", detail: Self.version))
         buffer.add(LoggedEvent(t: now, kind: "state", detail: "moving"))   // the engine starts in Moving
         buffer.add(LoggedEvent(t: now, kind: "struggle", detail: "off"))   // a killed app may have left it on in the report
@@ -99,11 +126,11 @@ import UIKit
     private func resume() {
         guard let diary, !resumed else { return }
         resumed = true
-        let now = Date()
-        try? diary.pruneEvents(olderThan: now.addingTimeInterval(-14 * 86400))
+        let now = time()
         // A background relaunch runs no places pass: load the stored places so resting at a known place works before the app is opened.
         if PlaceService.shared.places.isEmpty { PlaceService.shared.places = (try? diary.places()) ?? [] }
         let last = try? diary.lastPoint()
+        try? diary.pruneEvents(olderThan: min(now, last?.t ?? now).addingTimeInterval(-14 * 86400))   // a clock set far ahead never empties the log
         if lastPoint == nil { lastPoint = last?.t }
         // Relaunched after a rest (swiped away, phone off, a fence exit while suspended): backfill it up to the departure,
         // at most 30 min past the last still point, the longest any reading can have confirmed it.
@@ -121,7 +148,8 @@ import UIKit
 
     func send(_ e: MotionEvent) {
         guard !paused else { return }   // paused: nothing reaches the engine, nothing is recorded
-        let now = Date()
+        followClock()
+        let now = time()
         lastCheckIn = now
         if nearStation, isNight(now) { nearStation = false; _ = engine.handle(.nearStation(false), at: now) }   // also when no fix comes in to check
         let before = engine.state
@@ -131,7 +159,7 @@ import UIKit
         for c in commands { execute(c, now) }
         if engine.state != before {
             state = engine.state
-            if state == .still { stillSince = now; motion.startSteps(from: now) }
+            if state == .still { stillSince = now; motion.startSteps(from: Date()) }
             else if before == .still { stillSince = nil }
             // shortcut: a no-fix fallback (Moving → Still) learns its place after writing its first point at the fence; send it
             // before handling if that first point must sit on the pin too.
@@ -166,8 +194,11 @@ import UIKit
             guard wakeFix(s, reason: "spotcheck") else { return }
             if s.hAcc >= 0 && s.hAcc <= 50 { endSpotCheck() }
         } else if recordingWanted {
-            guard let p = filter.process(s, receivedAt: Date(), activity: lastActivity) else { return send(.tick) }
-            buffer.add(p, at: Date())
+            followClock()
+            let now = time()
+            var s = s; s.t -= clock.offset
+            guard let p = filter.process(s, receivedAt: now, activity: lastActivity) else { return send(.tick) }
+            buffer.add(p, at: now)
             stationCheck(p)
             guard p.kind != .rough else { return send(.roughFix(s)) }   // stored for later judging; the engine decides on precise fixes
             lastPoint = p.t
@@ -191,7 +222,7 @@ import UIKit
         }) { near = false }
         guard near || p.hAcc <= 200 else { return }
         if near != nearStation { nearStation = near; log("station", near ? "near" : "away") }
-        _ = engine.handle(.nearStation(near), at: Date())
+        _ = engine.handle(.nearStation(near), at: time())
     }
 
     /// Spot-check and significant-change positions; a fix older than 10 s is dropped. Returns whether it was sent.
@@ -215,11 +246,11 @@ import UIKit
         guard a != authorization || precise != preciseLocation else { return }
         authorization = a
         preciseLocation = precise
-        buffer.add(LoggedEvent(t: Date(), kind: "permission", detail: precise ? a.rawValue : "\(a.rawValue) approximate"))
+        buffer.add(LoggedEvent(t: time(), kind: "permission", detail: precise ? a.rawValue : "\(a.rawValue) approximate"))
         flush()   // a downgrade can end background running
     }
 
-    func log(_ kind: String, _ detail: String) { buffer.add(LoggedEvent(t: Date(), kind: kind, detail: detail)) }
+    func log(_ kind: String, _ detail: String) { buffer.add(LoggedEvent(t: time(), kind: kind, detail: detail)) }
 
     // MARK: Commands
 
@@ -240,14 +271,14 @@ import UIKit
             lastPoint = p.t
             lastStill = p
         case .resolveDeparture(let since, let until):
-            guard let still = lastStill else { break }
+            guard clock.offset == 0, let still = lastStill else { break }   // iOS's motion history goes by the phone's clock
             let fence = Fence(lat: still.lat, lon: still.lon, radius: still.hAcc)
             let reason = lastWakeReason
             Task {
                 let departure = await motion.departure(stillSince: since, until: now)
                 // Unknown departure after a position-based wake: the walked stretch stays a gap, not still points.
                 if departure == nil, ["geofence", "slc", "relaunch", "spotcheck", "keepalive"].contains(reason) { return }
-                for p in Backfill.stillPoints(fence: fence, from: still.t, to: min(departure ?? now, until)) { buffer.add(p, at: Date()) }
+                for p in Backfill.stillPoints(fence: fence, from: still.t, to: min(departure ?? now, until)) { buffer.add(p, at: time()) }
                 flush()
                 rewindPlaces(to: still.t)
             }
@@ -256,11 +287,11 @@ import UIKit
             let fence = Fence(lat: still.lat, lon: still.lon, radius: still.hAcc)
             Task {
                 // No motion permission, a step burst or moving activity in between: the stretch stays a gap.
-                guard MotionService.available, await motion.departure(stillSince: from, until: to) == nil else {
+                guard clock.offset == 0, MotionService.available, await motion.departure(stillSince: from, until: to) == nil else {
                     return log("gap", "unconfirmed")
                 }
                 // The engine writes the point at `to` itself.
-                for p in Backfill.stillPoints(fence: fence, from: from, to: to) where p.t < to { buffer.add(p, at: Date()) }
+                for p in Backfill.stillPoints(fence: fence, from: from, to: to) where p.t < to { buffer.add(p, at: time()) }
                 flush()
                 rewindPlaces(to: from)
             }
@@ -299,7 +330,7 @@ import UIKit
         gpsOn = on
         location.setGPS(on)
         if on && !recordingWanted { gpsSpot = true }
-        buffer.add(LoggedEvent(t: Date(), kind: "gps", detail: (on ? "on" : "off") + (gpsSpot ? " spotcheck" : "")))
+        buffer.add(LoggedEvent(t: time(), kind: "gps", detail: (on ? "on" : "off") + (gpsSpot ? " spotcheck" : "")))
     }
 
     // MARK: Conditions
@@ -321,7 +352,7 @@ import UIKit
 
     private func setPaused(_ on: Bool) {
         paused = on
-        buffer.add(LoggedEvent(t: Date(), kind: "pause", detail: on ? "on" : "off"))
+        buffer.add(LoggedEvent(t: time(), kind: "pause", detail: on ? "on" : "off"))
         if on { spotTimer?.invalidate(); spotChecking = false }
         location.setPaused(on)
         applyGPS()
@@ -330,7 +361,7 @@ import UIKit
 
     private func refreshConditions() {
         if settings.paused != paused { setPaused(settings.paused) }   // UserDefaults changes land here
-        let now = Date(), p = ProcessInfo.processInfo
+        let now = time(), p = ProcessInfo.processInfo
         let t = p.thermalState, low = p.isLowPowerModeEnabled
         let name = switch t {
         case .nominal: "nominal"
@@ -408,13 +439,13 @@ import UIKit
 
     func flush() {
         guard !holdWrites else { return }
-        if let f = flushFailedAt, Date().timeIntervalSince(f) < 30 { return }   // after a failure, retry at most every 30 s
+        if let f = flushFailedAt, time().timeIntervalSince(f) < 30 { return }   // after a failure, retry at most every 30 s
         if diary == nil { openDiary() }   // before first unlock the protected file can't open yet
         let drops = filter.takeDropCounts()
         if !drops.isEmpty {
-            buffer.add(LoggedEvent(t: Date(), kind: "drops", detail: drops.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ",")))
+            buffer.add(LoggedEvent(t: time(), kind: "drops", detail: drops.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ",")))
         }
-        if let d = filter.takeDopplerSummary() { buffer.add(LoggedEvent(t: Date(), kind: "doppler", detail: d)) }
+        if let d = filter.takeDopplerSummary() { buffer.add(LoggedEvent(t: time(), kind: "doppler", detail: d)) }
         let (points, events) = buffer.take()
         guard !points.isEmpty || !events.isEmpty else { return }
         do {
@@ -426,8 +457,8 @@ import UIKit
             if !points.isEmpty { NotificationCenter.default.post(name: Self.pointsSaved, object: nil) }   // the map redraws if visible
         } catch {
             buffer.putBack(points: points, events: events)
-            if notSavingSince == nil { buffer.add(LoggedEvent(t: Date(), kind: "flush", detail: "failed")); notSavingSince = Date() }
-            flushFailedAt = Date()
+            if notSavingSince == nil { buffer.add(LoggedEvent(t: time(), kind: "flush", detail: "failed")); notSavingSince = time() }
+            flushFailedAt = time()
         }
     }
 

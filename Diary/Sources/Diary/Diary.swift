@@ -696,8 +696,11 @@ public final class Diary: Sendable {
         }
     }
 
-    public func hasAreas(_ tile: Tile) throws -> Bool {
-        try pool.read { db in try Row.fetchOne(db, sql: "SELECT 1 FROM areaTile WHERE x = ? AND y = ?", arguments: [tile.x, tile.y]) != nil }
+    /// Tiles with streets whose borders were never fetched.
+    public func tilesWithoutAreas() throws -> [Tile] {
+        try pool.read { db in
+            try Row.fetchAll(db, sql: "SELECT x, y FROM tile EXCEPT SELECT x, y FROM areaTile").map { Tile(x: $0["x"], y: $0["y"]) }
+        }
     }
 
     /// Which of these relation ids already have a stored shape.
@@ -1004,7 +1007,8 @@ public final class Diary: Sendable {
                 // shortcut: a backup place's name is not carried into a diary that already has places, upgrade if the owner merges old phones
                 if placeless { for t in ["place", "placeCell", "visit"] { try copy(t) } }
                 if result.fresh {
-                    // The backup's caches and cursors describe exactly its points.
+                    // The backup's caches and cursors describe exactly its points; its rests were checked only if it says so.
+                    try db.execute(sql: "DELETE FROM main.meta WHERE key = 'restsChecked'")
                     for t in ["smoothedPoint", "tripLine", "matchedStretch", "modeStretch", "segmentHit", "coveredWay", "day"] { try copy(t) }
                     try db.execute(sql: "INSERT OR REPLACE INTO main.meta(key, value) SELECT key, value FROM b.meta WHERE key NOT LIKE 'ride %'")   // routes don't travel along, so rides ask again
                 } else if result.addedPoints > 0 {

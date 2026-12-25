@@ -696,9 +696,10 @@ final class DiaryTests: XCTestCase {
         let hole: [(lat: Double, lon: Double)] = [(52.01, 5.01), (52.01, 5.02), (52.02, 5.02), (52.01, 5.01)]
         let a = Area(id: 10, level: 8, name: "Utrecht", rings: [ring], holes: [hole])
         let tile = Tile(lat: 52.05, lon: 5.05)
-        XCTAssertFalse(try diary.hasAreas(tile))
+        try diary.saveTile(tile, ways: [], stops: [], version: 1)
+        XCTAssertEqual(try diary.tilesWithoutAreas(), [tile])
         try diary.saveAreas([a], tile: tile)
-        XCTAssertTrue(try diary.hasAreas(tile))
+        XCTAssertTrue(try diary.tilesWithoutAreas().isEmpty)
         XCTAssertEqual(try diary.areas(minLat: 52.04, maxLat: 52.06, minLon: 5.04, maxLon: 5.06), [a])
         XCTAssertTrue(try diary.areas(minLat: 53, maxLat: 54, minLon: 5, maxLon: 6).isEmpty)
         XCTAssertEqual(try diary.storedAreaIds([10, 11]), [10])
@@ -848,6 +849,16 @@ final class DiaryTests: XCTestCase {
         try diary.returnNames()
         XCTAssertEqual(try diary.places().first?.name, "Flat")
         XCTAssertNil(try diary.meta("placeNames"))
+    }
+
+    /// A new install checks its empty diary first; the backup restored after that must still be checked.
+    func testRestsAreCheckedAfterRestoringIntoAnEmptyDiary() throws {
+        let path = tempPath(), backup = try Diary(path: path), diary = try Diary(path: tempPath())
+        try backup.append([pt(100), pt(400)])
+        _ = try diary.repairRests()
+        _ = try Diary.backupSummary(at: path)
+        XCTAssertTrue(try diary.merge(backupAt: path).fresh)
+        XCTAssertNotNil(try diary.repairRests())
     }
 
     func testRepairLeavesAnHonestDiaryAlone() throws {

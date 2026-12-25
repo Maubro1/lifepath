@@ -80,6 +80,16 @@ enum StreetService {
             }
             try finish(diary, &count)
             if try await askRides(diary, net) { count.matched += 1 }
+            // Borders for progress per place, after every trip: unanswered border requests kept a ride with all its streets stored, and every
+            // trip after it, waiting for days. A failure stops them for this run only.
+            if !net.offline, net.failures < 3 {
+                for tile in try diary.tilesWithoutAreas() {
+                    do { try diary.saveAreas(await fetchAreas(tile, net.session, diary), tile: tile); net.pieces += 1 } catch {
+                        if Task.isCancelled { throw CancellationError() }
+                        break
+                    }
+                }
+            }
             // Three pieces that every server failed: the servers are struggling, so downloads pause, remembered across launches: 60 s,
             // doubling to 30 min.
             if net.failures >= 3 {
@@ -101,7 +111,7 @@ enum StreetService {
     /// The downloads of one run.
     private final class Downloads {
         let session: URLSession
-        var pieces = 0, failures = 0, offline = false, borders = true
+        var pieces = 0, failures = 0, offline = false
         init(session: URLSession) { self.session = session }
 
         /// A failure ends the trip's downloads for this run; it stays incomplete and is tried again.
@@ -122,33 +132,26 @@ enum StreetService {
             return try diary.setMatched(tripStart: line.start, version: version, complete: true)   // no trip any more: nothing to match
         }
         // Tiles along the path within the matcher's candidate radius, not the whole box: a long diagonal ride would need thousands.
-        var needed = Set<Tile>()
+        // The part of a ride already on its route's track needs no streets: two long train rides alone asked for 148 tiles.
+        let railed = net == nil ? [] : try diary.matches(tripStart: line.start).filter { $0.wayId < 0 }
+        var needed = Set<Tile>(), wanted = Set<Tile>()
         for p in trip.points {
             // Rough fixes lie ~150 m off (owner data), not their reported 1-2 km: a 300 m strip, not 88 full tiles per train ride.
             let r = p.kind == .rough ? min(p.hAcc, 300) : min(max(30, 2 * p.hAcc), 1500)
             let dLat = r / 111_320, dLon = r / (111_320 * cos(p.lat * .pi / 180))
             let a = Tile(lat: p.lat - dLat, lon: p.lon - dLon), b = Tile(lat: p.lat + dLat, lon: p.lon + dLon)
-            for x in a.x...b.x { for y in a.y...b.y { needed.insert(Tile(x: x, y: y)) } }
+            let off = !railed.contains { $0.start <= p.t && p.t <= $0.end }
+            for x in a.x...b.x { for y in a.y...b.y { needed.insert(Tile(x: x, y: y)); if off { wanted.insert(Tile(x: x, y: y)) } } }
         }
         var complete = true, going = tiles && net != nil
         // In random order: one piece no server delivers can't keep the others from their turn.
-        for tile in try needed.filter({ try !diary.hasTile($0, version: OSM.version) }).shuffled() {
+        for tile in try wanted.filter({ try !diary.hasTile($0, version: OSM.version) }).shuffled() {
             guard going, let net else { complete = false; break }
             do {
                 let fetched = try await fetch(tile, net.session)
                 try diary.saveTile(tile, ways: fetched.ways, stops: fetched.stops, version: OSM.version)
                 net.pieces += 1
             } catch { complete = false; going = false; try net.failed(error) }
-        }
-        // Borders for progress per place; a failure only stops border downloads for this run, never matching.
-        if going, let net, net.borders {
-            for tile in try needed.filter({ try diary.hasTile($0, version: OSM.version) && !diary.hasAreas($0) }) {
-                do { try diary.saveAreas(await fetchAreas(tile, net.session, diary), tile: tile); net.pieces += 1 } catch {
-                    if Task.isCancelled { throw CancellationError() }
-                    net.borders = false   // no more border requests this run; the next run tries again
-                    break
-                }
-            }
         }
         // Ways and stops overlapping the trip's tiles, which already reach the candidate radius past every point.
         var byId: [Int64: Way] = [:], stopById: [Int64: Stop] = [:]

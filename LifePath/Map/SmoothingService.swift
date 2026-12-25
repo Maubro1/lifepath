@@ -25,14 +25,15 @@ enum SmoothingService {
 
     /// Cancellable between trips (each journey is saved whole, in time order, so a cancel leaves a clean prefix).
     static func run(_ diary: Diary) async throws -> (trips: Int, points: Int, lines: Int) {
-        // A new smoother version re-smooths all history once: both cursors start over, the version is stored at the end.
-        // shortcut: a cancelled re-smooth starts over next time; upgrade to a resumable cursor if the log shows it never finishing
+        // A new smoother version re-smooths all history once; until that is done the version carries the last saved journey ("2.9@time"),
+        // so short visits to the app add up instead of each starting over.
         // The trip-line version is part of it: a new line format rebuilds the cache once.
         let version = "\(TripSmoother.version).\(TripLines.version)"
-        let resmooth = try diary.meta(versionKey) != version
+        let done = try diary.meta(versionKey) ?? "", resmooth = done != version
+        let resume = done.hasPrefix(version + "@") ? TimeInterval(done.dropFirst(version.count + 1)).map { Date(timeIntervalSince1970: $0) } : nil
         // Trip lines restart at the newest cached trip (it may have been cut by the last run's end), with the whole journey when a train
         // ride cut it into trips; an empty cache covers all history.
-        let stored = try resmooth ? [] : diary.tripSpans(), linesFrom = TripLines.restart(stored) ?? .distantPast
+        let stored = try resmooth ? [] : diary.tripSpans(), linesFrom = TripLines.restart(stored) ?? resume ?? .distantPast
         var trips = 0, points = 0, lines = 0, kept = Set<Date>()
         var lastEnd: Date?   // end of the last line saved in this run
         func process(_ split: [Trip]) async throws {
@@ -64,6 +65,7 @@ enum SmoothingService {
                 // In place and whole: the old lines stay drawn until the journey replaces them, and stale lines between trips go with it.
                 try diary.replaceTripLines(with: drawn, from: lastEnd ?? linesFrom)
                 lastEnd = journey[journey.count - 1].end
+                if resmooth { try diary.setMeta(versionKey, "\(version)@\(journey[0].start.timeIntervalSince1970)") }   // its start: that journey is read whole again
                 trips += drawn.count; lines += drawn.count
             }
         }
@@ -88,7 +90,7 @@ enum SmoothingService {
 
     private static func execute() async {
         // Locked before first unlock; during a restore's merge nothing starts (the restore runs the chain after it).
-        guard let diary = await MainActor.run(body: { ImportService.shared.merging ? nil : Recorder.shared.readDiary }) else { return }
+        guard let diary = await MainActor.run(body: { ImportService.shared.merging || Recorder.shared.clockChanged ? nil : Recorder.shared.readDiary }) else { return }
         if let fixed = try? diary.repairRests() {
             await MainActor.run { Recorder.shared.log("rests", "moved=\(fixed.moved) removed=\(fixed.removed)") }
             // The old places would go on storing rests at the wrong spot if the run below is cut off.
@@ -106,6 +108,7 @@ enum SmoothingService {
             if wroteLines { NotificationCenter.default.post(name: linesChanged, object: nil) }   // the map reloads once if visible
         }
         await PlaceService.execute(diary)   // same cancellation: a cancelled smooth run returned above, and the places run checks it too
+        await DayService.run(diary)   // before streets too: iOS keeps steps for 7 days, and downloads can outlast every visit to the app
         await StreetService.run(diary)   // after places: downloads may wait on the network, the places run never waits on them
         await DayService.run(diary)   // after streets: re-matched trips change the days' walked distance
     }

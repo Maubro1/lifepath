@@ -2,8 +2,8 @@ import Foundation
 
 /// Finds rests that GPS contradicts: "still" points over 1 km from where a fix or another rest had the phone within the last 10 minutes,
 /// too far to have got there, and over 1 km from the next precise fix as well. In doubt a rest stays as it is.
-/// Filled-in rests at one place during a trip (what wrote them is unknown) made the app learn a second spot as part of that place; from then
-/// on every rest at the second spot was stored at the first.
+/// Filled-in rests at one place during a trip (the phone's clock was set ahead and back, see `SafeClock`) made the app learn a second spot as part
+/// of that place; from then on every rest at the second spot was stored at the first.
 public struct RestCheck {
     public private(set) var moved: [(key: Double, lat: Double, lon: Double)] = []   // rests that happened, but somewhere else
     public private(set) var removed: [Double] = []                                  // rests in the middle of a trip: they never happened
