@@ -55,6 +55,11 @@ for appearance in light dark; do
     sleep 6
     xcrun simctl io "$UDID" screenshot "screens/settings-$part-$appearance.png"
   done
+  for map in downloading ready failed offer; do
+    xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen settings -appearance "$appearance" -scroll map -map "$map"
+    sleep 6
+    xcrun simctl io "$UDID" screenshot "screens/settings-map-$map-$appearance.png"
+  done
   xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen settings -appearance "$appearance" -scroll data -restore 1
   sleep 8
   xcrun simctl io "$UDID" screenshot "screens/restore-$appearance.png"

@@ -434,10 +434,34 @@ public final class Diary: Sendable {
         return (0..<vals.count / 3).map { (vals[$0 * 3], vals[$0 * 3 + 1], vals[$0 * 3 + 2]) }
     }
 
+    /// Whether two shapes are the same but for rounding: the servers send 7 decimals, a map file holds 6.
+    private static func same(_ a: [(lat: Double, lon: Double)], _ b: [(lat: Double, lon: Double)]) -> Bool {
+        a.count == b.count && zip(a, b).allSatisfy { abs($0.lat - $1.lat) < 1.1e-6 && abs($0.lon - $1.lon) < 1.1e-6 }
+    }
+
+    /// Whether a trip's matching holds positions along this way (or route, as -id).
+    private static func used(_ db: Database, _ id: Int64) throws -> Bool {
+        try Row.fetchOne(db, sql: "SELECT 1 FROM matchedStretch WHERE wayId = ? UNION ALL SELECT 1 FROM segmentHit WHERE wayId = ? LIMIT 1", arguments: [id, id]) != nil
+    }
+
     /// One transaction, tile row last: a crash never leaves a tile marked fetched without its ways. A way in two tiles is stored once.
+    /// A stored way keeps its shape when a trip uses it (or when the new one is the same): trips hold positions along that shape.
     public func saveTile(_ tile: Tile, ways: [Way], stops: [Stop], version: Int) throws {
         try pool.write { db in
+            var stored: [Int64: Way] = [:]
+            for k in stride(from: 0, to: ways.count, by: 500) {
+                let ids = ways[k..<min(k + 500, ways.count)].map(\.id)
+                let marks = Array(repeating: "?", count: ids.count).joined(separator: ",")
+                for r in try Row.fetchAll(db, sql: "SELECT * FROM way WHERE id IN (\(marks))", arguments: StatementArguments(ids)) {
+                    let w = Self.way(r)
+                    stored[w.id] = w
+                }
+            }
             for w in ways {
+                if let old = stored[w.id], try (old.nodes == w.nodes && Self.same(old.coords, w.coords)) || Self.used(db, w.id) {
+                    try db.execute(sql: "UPDATE way SET kind = ?, name = ?, countable = ? WHERE id = ?", arguments: [w.kind.rawValue, w.name, w.countable, w.id])
+                    continue
+                }
                 var row: StatementArguments = [w.id, w.kind.rawValue, w.name, w.oneway, Self.pack(w.nodes.map { UInt64(bitPattern: $0) })]
                 row += [Self.pack(w.coords.flatMap { [$0.lat.bitPattern, $0.lon.bitPattern] })]
                 row += [w.coords.map(\.lat).min(), w.coords.map(\.lat).max(), w.coords.map(\.lon).min(), w.coords.map(\.lon).max()]
@@ -617,8 +641,37 @@ public final class Diary: Sendable {
         }
     }
 
-    public func countableWays() throws -> [Way] {
-        try pool.read { db in try Row.fetchAll(db, sql: "SELECT * FROM way WHERE countable = 1 ORDER BY id").map(Self.way) }
+    /// Hands over every way that counts for Streets walked, about `size` at a time, all ways of one name together, so each street is whole:
+    /// a million at once would take over 500 MB (measured).
+    public func countableWays(batch size: Int = 20_000, _ body: ([Way]) throws -> Void) throws {
+        let batches = try pool.read { db in
+            var out: [[Int64]] = [[]], last: String?
+            let rows = try Row.fetchCursor(db, sql: "SELECT id, name FROM way WHERE countable = 1 ORDER BY name, id")
+            while let r = try rows.next() {
+                let name: String? = r["name"]
+                if out[out.count - 1].count >= size, name == nil || name != last { out.append([]) }
+                out[out.count - 1].append(r["id"])
+                last = name
+            }
+            return out
+        }
+        for ids in batches where !ids.isEmpty { try body(ways(ids: ids)) }
+    }
+
+    /// Whether any trip touches the box.
+    public func hasTrips(minLat: Double, maxLat: Double, minLon: Double, maxLon: Double) throws -> Bool {
+        try pool.read { db in
+            try Row.fetchOne(db, sql: "SELECT 1 FROM tripLine WHERE maxLat >= ? AND minLat <= ? AND maxLon >= ? AND minLon <= ? LIMIT 1",
+                             arguments: [minLat, maxLat, minLon, maxLon]) != nil
+        }
+    }
+
+    /// A map file arrived: rides once answered "no route" may ask again, all rides are linked again, and the pause for busy servers ends.
+    public func mapArrived() throws {
+        try pool.write { db in
+            try db.execute(sql: "DELETE FROM meta WHERE key LIKE 'ride %' OR key IN ('streetsRetryAt', 'streetsBackoff')")
+            try db.execute(sql: "INSERT OR REPLACE INTO meta(key, value) VALUES ('linkFrom', '0')")
+        }
     }
 
     /// One transaction: replaces every covered way and the tally "onFoot withBike total".
@@ -727,9 +780,12 @@ public final class Diary: Sendable {
 
     /// Routes found for a tile; the tile is then marked so its routes are not asked for again.
     /// `tile`: marks that tile's routes as stored; nil for the routes of one ride (asked for by its two ends).
+    /// A stored route a ride uses keeps its track, as `saveTile` does for ways.
     public func saveRoutes(_ routes: [Route], tile: Tile?) throws {
         try pool.write { db in
             for r in routes {
+                if let old = try Row.fetchOne(db, sql: "SELECT * FROM route WHERE id = ?", arguments: [r.id]).flatMap(Self.route),
+                   try Self.same(old.path, r.path) || Self.used(db, -r.id) { continue }
                 let lats = r.path.map(\.lat), lons = r.path.map(\.lon)
                 var row: StatementArguments = [r.id, r.mode.rawValue, lats.min(), lats.max(), lons.min(), lons.max()]
                 row += [Self.pack(r.stops.flatMap { [UInt64(bitPattern: $0.id), $0.lat.bitPattern, $0.lon.bitPattern] }), Self.packRings([r.path])]
@@ -1025,6 +1081,8 @@ public final class Diary: Sendable {
                                        arguments: [String(target), target])
                     }
                 }
+                // Which map files every waiting trip has looked in: the restored ones have not looked in this phone's.
+                try db.execute(sql: "DELETE FROM main.meta WHERE key = 'mapFiles'")
                 return .commit
             }
             return result

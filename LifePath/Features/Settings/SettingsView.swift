@@ -189,7 +189,7 @@ struct SettingsView: View {
 
     @ViewBuilder private var mapSections: some View {
         Section {
-            // appmap: the map row goes here
+            MapRows()
             Toggle("Download street maps", isOn: settings.$downloadStreets).id("map")
             Toggle("Also on mobile data", isOn: settings.$streetsOnCellular).disabled(!settings.downloadStreets)
         } header: { Text("Map") } footer: {

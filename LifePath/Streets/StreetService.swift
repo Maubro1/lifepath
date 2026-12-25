@@ -3,7 +3,8 @@ import Diary
 import Foundation
 
 /// Fetches OpenStreetMap ways around smoothed trips and matches each trip to them. Runs at the end of each smoothing run,
-/// so only while the app is open or the phone is charging.
+/// so only while the app is open or the phone is charging. A downloaded map (`MapStore`) is always read first; the servers are for what no
+/// downloaded map holds.
 enum StreetService {
     /// Free public servers with the same OpenStreetMap data, run by OpenStreetMap volunteers in Europe. Either can be "at capacity"
     /// for a while (owner's phone, 30 Nov: every download refused for days), so each request tries both, starting with the last one
@@ -64,15 +65,35 @@ enum StreetService {
             count.matched += 1   // the map redraws, also when no trip is new
         }
 
-        let fresh = try diary.unmatched(version: version).filter(\.fresh)
+        // A map file that is new here: every trip still missing something looks in it, once.
+        let maps = MapStore.files(), names = maps.map { "\($0.region) \($0.date)" }.sorted().joined(separator: ",")
+        let arrived = try diary.meta("mapFiles") ?? "" != names
+        if arrived, !maps.isEmpty { try diary.mapArrived() }
+
+        let fresh = try diary.unmatched(version: version).filter { $0.fresh || (arrived && !maps.isEmpty) }
         for (i, line) in fresh.enumerated() {
             try Task.checkCancellation()
             await Processing.set(.match, .running(Double(i) / Double(fresh.count)),
                                  "Trip \((i + 1).formatted()) of \(fresh.count.formatted()), from \(line.start.formatted(.dateTime.day().month(.wide)))", old: fresh.count > 5)
-            try await match(line, diary, nil, tiles: false, &count)
+            // Rides first look for their rail line; the streets only of what is not on one, or a train ride would store every town it passes.
+            var one = count
+            if try await !match(line, diary, nil, maps, tiles: false, &one), !maps.isEmpty {
+                one = count
+                try await match(line, diary, nil, maps, tiles: true, &one)
+            }
+            count = one
+        }
+        if !maps.isEmpty {
+            for tile in try diary.tilesWithoutAreas() {
+                try Task.checkCancellation()
+                guard let areas = first(maps, { try $0.areas(tile) }) else { continue }
+                try saveAreas(areas, tile, diary)
+            }
         }
         await Processing.set(.match, .running(nil), "Joining train rides and counting streets")
         try finish(diary, &count)
+        if !maps.isEmpty, arrived || !fresh.isEmpty, try await askRides(diary, nil, maps) { count.matched += 1 }
+        if arrived { try diary.setMeta("mapFiles", names) }
         await redraw(count)
         await Processing.set(.match, .done, fresh.count == 1 ? "1 trip done" : "\(fresh.count.formatted()) trips done")
         await Processing.set(.download, .running(nil))
@@ -92,18 +113,17 @@ enum StreetService {
                 try Task.checkCancellation()
                 await Processing.set(.download, .running(Double(i) / Double(work.count)),
                                      "\(left.count.formatted()) trips need a map, \(net.pieces.formatted()) map pieces downloaded", old: work.count > 5)
-                try await match(line, diary, net, tiles: tiles, &count)
+                try await match(line, diary, net, maps, tiles: tiles, &count)
             }
             try finish(diary, &count)
-            if try await askRides(diary, net) { count.matched += 1 }
+            if try await askRides(diary, net, maps) { count.matched += 1 }
             // Borders for progress per place, after every trip: unanswered border requests kept a ride with all its streets stored, and every
             // trip after it, waiting for days. A failure stops them for this run only.
             if !net.offline, net.failures < 3 {
                 await Processing.set(.download, .running(nil), "Getting city borders and joining train rides")
                 for tile in try diary.tilesWithoutAreas() {
                     do {
-                        try diary.saveAreas(await fetchAreas(tile, net.session, diary), tile: tile); net.pieces += 1
-                        try diary.setMeta("coverageDirty", "1")   // the percentages per place are counted again with it
+                        try saveAreas(await fetchAreas(tile, net.session, diary), tile, diary); net.pieces += 1
                     } catch {
                         if Task.isCancelled { throw CancellationError() }
                         break
@@ -125,7 +145,9 @@ enum StreetService {
         let incomplete = try diary.unmatched(version: version).count
         if incomplete == 0 { await Processing.set(.download, .done, "All maps are in") } else {
             let need = incomplete == 1 ? "1 trip still needs its map." : "\(incomplete.formatted()) trips still need their map."
-            let next = !download ? "Downloading is turned off in Settings."
+            let arriving = await MapStore.shared.downloading
+            let next = arriving ? "The map is downloading. They go on the streets as soon as it is in."
+                : !download ? "Downloading is turned off in Settings."
                 : offline ? "There was no internet to use. It continues the next time you open LifePath."
                 : retryAt > Date().timeIntervalSince1970 ? "The map servers are busy. Open LifePath again after \(Date(timeIntervalSince1970: retryAt).formatted(date: .omitted, time: .shortened))."
                 : "It continues the next time you open LifePath."
@@ -155,15 +177,18 @@ enum StreetService {
 
     private static let ridden: Set<TravelMode> = [.train, .tram, .bus, .boat]
 
-    /// Matches one trip with the stored streets; with `net`, after downloading the routes and (`tiles`) the streets it still misses.
-    private static func match(_ line: (start: Date, end: Date, fresh: Bool), _ diary: Diary, _ net: Downloads?, tiles: Bool, _ count: inout Count) async throws {
+    /// Matches one trip with the stored streets, after getting the routes and (`tiles`) the streets it still misses: from a downloaded
+    /// map, else with `net` from the servers. Returns whether it now has everything it needs.
+    @discardableResult private static func match(_ line: (start: Date, end: Date, fresh: Bool), _ diary: Diary, _ net: Downloads?, _ maps: [MapFile],
+                                                 tiles: Bool, _ count: inout Count) async throws -> Bool {
         // shortcut: a trip re-cut with a new start leaves its old matches as an unread cache row, upgrade if the diary grows from it
         guard let trip = try Trips.split(diary.points(from: line.start, to: line.end)).first(where: { $0.start == line.start }) else {
-            return try diary.setMatched(tripStart: line.start, version: version, complete: true)   // no trip any more: nothing to match
+            try diary.setMatched(tripStart: line.start, version: version, complete: true)   // no trip any more: nothing to match
+            return true
         }
         // Tiles along the path within the matcher's candidate radius, not the whole box: a long diagonal ride would need thousands.
         // The part of a ride already on its route's track needs no streets: two long train rides alone asked for 148 tiles.
-        let railed = net == nil ? [] : try diary.matches(tripStart: line.start).filter { $0.wayId < 0 }
+        let railed = net == nil && !tiles ? [] : try diary.matches(tripStart: line.start).filter { $0.wayId < 0 }
         var needed = Set<Tile>(), wanted = Set<Tile>()
         for p in trip.points {
             // Rough fixes lie ~150 m off (owner data), not their reported 1-2 km: a 300 m strip, not 88 full tiles per train ride.
@@ -176,7 +201,12 @@ enum StreetService {
         var complete = true, going = tiles && net != nil
         // In random order: one piece no server delivers can't keep the others from their turn.
         for tile in try wanted.filter({ try !diary.hasTile($0, version: OSM.version) }).shuffled() {
-            guard going, let net else { complete = false; break }
+            try Task.checkCancellation()
+            if tiles, let found = first(maps, { try $0.tile(tile) }) {
+                try diary.saveTile(tile, ways: found.ways, stops: found.stops, version: OSM.version)
+                continue
+            }
+            guard going, let net else { complete = false; continue }
             do {
                 let fetched = try await fetch(tile, net.session)
                 try diary.saveTile(tile, ways: fetched.ways, stops: fetched.stops, version: OSM.version)
@@ -214,10 +244,8 @@ enum StreetService {
             // are no longer downloaded per tile: central Utrecht's 138 routes were refused again and again). Until a server has
             // answered, the ride stays incomplete: a refused request used to leave it off the rails for good.
             if m == nil, ridden.contains(modes[k].mode), let p = anchored.first, let q = anchored.last {
-                if let net, !net.offline, net.failures < 3, try diary.meta(asked(p, q)) == nil {
-                    do {
-                        if let found = try await askRoutes(p, q, diary, net) { m = Transit.match(anchored, routes: found) ?? Transit.match(piece, routes: found) }
-                    } catch { try net.failed(error) }
+                if try diary.meta(asked(p, q)) == nil, let found = try await askRoutes(p, q, diary, net, maps) {
+                    m = Transit.match(anchored, routes: found) ?? Transit.match(piece, routes: found)
                 }
                 if try diary.meta(asked(p, q)) == nil { complete = false }
             }
@@ -244,12 +272,13 @@ enum StreetService {
         count.matched += 1
         count.modes += modes.count
         count.unsure += modes.filter { $0.confidence < TravelModes.confident }.count
+        return complete
     }
 
     /// After a round of matching: rides cut by signal gaps are linked across trips, and the street tally is brought up to date.
     private static func finish(_ diary: Diary, _ count: inout Count) throws {
         let from = try diary.meta("linkFrom").flatMap(TimeInterval.init).map { Date(timeIntervalSince1970: $0) }   // set by `match`, cleared once linked
-        let dirty = try diary.meta("coverageDirty") == "1"   // days were deleted: count streets again without them
+        let dirty = try !["", "0"].contains(diary.meta("coverageDirty") ?? "")   // days were deleted: count streets again without them
         guard from != nil || dirty else { return }
         // Rides cut into pieces by signal gaps or long station stops, linked across trips (looks back 3 h, so a ride still going links later).
         if let from {
@@ -260,18 +289,32 @@ enum StreetService {
             try diary.setMeta("linkFrom", "")
         }
         try Task.checkCancellation()
-        if dirty { try diary.setMeta("coverageDirty", "0") }
-        // shortcut: coverage is recomputed over every downloaded street after each run that matched or fetched, upgrade to per-tile if the run time or memory shows it
-        let ways = try diary.countableWays()
-        let coverage = Coverage.streets(ways: ways, hits: try diary.segmentHits())
-        try diary.saveCoverage(coverage)
+        try diary.setMeta("coverageDirty", "counting")   // a count cut off starts again in the next run
+        // shortcut: every downloaded street is counted again after each run that matched or fetched, upgrade to per-tile if the run time shows it
+        let hits = Dictionary(grouping: try diary.segmentHitsDated(), by: \.hit.wayId)
+        let areas = try diary.areas(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180)
+        var coverage = CoverageResult(ways: [:], onFoot: 0, withBike: 0, total: 0)
         // Progress per city and neighbourhood, for both counting rules so the cycling setting switches at once.
-        let areas = try diary.areas(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180), dated = try diary.segmentHitsDated()
-        for bike in [false, true] {
-            try Task.checkCancellation()
-            let p = Coverage.progress(ways: ways, hits: dated, areas: areas, bike: bike)
-            try diary.saveProgress(p.areas, covered: p.covered, bike: bike)
+        var places: [Bool: [Int64: AreaProgress]] = [:], covered: [Bool: [String: Date]] = [:]
+        try diary.countableWays { ways in
+            let passed = ways.flatMap { hits[$0.id] ?? [] }
+            let r = Coverage.streets(ways: ways, hits: passed.map(\.hit))
+            coverage.ways.merge(r.ways) { a, _ in a }
+            coverage.onFoot += r.onFoot; coverage.withBike += r.withBike; coverage.total += r.total
+            for bike in [false, true] {
+                try Task.checkCancellation()
+                let p = Coverage.progress(ways: ways, hits: passed, areas: areas, bike: bike)
+                for a in p.areas {
+                    var sum = places[bike]?[a.areaId] ?? AreaProgress(areaId: a.areaId, covered: 0, total: 0)
+                    sum.covered += a.covered; sum.total += a.total
+                    places[bike, default: [:]][a.areaId] = sum
+                }
+                covered[bike, default: [:]].merge(p.covered) { a, _ in a }
+            }
         }
+        try diary.saveCoverage(coverage)
+        for bike in [false, true] { try diary.saveProgress(Array((places[bike] ?? [:]).values), covered: covered[bike] ?? [:], bike: bike) }
+        if try diary.meta("coverageDirty") == "counting" { try diary.setMeta("coverageDirty", "0") }   // else days were deleted meanwhile
         count.walked = " walked=\(coverage.onFoot)/\(coverage.total)"
     }
 
@@ -363,14 +406,13 @@ enum StreetService {
     }
 
     /// Asks for the routes between the platforms of rides still off the rails (`linkRides`), then links them again.
-    private static func askRides(_ diary: Diary, _ net: Downloads) async throws -> Bool {
+    private static func askRides(_ diary: Diary, _ net: Downloads?, _ maps: [MapFile]) async throws -> Bool {
         guard let from = try diary.meta("askFrom").flatMap(TimeInterval.init).map({ Date(timeIntervalSince1970: $0) }) else { return false }
         var waiting: Date?, found = false
         for ride in try linkRides(diary, from: from) {
             for (p, q) in ride.ends where try diary.meta(asked(p, q)) == nil {
-                guard !net.offline, net.failures < 3 else { waiting = min(waiting ?? ride.start, ride.start); continue }
-                do { found = try await askRoutes(p, q, diary, net) != nil || found }
-                catch { try net.failed(error); waiting = min(waiting ?? ride.start, ride.start) }
+                found = try await askRoutes(p, q, diary, net, maps) != nil || found
+                if try diary.meta(asked(p, q)) == nil { waiting = min(waiting ?? ride.start, ride.start) }
             }
         }
         if found { try linkRides(diary, from: from) }
@@ -383,12 +425,31 @@ enum StreetService {
         "ride \(Int(p.lat * 1e3)),\(Int(p.lon * 1e3)),\(Int(q.lat * 1e3)),\(Int(q.lon * 1e3))"
     }
 
-    /// The routes serving both ends of a ride, stored; nil when there are none.
-    private static func askRoutes(_ p: FilteredPoint, _ q: FilteredPoint, _ diary: Diary, _ net: Downloads) async throws -> [Route]? {
-        let found = try OSM.parseRoutes(await post(OSM.rideRoutesQuery(from: (p.lat, p.lon), to: (q.lat, q.lon)), net.session)).routes
-        if !found.isEmpty { try diary.saveRoutes(found, tile: nil); net.pieces += 1 }
+    /// The routes serving both ends of a ride, stored; nil when there are none, or when nobody could answer (then `asked` stays unset).
+    private static func askRoutes(_ p: FilteredPoint, _ q: FilteredPoint, _ diary: Diary, _ net: Downloads?, _ maps: [MapFile]) async throws -> [Route]? {
+        let found: [Route]
+        if let file = first(maps, { try $0.routes(from: (p.lat, p.lon), to: (q.lat, q.lon)) }) { found = file }
+        else if let net, !net.offline, net.failures < 3 {
+            do {
+                found = try OSM.parseRoutes(await post(OSM.rideRoutesQuery(from: (p.lat, p.lon), to: (q.lat, q.lon)), net.session)).routes
+                if !found.isEmpty { net.pieces += 1 }
+            } catch { try net.failed(error); return nil }
+        } else { return nil }
+        if !found.isEmpty { try diary.saveRoutes(found, tile: nil) }
         try diary.setMeta(asked(p, q), "1")
-        return found.isEmpty ? nil : found
+        return found.isEmpty ? nil : try diary.routes(ids: found.map(\.id))   // as stored: a route in use keeps its older track
+    }
+
+    /// The first downloaded map that has the answer; a map that can't be read is passed over, so the servers are asked instead.
+    private static func first<T>(_ maps: [MapFile], _ read: (MapFile) throws -> T?) -> T? {
+        for m in maps { if let found = try? read(m) { return found } }
+        return nil
+    }
+
+    private static func saveAreas(_ areas: [Area], _ tile: Tile, _ diary: Diary) throws {
+        let stored = try diary.storedAreaIds(areas.map(\.id))
+        try diary.saveAreas(areas.filter { !stored.contains($0.id) }, tile: tile)
+        try diary.setMeta("coverageDirty", "1")   // the percentages per place are counted again with it
     }
 
     /// Only a map rectangle, or the two rounded ends of a ride, leaves the phone: no cookies, no cache, nothing but the User-Agent.
