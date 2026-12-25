@@ -24,7 +24,8 @@ import SwiftUI
 
     static let shared = Processing()
     var rows: [Step: Row] = [:]
-    var visible = false, finished = false
+    var visible = false
+    var finished = false
 
     var current: Step? { Step.allCases.first { if case .running = rows[$0]?.state { true } else { false } } }
     var paused: Row? { Step.allCases.compactMap { rows[$0] }.first { $0.state == .paused } }
