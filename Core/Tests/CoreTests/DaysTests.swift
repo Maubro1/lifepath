@@ -94,6 +94,14 @@ final class DaysTests: XCTestCase {
         XCTAssertEqual(d.movingTime, 20)
     }
 
+    func testSmoothedRoughRideCounts() {
+        let t0 = local(2026, 11, 17, 12)
+        let pts = (0...20).map { (i: Int) -> FilteredPoint in point(t0.addingTimeInterval(Double(i * 10)), east: Double(i) * 300, kind: .rough) }
+        let smoothed = Dictionary(uniqueKeysWithValues: pts.map { ($0.t, (lat: $0.lat, lon: $0.lon)) })
+        XCTAssertEqual(tally(pts, smoothed: smoothed)["2026-11-17"]!.distance, 6000, accuracy: 10)
+        XCTAssertEqual(tally(pts)["2026-11-17"]!.distance, 0)
+    }
+
     func testSmoothedPositionsUsed() {
         let t0 = local(2026, 11, 17, 12)
         // Zig-zag 20 m either side of a 1 km line east; the smoothed line is straight.

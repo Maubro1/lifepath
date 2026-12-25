@@ -25,19 +25,20 @@ import SwiftUI
     static let shared = Processing()
     var rows: [Step: Row] = [:]
     var visible = false
+    var redrawing = false   // old trips drawn or matched again, not only map downloads: the card then shows that the points stay
     var finished = false
 
     var current: Step? { Step.allCases.first { if case .running = rows[$0]?.state { true } else { false } } }
     var paused: Row? { Step.allCases.compactMap { rows[$0] }.first { $0.state == .paused } }
 
     nonisolated static func begin() async {
-        await MainActor.run { shared.rows = [:]; shared.finished = false; shared.visible = false }
+        await MainActor.run { shared.rows = [:]; shared.finished = false; shared.visible = false; shared.redrawing = false }
     }
     /// Awaited, so updates land in order. `old`: this step redoes old trips, so the card appears.
     nonisolated static func set(_ step: Step, _ state: State, _ detail: String = "", old: Bool = false) async {
         await MainActor.run {
             shared.rows[step] = Row(state: state, detail: detail)
-            if old { shared.visible = true }
+            if old { shared.visible = true; if step != .download { shared.redrawing = true } }
         }
     }
     /// The step that was busy went wrong.
@@ -51,18 +52,26 @@ import SwiftUI
     /// Cut off because the app left the screen; the next run shows it again.
     nonisolated static func hide() async { await MainActor.run { shared.visible = false } }
 
-    /// For screenshots (`-progress 1`).
+    /// The share of all steps done, for the drawing.
+    var share: Double {
+        guard let step = Step.allCases.last(where: { rows[$0] != nil }) else { return 0 }   // the furthest one begun, so the line never shrinks
+        var part = 1.0
+        if case .running(let p) = rows[step]?.state { part = min(max(p ?? 0, 0), 1) }
+        return (Double(step.rawValue) + part) / Double(Step.allCases.count)
+    }
+
+    /// For screenshots (`-progress 1` opened, `-progress 2` closed).
     func sample() {
         rows = [.rests: Row(state: .done, detail: "1,204 rest points corrected"), .lines: Row(state: .done, detail: "428 trips redrawn"),
                 .places: Row(state: .done), .days: Row(state: .done),
                 .match: Row(state: .running(0.62), detail: "Trip 265 of 428, from 12 March")]
-        visible = true
+        visible = true; redrawing = true
     }
 }
 
 /// One line with a bar; tap it for every step.
 struct ProcessingCard: View {
-    @State private var open = DemoData.argument("-progress") != nil
+    @State private var open = DemoData.argument("-progress") == "1"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let work = Processing.shared
 
@@ -94,12 +103,16 @@ struct ProcessingCard: View {
                     .accessibilityLabel("Close")
                 }
             }
-            if !open, let step = work.current { bar(step) }
+            if work.redrawing, !work.finished {
+                RedrawDrawing(share: work.share)
+                Text("Your saved points are safe. Close or update LifePath any time, no backup needed.")
+                    .font(.footnote).foregroundStyle(Color.muted)
+            } else if !open, let step = work.current { bar(step) }
             if open {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(Processing.Step.allCases, id: \.self) { row($0) }
-                        if !work.finished {
+                        if !work.finished, !work.redrawing {
                             Text("You can keep using LifePath or close it. It continues where it left off the next time you open it.")
                                 .font(.footnote).foregroundStyle(Color.muted)
                         }

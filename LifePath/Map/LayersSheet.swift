@@ -24,10 +24,14 @@ struct LayersSheet: View {
                     legend
                     // Always shown: the choice holds for lines, Fog and Heat alike. Switching off the last side switches the other on,
                     // so the map never goes blank and no toggle looks greyed out.
-                    Toggle("Top speed under 40 km/h", isOn: Binding(get: { showSlow }, set: { showSlow = $0; if !$0 { showFast = true } }))
-                    Toggle("Top speed 40 km/h and over", isOn: Binding(get: { showFast }, set: { showFast = $0; if !$0 { showSlow = true } }))
+                    Toggle(isOn: Binding(get: { showSlow }, set: { showSlow = $0; if !$0 { showFast = true } })) {
+                        speedLabel("Top speed under 40 km/h", "Walks, bike rides, slow trips through town")
+                    }
+                    Toggle(isOn: Binding(get: { showFast }, set: { showFast = $0; if !$0 { showSlow = true } })) {
+                        speedLabel("Top speed 40 km/h and over", "Trains, most car and bus trips")
+                    }
                 } header: { Text("Your lines") } footer: {
-                    Text("Applies to lines, Fog and Heat. A trip's top speed is the fastest it went for 15 seconds. Walks and bike rides stay under 40 km/h; trains and most car and bus trips go over, though a slow trip through town can stay under.")
+                    Text("For lines, Fog and Heat. Top speed is the fastest a trip went for 15 seconds.")
                 }
                 Section("Map") {
                     Picker("Map style", selection: $satellite) {
@@ -45,6 +49,13 @@ struct LayersSheet: View {
             .navigationBarTitleDisplayMode(.inline)
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private func speedLabel(_ title: String, _ examples: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            Text(examples).font(.footnote).foregroundStyle(Color.muted)
+        }
     }
 
     @ViewBuilder private var legend: some View {

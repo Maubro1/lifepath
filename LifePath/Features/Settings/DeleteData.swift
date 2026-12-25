@@ -32,11 +32,16 @@ struct DeletePeriodSheet: View {
                 Section {
                     DatePicker("From", selection: $from, in: ...Date(), displayedComponents: .date)
                     DatePicker("To", selection: $to, in: ...Date(), displayedComponents: .date)
-                } footer: {
-                    Text("Deletes everything LifePath recorded on these days: your lines, the places you stayed, steps and the day summaries. Places you only visited on these days are forgotten. This cannot be undone.")
                 }
                 Section {
-                    Button("Delete these days", role: .destructive) { confirming = true }
+                    Label("Your lines and distances", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                    Label("The places you stayed", systemImage: "mappin")
+                    Label("Your steps", systemImage: "figure.walk")
+                } header: { Text("What goes") } footer: {
+                    Text("Places you only visited on these days are forgotten too. This cannot be undone.")
+                }
+                Section {
+                    Button(count == 1 ? "Delete 1 day" : "Delete \(count.formatted()) days", role: .destructive) { confirming = true }
                     if let done { Text("Deleted. \(done.formatted()) saved locations removed.").foregroundStyle(Color.muted) }
                 }
             }
@@ -52,7 +57,12 @@ struct DeletePeriodSheet: View {
                 Text("This cannot be undone. A backup you saved earlier still holds these days.")
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])   // what goes and the button on one screen
+    }
+
+    private var count: Int {
+        let cal = Calendar.current
+        return 1 + abs(cal.dateComponents([.day], from: cal.startOfDay(for: from), to: cal.startOfDay(for: to)).day ?? 0)
     }
 
     static func label(_ a: Date, _ b: Date) -> String {

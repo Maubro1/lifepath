@@ -53,7 +53,8 @@ enum DemoData {
                                 AreaProgress(areaId: 3, covered: 1, total: 7)], covered: Dictionary(uniqueKeysWithValues: walked.map {
                                     (String($0.id), today.addingTimeInterval(9 * 3600)) }), bike: false)
 
-        // Seven days: a morning walk along the walked streets, some days a train ride, a stay at home and at work.
+        // Seven days: a morning walk along the walked streets, stays at home and at work, some days a train ride, then an afternoon
+        // without any record, and an evening walk.
         let home = at(150, 150), work = at(1050, 600)
         var points: [FilteredPoint] = [], lines: [TripLine] = [], days: [DaySummary] = [], steps: [DaySteps] = [], visits: [Visit] = []
         for d in 0..<7 {
@@ -81,7 +82,7 @@ enum DemoData {
             lines.append(TripLine(start: eve, end: side.last!.t, minLat: side.first!.lat, maxLat: side.last!.lat, minLon: side.first!.lon,
                                   maxLon: side.first!.lon, distance: 1190, coords: side.map { ($0.lat, $0.lon, 1.4) }, topSpeed: TripLines.topSpeed(side)))
             if d % 2 == 0 {   // a train ride along the rail in the afternoon
-                let ride = day.addingTimeInterval(15 * 3600)
+                let ride = day.addingTimeInterval(14.6 * 3600)
                 trip += (0..<60).map { k in
                     let p = at(-400 + sin(Double(k) / 6) * 12, -3000 + Double(k) * 110)
                     // 110 m every 6 s: 66 km/h, so the train sits on the fast side of the top-speed filter
@@ -92,15 +93,27 @@ enum DemoData {
             var modes = [ModeStretch(seq: 0, mode: .walk, confidence: 0.9, start: start, end: trip.filter { $0.kind == .moving }.last!.t)]
             if let ride = trip.first(where: { $0.kind == .rough })?.t {
                 modes.append(ModeStretch(seq: 1, mode: .train, confidence: 0.9, start: ride, end: trip.last!.t))
+                let rail = trip.filter { $0.kind == .rough }, lats = rail.map(\.lat)
+                lines.append(TripLine(start: ride, end: rail.last!.t, minLat: lats.min()!, maxLat: lats.max()!, minLon: rail.first!.lon,
+                                      maxLon: rail.last!.lon, distance: 6_490, coords: rail.map { ($0.lat, $0.lon, 22.0) }, topSpeed: TripLines.topSpeed(rail)))
             }
             try diary.saveMatches(tripStart: start, [], modes: modes)
             let walkEnd = trip.filter { $0.kind == .moving }.last!.t
             lines.append(TripLine(start: start, end: walkEnd, minLat: home.lat, maxLat: work.lat, minLon: home.lon, maxLon: work.lon,
-                                  distance: 1500, coords: trip.filter { $0.kind == .moving }.map { ($0.lat, $0.lon, 1.4) },
+                                  distance: 1050, coords: trip.filter { $0.kind == .moving }.map { ($0.lat, $0.lon, 1.4) },
                                   topSpeed: TripLines.topSpeed(trip.filter { $0.kind == .moving })))
-            visits += [Visit(start: day, end: start, placeId: 1), Visit(start: walkEnd, end: day.addingTimeInterval(14.5 * 3600), placeId: 2)]
+            var stays = [Visit(start: day, end: start, placeId: 1), Visit(start: walkEnd, end: day.addingTimeInterval(14.5 * 3600), placeId: 2),
+                         Visit(start: day.addingTimeInterval(17 * 3600), end: eve, placeId: 1)]
+            if d > 0 { stays.append(Visit(start: side.last!.t, end: cal.date(byAdding: .day, value: 1, to: day)!, placeId: 1)) }
+            visits += stays
+            for v in stays {   // resting saves a point every 15 min, just inside the stay: a point's time is its key
+                let p = v.placeId == 1 ? home : work
+                points += stride(from: 1, to: v.end.timeIntervalSince(v.start), by: 900).map { (s: Double) -> FilteredPoint in
+                    FilteredPoint(t: v.start + s, lat: p.lat, lon: p.lon, rawLat: p.lat, rawLon: p.lon, hAcc: 10, speed: 0, kind: .still)
+                }
+            }
             let key = Days.key(day, .current)
-            days.append(DaySummary(day: key, distance: d % 2 == 0 ? 8_100 : 1_500, movingTime: d % 2 == 0 ? 1_900 : 1_100, walked: 1_500, points: trip.count))
+            days.append(DaySummary(day: key, distance: d % 2 == 0 ? 8_730 : 2_240, movingTime: d % 2 == 0 ? 1_950 : 1_600, walked: 2_240, points: trip.count))
             steps.append(DaySteps(day: key, steps: 4_000 + d * 900, distance: 1_500, floorsUp: 3))
         }
         try diary.append(points.sorted { $0.t < $1.t })

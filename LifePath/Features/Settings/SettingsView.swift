@@ -46,113 +46,27 @@ struct SettingsView: View {
             stillSince: recorder.stillSince, lastCheckIn: recorder.lastCheckIn, notSavingSince: recorder.notSavingSince,
             signingExpiry: expiry, now: now, paused: recorder.paused)
         Group {   // pushed from the You tab, inside its navigation stack
+            ScrollViewReader { proxy in
             List { Group {
-                Section { Toggle("Pause", isOn: settings.$paused) }
-                Section("Status") {
-                    Label(s.headline, systemImage: s.level == .problem ? "exclamationmark.triangle" : s.level == .resting ? "moon" : "checkmark.circle")
-                        .foregroundStyle(s.level == .problem ? Color(UIColor(Palette.cherry)) : s.level == .resting ? Color.muted : Color(UIColor(Palette.mode(.bike))))   // as the You pill
-                    if let hint = s.hint { Text(hint) }
-                    InfoRow("Last place saved", value: time(recorder.lastPoint))
-                    InfoRow("Last check where you are", value: time(recorder.lastCheckIn))
-                    if ["Off", "Not set up"].contains(MotionService.stepCounting) {   // only shown when it needs fixing
-                        Button("Open iOS Settings") {
-                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-                        }
-                        .accessibilityHint("Turn on Motion & Fitness for LifePath")
-                    }
-                }
-                Section {
-                    Picker("Recording detail", selection: settings.$quality) {
-                        ForEach(Quality.allCases, id: \.self) { Text(Self.label($0)).tag($0) }
-                    }
-                } header: { Text("Recording") } footer: {
-                    Text("How closely your trips are drawn while you move. More detail uses more battery. LifePath steps down by itself when your phone is hot or in Low Power Mode.")
-                }
-                Section {
-                    Toggle("Show blue location bar", isOn: settings.$showsIndicator)
-                } footer: {
-                    Text("The blue bar at the top of the screen helps your iPhone keep LifePath running. Turn it off to hide it, but recording may stop more often.")
-                }
-                Section {
-                    Toggle("Save extra battery", isOn: settings.$deepSleep)
-                } footer: {
-                    Text("LifePath already saves battery by itself when the battery is low, your phone is warm, Low Power Mode is on, or at night (1:00 to 5:30) while you're at one of your places. Turn this on to always save battery: it checks where you are every 15 minutes instead of every 5, so the first minutes of a trip can be missed.")
-                }
-                Section {
+                statusSection(s)
+                recordingSections
+                dataSection
+                mapSections
+                Section("Appearance") {
                     Picker("Appearance", selection: $appearance) {
                         ForEach(Appearance.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.segmented)
-                } header: { Text("Appearance") } footer: {
-                    Text("System follows your iPhone's light or dark mode.")
                 }
-                Section {
-                    Toggle("Download street maps automatically", isOn: settings.$downloadStreets)
-                } header: { Text("Street maps") } footer: {
-                    Text("Downloads a map of the streets around your trips, so your lines can follow the real roads and rails. Only the map area is sent, never where you went.")
-                }
-                Section {
-                    Toggle("Use mobile data for map downloads", isOn: settings.$streetsOnCellular)
-                } footer: {
-                    Text("Off: street maps only download on Wi-Fi.")
-                }
-                Section {
-                    Toggle("Count cycling in Streets walked", isOn: settings.$countCycling)
-                } footer: {
-                    Text("On: streets you cycled through count as done too. Off: only walking and running count. Car, bus, tram, train and boat never count.")
-                }
-                Section {
-                    if savingBackup {
-                        HStack { ProgressView(); Text("Saving a backup… this can take a minute").foregroundStyle(Color.muted) }
-                    } else {
-                        Button("Save a backup") {
-                            savingBackup = true
-                            Task {
-                                do { backup = try await recorder.backup(); movingBackup = true } catch { backupError = error.localizedDescription }
-                                savingBackup = false
-                            }
-                        }
-                    }
-                    InfoRow(title: "Last backup") {
-                        HStack(spacing: 6) {
-                            if backupOld { Circle().fill(Color.satsuma).frame(width: 8, height: 8).accessibilityHidden(true) }
-                            Text(lastBackup == 0 ? "never" : Date(timeIntervalSince1970: lastBackup).formatted(date: .abbreviated, time: .shortened))
-                        }
-                    }
-                    .accessibilityHint(backupOld ? "A new backup is recommended" : "")
-                } header: { Text("Your data") } footer: {
-                    Text("A copy of everything LifePath remembers. Keep it in Files or iCloud Drive, because deleting the app deletes everything inside it.")
-                }
-                Section {
-                    RestoreButton(title: "Restore from a backup")
-                } footer: {
-                    Text("Adds the trips and places from a backup file, for example after reinstalling LifePath. Nothing you have now is removed.")
-                }
-                Section {
-                    Button("Delete days…", role: .destructive) { deletingDays = true }
-                        .sheet(isPresented: $deletingDays) { DeletePeriodSheet() }
-                } footer: {
-                    Text("Removes everything recorded on the days you choose.")
-                }
-                Section {
-                    Button("Export your trips") { exportingTracks = true }
-                        .accessibilityHint("Choose a format and a period, then where to save the file")
-                        .sheet(isPresented: $exportingTracks) { ExportSheet() }
-                } footer: {
-                    Text("Saves your trips as a file you can open in other map and fitness apps.")
-                }
-                Section {
-                    Button("Save health report") { report = ReportDocument(text: recorder.healthReport()); exporting = true }
-                } header: { Text("Help") } footer: {
-                    Text("A text file about the last 3 days that helps find out what went wrong when something seems off.")
-                }
-                Section {
-                    NavigationLink("Behind the scenes") { DiagnosticsView(pointsToday: pointsToday) }
-                    InfoRow("Refresh in SideStore before", value: expiry.map { time($0) } ?? "unknown")
-                    InfoRow("Version", value: version)
-                }
+                moreSections
                 }
                 .listRowBackground(Color.card)   // paper cards, as everywhere in LifePath
+            }
+            .task {   // screenshots of the lower parts, once the list has settled
+                guard let id = DemoData.argument("-scroll") else { return }
+                try? await Task.sleep(for: .seconds(1))
+                proxy.scrollTo(id, anchor: .top)
+            }
             }
             .scrollContentBackground(.hidden)
             .background(Color.page)
@@ -177,6 +91,128 @@ struct SettingsView: View {
             .alert("Backup failed", isPresented: Binding { backupError != nil } set: { if !$0 { backupError = nil } }) {} message: {
                 Text(backupError ?? "")
             }
+        }
+    }
+
+    // MARK: sections, what matters most first
+
+    @ViewBuilder private func statusSection(_ s: TrackingStatus) -> some View {
+        let colour: Color = s.level == .problem ? Color(UIColor(Palette.cherry)) : s.level == .resting ? Color.muted : Color(UIColor(Palette.mode(.bike)))   // as the You pill
+        let symbol: String = s.level == .problem ? "exclamationmark" : recorder.paused ? "pause.fill" : s.level == .resting ? "moon.fill" : "checkmark"
+        Section {
+            HStack(spacing: 12) {
+                Image(systemName: symbol).font(.title3.weight(.bold)).foregroundStyle(Color.page)
+                    .frame(width: 44, height: 44).background(colour, in: .circle)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(s.headline).font(.headline).foregroundStyle(Color.ink)
+                    Text(s.hint ?? (recorder.paused ? "Your trips are not recorded." : "Last checked where you are: \(time(recorder.lastCheckIn))"))
+                        .font(.subheadline).foregroundStyle(Color.muted)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            let motionOff = ["Off", "Not set up"].contains(MotionService.stepCounting)
+            if motionOff { Text("Steps are not counted. Allow Motion & Fitness for LifePath.") }
+            if motionOff || recorder.authorization != .always || !recorder.preciseLocation {   // only shown when it needs fixing
+                Button("Open iOS Settings") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                }
+            }
+            Toggle("Pause recording", isOn: settings.$paused)
+        }
+    }
+
+    @ViewBuilder private var recordingSections: some View {
+        Section {
+            Picker("Recording detail", selection: settings.$quality) {
+                ForEach(Quality.allCases, id: \.self) { Text(Self.label($0)).tag($0) }
+            }
+            .listRowSeparator(.hidden)
+            DetailDrawing(quality: settings.quality)
+        } header: { Text("Recording") } footer: {
+            Text("Precise and Maximum go one step lower while your phone is hot or in Low Power Mode.")
+        }
+        Section {
+            Toggle("Save extra battery", isOn: settings.$deepSleep).listRowSeparator(.hidden)
+            ChecksDrawing(saving: settings.deepSleep)
+        } footer: {
+            Text(settings.deepSleep ? "The first minutes of a trip can be missed."
+                 : "Turns on by itself when your battery is low, your phone is warm, in Low Power Mode, and at night at your places.")
+        }
+        Section {
+            Toggle("Show blue location bar", isOn: settings.$showsIndicator).listRowSeparator(.hidden)
+            BlueBarDrawing(shown: settings.showsIndicator)
+        } footer: {
+            Text(settings.showsIndicator ? "The bar helps your iPhone keep LifePath running." : "Recording may stop more often without the bar.")
+        }
+    }
+
+    @ViewBuilder private var dataSection: some View {
+        Section {
+            FlowDrawing.backup.listRowSeparator(.hidden).id("data")
+            HStack(spacing: 10) {
+                Image(systemName: backupOld ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                    .foregroundStyle(backupOld ? Color.satsuma : Color(UIColor(Palette.mode(.bike))))
+                    .accessibilityHidden(true)
+                InfoRow("Last backup", value: lastBackup == 0 ? "never" : time(Date(timeIntervalSince1970: lastBackup)))
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityHint(backupOld ? "A new backup is recommended" : "")
+            if savingBackup {
+                HStack { ProgressView(); Text("Saving a backup… this can take a minute").foregroundStyle(Color.muted) }
+            } else {
+                Button("Save a backup") {
+                    savingBackup = true
+                    Task {
+                        do { backup = try await recorder.backup(); movingBackup = true } catch { backupError = error.localizedDescription }
+                        savingBackup = false
+                    }
+                }
+            }
+        } header: { Text("Your data") } footer: {
+            Label("Deleting LifePath deletes your diary too. Only a backup brings it back.", systemImage: "exclamationmark.triangle")
+        }
+        Section {
+            FlowDrawing.restore.listRowSeparator(.hidden)
+            RestoreButton(title: "Restore from a backup")
+        } footer: {
+            Text("For after reinstalling LifePath. You don't need it after an update.")
+        }
+        Section {
+            Button("Export your trips") { exportingTracks = true }
+                .accessibilityHint("For other map and fitness apps")
+                .sheet(isPresented: $exportingTracks) { ExportSheet() }
+            Button("Delete days…", role: .destructive) { deletingDays = true }
+                .sheet(isPresented: $deletingDays) { DeletePeriodSheet() }
+        }
+    }
+
+    @ViewBuilder private var mapSections: some View {
+        Section {
+            // appmap: the map row goes here
+            Toggle("Download street maps", isOn: settings.$downloadStreets).id("map")
+            Toggle("Also on mobile data", isOn: settings.$streetsOnCellular).disabled(!settings.downloadStreets)
+        } header: { Text("Map") } footer: {
+            Text("Puts your lines on the real streets and rails. LifePath asks for an area of the map and never sends your trips.")
+        }
+        Section {
+            Toggle("Count cycling in Streets walked", isOn: settings.$countCycling).listRowSeparator(.hidden)
+            CountsDrawing(cycling: settings.countCycling)
+        }
+    }
+
+    @ViewBuilder private var moreSections: some View {
+        Section {
+            Button("Save health report") { report = ReportDocument(text: recorder.healthReport()); exporting = true }
+            NavigationLink("Behind the scenes") { DiagnosticsView(pointsToday: pointsToday) }
+        } header: { Text("If something seems off") } footer: {
+            Text("The report is a text file about the last 3 days that helps find the cause.")
+        }
+        Section {
+            InfoRow("Version", value: version)
+            InfoRow("Refresh in SideStore before", value: expiry.map { time($0) } ?? "unknown").id("end")
+        } header: { Text("About") } footer: {
+            Text("To update, install the new version over this one. Your diary stays.")
         }
     }
 
@@ -209,9 +245,10 @@ private struct DiagnosticsView: View {
             Section {
                 Toggle("Show trips as recorded", isOn: $recordedLine)
             } footer: {
-                Text("Shows your trips exactly as your phone saved them, before LifePath tidied them up and put them on the streets.")
+                Text("Draws the raw points your phone saved, not yet tidied up or put on the streets.")
             }
             Section {
+                InfoRow("Last location saved", value: Recorder.shared.lastPoint?.formatted(date: .abbreviated, time: .shortened) ?? "none yet")
                 InfoRow("Locations saved today", value: pointsToday.formatted())
                 InfoRow("Locations saved in total", value: stored?.formatted() ?? "…")
             }

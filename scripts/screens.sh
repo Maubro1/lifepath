@@ -45,6 +45,19 @@ for appearance in light dark; do
   xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen streets -appearance "$appearance" -progress 1
   sleep 15
   xcrun simctl io "$UDID" screenshot "screens/progress-$appearance.png"
+  # The same card as it first appears, closed.
+  xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen streets -appearance "$appearance" -progress 2
+  sleep 15
+  xcrun simctl io "$UDID" screenshot "screens/progress-closed-$appearance.png"
+  # The lower parts of Settings, and the preview of a restore.
+  for part in data map end; do
+    xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen settings -appearance "$appearance" -scroll "$part"
+    sleep 6
+    xcrun simctl io "$UDID" screenshot "screens/settings-$part-$appearance.png"
+  done
+  xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen settings -appearance "$appearance" -scroll data -restore 1
+  sleep 8
+  xcrun simctl io "$UDID" screenshot "screens/restore-$appearance.png"
   # Lines by age, with the layers panel's age bar.
   xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen streets -appearance "$appearance" -lineColour "By age" -layers 1
   sleep 15

@@ -86,17 +86,18 @@ struct ExportSheet: View {
                     Picker("Format", selection: $format) {
                         ForEach(ExportFormat.allCases, id: \.self) { Text(Self.label($0)).tag($0) }
                     }
+                    Text(Self.use(format)).font(.subheadline).foregroundStyle(Color.muted)
                     Toggle("All history", isOn: $allHistory)
                     if !allHistory {
                         DatePicker("From", selection: $from, in: firstDay...Date(), displayedComponents: .date)
                         DatePicker("To", selection: $to, in: min(max(firstDay, from), Date())...Date(), displayedComponents: .date)
                     }
                 } footer: {
-                    Text("Your trips as a file other apps can open, as the cleaned-up lines the map shows: on the roads and rails you took. GPX works in most fitness and hiking apps; GeoJSON and KML open in map tools such as Google Earth. Each trip keeps its start and end time. Your newest trips may not be cleaned up yet; those come as recorded. Places you stayed are not included; a backup keeps those.")
+                    Text("Your trips as the map draws them, with start and end times. The newest may still be as recorded. Places you stayed are not included; a backup keeps those.")
                 }
                 Section {
                     if task != nil {
-                        ProgressView("Writing tracks… \(trips) trips")
+                        ProgressView("Saving your trips… \(trips.formatted()) done")
                     } else {
                         Button("Export") { start() }
                             .accessibilityHint("Writes the trips to a file and asks where to save it")
@@ -108,7 +109,7 @@ struct ExportSheet: View {
                 let first = Recorder.shared.readDiary.flatMap { try? $0.firstPointTime() } ?? Date()
                 firstDay = Calendar.current.startOfDay(for: min(first, Date()))
             }
-            .navigationTitle("Export tracks")
+            .navigationTitle("Export your trips")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
             .fileMover(isPresented: $moving, file: file) { result in
@@ -123,6 +124,14 @@ struct ExportSheet: View {
         case .gpx: "GPX"
         case .geojson: "GeoJSON"
         case .kml: "KML"
+        }
+    }
+
+    private static func use(_ f: ExportFormat) -> String {
+        switch f {
+        case .gpx: "For most fitness and hiking apps"
+        case .geojson: "For map tools on a computer"
+        case .kml: "For Google Earth"
         }
     }
 

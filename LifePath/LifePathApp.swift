@@ -10,6 +10,7 @@ struct LifePathApp: App {
             // Screenshots (CI): fixed settings from launch arguments, a generated diary, nothing recorded.
             let d = UserDefaults.standard
             d.set(true, forKey: "onboarded")
+            d.set(Date().timeIntervalSince1970 - 3 * 86_400, forKey: "lastBackup")
             d.set(DemoData.argument("-appearance") ?? "system", forKey: "appearance")
             if let s = DemoData.argument("-screen"), let m = MapMode.allCases.first(where: { $0.rawValue.lowercased() == s }) { d.set(m.rawValue, forKey: "mapMode") }
             Recorder.shared.openDemo()

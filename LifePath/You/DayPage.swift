@@ -2,7 +2,7 @@ import Core
 import Diary
 import SwiftUI
 
-/// One day: its map, its numbers, and the day told as stays and trips.
+/// One day: its map, its numbers, and the day told as stays, the trips between them and what was not recorded.
 struct DayPage: View {
     let day: Date
     @State private var lines: [[(lat: Double, lon: Double)]] = []
@@ -46,7 +46,7 @@ struct DayPage: View {
                 if story.isEmpty {
                     Text("Nothing recorded").font(.subheadline).foregroundStyle(Color.muted)
                 } else {
-                    // The places of the day on a line; the line between two places is the trip (shown on the map above).
+                    // The places of the day on a line; the line between two places is the trip, dashed where nothing was recorded.
                     VStack(spacing: 0) {
                         ForEach(Array(story.enumerated()), id: \.offset) { i, item in row(item, first: i == 0, last: i == story.count - 1) }
                     }
@@ -116,9 +116,25 @@ struct DayPage: View {
             .buttonStyle(.plain)
             .disabled(placeId == nil)
             .accessibilityHint(placeId == nil ? "" : "Rename this place")
-        case .trip:
-            EmptyView()   // trips are not listed as text: the map shows them
+        case let .trip(_, _, time, distance):   // time and distance only: the way of travelling stays internal
+            between("\(Format.time(time)), \(Format.distance(distance))", spoken: "Trip")
+        case let .gap(start, end):
+            between("Nothing recorded, \(Format.time(end.timeIntervalSince(start)))", dashed: true)
         }
+    }
+
+    /// The line between two places with a short text beside it.
+    private func between(_ text: String, spoken: String? = nil, dashed: Bool = false) -> some View {
+        HStack(spacing: 12) {
+            VerticalLine().stroke(dashed ? Color.muted : Color.inset, style: StrokeStyle(lineWidth: 2, dash: dashed ? [2, 5] : []))
+                .frame(width: 30)
+                .accessibilityHidden(true)
+            Text(text).font(.subheadline.monospacedDigit()).foregroundStyle(Color.muted).padding(.vertical, 8)
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 36)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(spoken.map { "\($0), \(text)" } ?? text)
     }
 
     private func span(_ a: Date, _ b: Date) -> String {
@@ -130,9 +146,9 @@ struct DayPage: View {
         let day = day, bike = countCycling, places = PlaceService.shared.places
         let end = Calendar.current.date(byAdding: .day, value: 1, to: day)!
         let read = await Task.detached(priority: .userInitiated) { () -> ([TripLine], [StoryItem], (Double, TimeInterval, Int?, Int))? in
-            guard let lines = try? diary.tripLines(from: day, to: end), let visits = try? diary.visits(from: day, to: end) else { return nil }
-            let modes = ((try? diary.modes(from: day, to: end)) ?? [:]).values.flatMap { $0 }
-            let story = DayStory.build(day: day, visits: visits, places: places, modes: modes, lines: lines) { lat, lon in
+            guard let lines = try? diary.tripLines(from: day, to: end), let visits = try? diary.visits(from: day, to: end),
+                  let points = try? diary.points(from: day, to: end) else { return nil }
+            let story = DayStory.build(day: day, visits: visits, places: places, lines: lines, recorded: points.map(\.t)) { lat, lon in
                 // The nearest named street within about 60 m, from the downloaded street maps only.
                 let near = (try? diary.ways(minLat: lat - 0.0006, maxLat: lat + 0.0006, minLon: lon - 0.001, maxLon: lon + 0.001)) ?? []
                 return near.filter { $0.name != nil && $0.countable }
@@ -147,9 +163,18 @@ struct DayPage: View {
         }.value
         guard let read else { return }
         lines = read.0.map { $0.coords.map { (lat: $0.lat, lon: $0.lon) } }
-        story = read.1.filter { if case .stay = $0 { true } else { false } }
+        story = read.1
         facts = (read.2.0, read.2.1, read.2.2, read.2.3)
         picture = await DaySnapshot.image(key: Days.key(day, .current), lines: lines, dark: scheme == .dark,
                                           size: CGSize(width: 360, height: 220))
+    }
+}
+
+private struct VerticalLine: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.midX, y: r.minY))
+        p.addLine(to: CGPoint(x: r.midX, y: r.maxY))
+        return p
     }
 }

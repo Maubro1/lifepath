@@ -10,6 +10,10 @@ struct RestoreButton: View {
     var body: some View {
         Button(title) { picking = true }
             .accessibilityHint("Pick a LifePath backup file to add to your diary")
+            .task {   // screenshots of the preview, with the demo diary's own backup
+                guard DemoData.argument("-restore") != nil, service.phase == .idle else { return }
+                if let url = try? await Recorder.shared.backup() { await service.read(url) }
+            }
             // All files: the backup is checked by reading it, no file type is declared.
             .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { result in
                 if case .success(let url) = result { Task { await service.read(url) } }
@@ -28,13 +32,14 @@ struct RestoreButton: View {
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { service.cancel() } } }
         case .ready(let s, _):
             List {
+                if s.points > 0 { FlowDrawing.restore }
                 Section {
                     InfoRow("Saved locations", value: s.points.formatted())
                     InfoRow("From", value: s.first?.formatted(date: .abbreviated, time: .omitted) ?? "–")
                     InfoRow("To", value: s.last?.formatted(date: .abbreviated, time: .omitted) ?? "–")
                 } footer: {
-                    Text(s.points == 0 ? "This backup holds no points."
-                         : "These points are added to your diary. Nothing already in it is removed, and a copy of your diary is kept first.")
+                    Text(s.points == 0 ? "This backup is empty."
+                         : "Nothing in your diary is removed. LifePath keeps a copy of it first.")
                 }
             }
             .toolbar {
@@ -49,9 +54,9 @@ struct RestoreButton: View {
         case .rebuilding:
             List {
                 Section {
-                    ProgressView("Rebuilding the map, places, streets and days…")
+                    ProgressView("Drawing your map again…")
                 } footer: {
-                    Text("This can take a few minutes for years of history. Keep LifePath open; if you leave, it continues next time.")
+                    Text("The backup is safely added. This can take a few minutes; if you leave, it goes on next time.")
                 }
             }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { service.cancel() } } }

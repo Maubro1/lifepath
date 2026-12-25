@@ -37,7 +37,7 @@ public struct LifeStats: Sendable, Equatable {
 
 // shortcut: days are keyed in the time zone current at compute time, so a trip abroad may shift by the offset, upgrade if the owner travels across zones and sees it
 public enum Days {
-    public static let version = 1
+    public static let version = 2   // 2: train rides, recorded with rough fixes only, count in the distance
 
     /// "yyyy-MM-dd" of `t` in the calendar's time zone, always Gregorian (the phone's calendar may be Japanese or Buddhist).
     public static func key(_ t: Date, _ calendar: Calendar) -> String {
@@ -70,7 +70,8 @@ public enum Days {
             for (a, b) in zip(trip.points, trip.points.dropFirst()) where a.t >= from {
                 credit(a.t) { $0.movingTime += b.t.timeIntervalSince(a.t) }
             }
-            let precise = trip.points.filter { $0.kind != .rough }   // a rough point can be a kilometre off, as in Trips.split
+            // A rough point can be a kilometre off, so it counts only once smoothed: without them a day lost its whole train ride.
+            let precise = trip.points.filter { $0.kind != .rough || smoothed[$0.t] != nil }
             for (a, b) in zip(precise, precise.dropFirst()) where a.t >= from {
                 let pa = smoothed[a.t] ?? (a.lat, a.lon), pb = smoothed[b.t] ?? (b.lat, b.lon)
                 let d = Geo.distance(pa.lat, pa.lon, pb.lat, pb.lon)

@@ -12,6 +12,12 @@ enum Format {
         return Duration.seconds(Int(s)).formatted(.units(allowed: [.hours, .minutes], width: .narrow))
     }
 
+    /// "15 min", "1 hr 10 min": for places where the short "15m" could be read as metres.
+    static func time(_ s: TimeInterval) -> String {
+        if s < 60 { return "< 1 min" }
+        return Duration.seconds(Int(s)).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated)).replacing(",", with: "")
+    }
+
     /// "yyyy-MM-dd" keys are Gregorian; the date is that day's start in the current calendar.
     static func date(_ key: String) -> Date? {
         let p = key.split(separator: "-").compactMap { Int($0) }
