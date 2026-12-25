@@ -131,6 +131,29 @@ final class TripsTests: XCTestCase {
         XCTAssertEqual(Trips.split(legs([(180, 9), (30, 0), (300, 25), (120, 9)])).count, 1)
     }
 
+    /// Fast, then slower without ever stopping for over 5 min, then fast again is one ride (it crashed the app, v0.9.24 to v0.9.28).
+    func testFastSlowerFastWithoutAStopIsOneRide() throws {
+        let trips = Trips.split(legs([(300, 1.4), (30, 0), (200, 25), (400, 8), (200, 25), (30, 0), (300, 1.4)]))
+        XCTAssertEqual(trips.count, 3)
+        XCTAssertGreaterThan(trips[1].distance, 12_000)
+    }
+
+    /// The last hop into the terminus (30 km/h after a stop) belongs to the ride, so the walk after it is still cut off.
+    func testSlowLastHopBelongsToTheRide() {
+        let trips = Trips.split(legs([(300, 25), (30, 0), (100, 9), (30, 0), (300, 1.4)]))
+        XCTAssertEqual(trips.count, 2)
+        XCTAssertLessThan(TripLines.topSpeed(trips[1].points), 3)
+    }
+
+    /// Kilometre-wide fixes stored as moving (battery saving) jump around: they are rough and never cut a trip.
+    func testCoarseMovingFixesDoNotCutATrip() {
+        let p = (0..<20).map { k in var q = pt(k, dt: Double(k) * 15, dLat: Double(k) * 0.01); q.hAcc = 1414; q.speed = -1; return q }
+        let trips = Trips.split(p)
+        XCTAssertEqual(trips.count, 1)
+        XCTAssertTrue(trips[0].points.allSatisfy { $0.kind == .rough })
+    }
+
+
     /// Rest at home, a minute of wandering fixes within 20 m, rest at home again: no trip. A walk 300 m out and back is one.
     func testPotteringBetweenRestsAtOneSpotIsNoTrip() {
         func still(_ t: Double) -> FilteredPoint { var p = pt(0, dt: t, dLat: 0); p.kind = .still; p.hAcc = 25; return p }

@@ -65,7 +65,7 @@ enum StreetService {
         var backoff = try diary.meta("streetsBackoff").flatMap(TimeInterval.init) ?? 0
         let retryAt = try diary.meta("streetsRetryAt").flatMap(TimeInterval.init) ?? 0
         var left = try diary.unmatched(version: version)
-        if download, !left.isEmpty, now.timeIntervalSince1970 >= retryAt {
+        if download, try !left.isEmpty || diary.meta("askFrom")?.isEmpty == false, now.timeIntervalSince1970 >= retryAt {
             // The two newest trips first, the rest in random order: pieces no server ever delivers can't keep the same trips from their turn.
             left = Array(left.prefix(2)) + left.dropFirst(2).shuffled()
             let net = Downloads(session: makeSession(cellular: cellular))
@@ -78,6 +78,8 @@ enum StreetService {
                 if work.count > 5 { await Processing.show("Downloading streets and rails for old trips…", Double(i) / Double(work.count)) }
                 try await match(line, diary, net, tiles: tiles, &count)
             }
+            try finish(diary, &count)
+            if try await askRides(diary, net) { count.matched += 1 }
             // Three pieces that every server failed: the servers are struggling, so downloads pause, remembered across launches: 60 s,
             // doubling to 30 min.
             if net.failures >= 3 {
@@ -86,7 +88,6 @@ enum StreetService {
                 try diary.setMeta("streetsBackoff", String(backoff))
             } else if net.pieces > 0, backoff > 0 { try diary.setMeta("streetsBackoff", "0") }
             count.tiles = net.pieces
-            try finish(diary, &count)
             await redraw(count)
         }
         let incomplete = try diary.unmatched(version: version).count
@@ -178,19 +179,12 @@ enum StreetService {
             // are no longer downloaded per tile: central Utrecht's 138 routes were refused again and again). Until a server has
             // answered, the ride stays incomplete: a refused request used to leave it off the rails for good.
             if m == nil, ridden.contains(modes[k].mode), let p = anchored.first, let q = anchored.last {
-                let asked = "ride \(Int(p.lat * 1e3)),\(Int(p.lon * 1e3)),\(Int(q.lat * 1e3)),\(Int(q.lon * 1e3))"   // answered once: never asked again
-                if let net, !net.offline, net.failures < 3, try diary.meta(asked) == nil {
+                if let net, !net.offline, net.failures < 3, try diary.meta(asked(p, q)) == nil {
                     do {
-                        let found = try OSM.parseRoutes(await post(OSM.rideRoutesQuery(from: (p.lat, p.lon), to: (q.lat, q.lon)), net.session)).routes
-                        try diary.setMeta(asked, "1")
-                        if !found.isEmpty {
-                            try diary.saveRoutes(found, tile: nil)
-                            net.pieces += 1
-                            m = Transit.match(anchored, routes: found) ?? Transit.match(piece, routes: found)
-                        }
+                        if let found = try await askRoutes(p, q, diary, net) { m = Transit.match(anchored, routes: found) ?? Transit.match(piece, routes: found) }
                     } catch { try net.failed(error) }
                 }
-                if try diary.meta(asked) == nil { complete = false }
+                if try diary.meta(asked(p, q)) == nil { complete = false }
             }
             guard let a = piece.first?.t, let z = piece.last?.t, let m else { continue }
             modes[k].mode = m.route.mode
@@ -224,7 +218,14 @@ enum StreetService {
         let dirty = try diary.meta("coverageDirty") == "1"   // days were deleted: count streets again without them
         guard from != nil || dirty else { return }
         // Rides cut into pieces by signal gaps or long station stops, linked across trips (looks back 3 h, so a ride still going links later).
-        if let from { try diary.setMeta("linkFrom", String(from.timeIntervalSince1970)); try linkRides(diary, from: from); try diary.setMeta("linkFrom", "") }
+        if let from {
+            try diary.setMeta("linkFrom", String(from.timeIntervalSince1970))
+            // Rides still off the rails are asked for by `askRides`, once downloads run.
+            let open = try linkRides(diary, from: from).filter { try diary.meta(asked($0.from, $0.to)) == nil }.map(\.start.timeIntervalSince1970)
+            let earlier = try diary.meta("askFrom").flatMap(TimeInterval.init)
+            if let first = (open + [earlier].compactMap { $0 }).min() { try diary.setMeta("askFrom", String(first)) }
+            try diary.setMeta("linkFrom", "")
+        }
         try Task.checkCancellation()
         if dirty { try diary.setMeta("coverageDirty", "0") }
         // shortcut: coverage is recomputed over every downloaded street after each run that matched or fetched, upgrade to per-tile if the run time or memory shows it
@@ -247,10 +248,11 @@ enum StreetService {
         await MainActor.run { NotificationCenter.default.post(name: SmoothingService.linesChanged, object: nil) }
     }
 
-    /// Only a map rectangle leaves the phone: no cookies, no cache, nothing but the User-Agent.
     /// Train, tram and metro pieces that no trip could snap alone, from 3 h before `from` on, linked into rides (`Transit.link`);
-    /// each trip keeps its share of the ride's track, so its line follows the rails across the gap too.
-    private static func linkRides(_ diary: Diary, from: Date) throws {
+    /// each trip keeps its share of the ride's track, so its line follows the rails across the gap too. Returns the rides that stay
+    /// off the rails, with their first and last platform: a piece's own ends often lie between two stations.
+    @discardableResult private static func linkRides(_ diary: Diary, from: Date) throws -> [(start: Date, from: FilteredPoint, to: FilteredPoint)] {
+        var open: [(start: Date, from: FilteredPoint, to: FilteredPoint)] = []
         var run: [Transit.Piece] = [], owner: [(trip: Trip, seq: Int)] = []
         var previous: Date?   // end of the last piece that may still be joined; nil after a real walk
         var hits: [(hit: SegmentHit, tripStart: Date)]?
@@ -258,12 +260,18 @@ enum StreetService {
         // history is linked once after an update, so nothing may load every route or every ride at once).
         func flush() throws {
             defer { run = []; owner = [] }
-            guard run.count > 1 else { return }
+            guard !run.isEmpty else { return }
             let lat = run.flatMap { $0.points.map(\.lat) }, lon = run.flatMap { $0.points.map(\.lon) }
             // shortcut: rail only, where tunnels and carriages cut rides; upgrade if bus rides show the same gaps
             let routes = try diary.routes(minLat: lat.min()! - 0.01, maxLat: lat.max()! + 0.01, minLon: lon.min()! - 0.01, maxLon: lon.max()! + 0.01)
                 .filter { $0.mode == .train || $0.mode == .tram }
-            let linked = Transit.link(run, routes: routes)
+            let linked = Transit.link(run, routes: routes), done = Set(linked.map(\.piece))
+            let missing = try run.indices.contains { k in
+                guard !done.contains(k) else { return false }
+                let a = run[k].points[0].t, z = run[k].points.last!.t
+                return try !diary.matches(tripStart: owner[k].trip.start).contains { $0.wayId < 0 && $0.start <= z && $0.end >= a }
+            }
+            if missing { open.append((run[0].points[0].t, run[0].lead ?? run[0].points[0], run.last!.tail ?? run.last!.points.last!)) }
             guard !linked.isEmpty else { return }
             if hits == nil { hits = try diary.segmentHitsDated() }
             for (start, shares) in Dictionary(grouping: linked, by: { owner[$0.piece].trip.start }) {
@@ -311,8 +319,37 @@ enum StreetService {
             }
         }
         try flush()
+        return open
     }
 
+    /// Asks for the routes between the platforms of rides still off the rails (`linkRides`), then links them again.
+    private static func askRides(_ diary: Diary, _ net: Downloads) async throws -> Bool {
+        guard let from = try diary.meta("askFrom").flatMap(TimeInterval.init).map({ Date(timeIntervalSince1970: $0) }) else { return false }
+        var waiting: Date?, found = false
+        for ride in try linkRides(diary, from: from) where try diary.meta(asked(ride.from, ride.to)) == nil {
+            guard !net.offline, net.failures < 3 else { waiting = min(waiting ?? ride.start, ride.start); continue }
+            do { found = try await askRoutes(ride.from, ride.to, diary, net) != nil || found }
+            catch { try net.failed(error); waiting = min(waiting ?? ride.start, ride.start) }
+        }
+        if found { try linkRides(diary, from: from) }
+        try diary.setMeta("askFrom", waiting.map { String($0.timeIntervalSince1970) } ?? "")
+        return found
+    }
+
+    /// Answered once, a ride's two ends are never asked again.
+    private static func asked(_ p: FilteredPoint, _ q: FilteredPoint) -> String {
+        "ride \(Int(p.lat * 1e3)),\(Int(p.lon * 1e3)),\(Int(q.lat * 1e3)),\(Int(q.lon * 1e3))"
+    }
+
+    /// The routes serving both ends of a ride, stored; nil when there are none.
+    private static func askRoutes(_ p: FilteredPoint, _ q: FilteredPoint, _ diary: Diary, _ net: Downloads) async throws -> [Route]? {
+        let found = try OSM.parseRoutes(await post(OSM.rideRoutesQuery(from: (p.lat, p.lon), to: (q.lat, q.lon)), net.session)).routes
+        if !found.isEmpty { try diary.saveRoutes(found, tile: nil); net.pieces += 1 }
+        try diary.setMeta(asked(p, q), "1")
+        return found.isEmpty ? nil : found
+    }
+
+    /// Only a map rectangle leaves the phone: no cookies, no cache, nothing but the User-Agent.
     private static func makeSession(cellular: Bool) -> URLSession {
         let c = URLSessionConfiguration.ephemeral
         c.allowsCellularAccess = cellular

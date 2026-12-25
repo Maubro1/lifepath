@@ -99,6 +99,38 @@ final class TransitTests: XCTestCase {
         XCTAssertNil(Transit.match(ride(2000, 8000), routes: [line(1, reversed: true)]))
     }
 
+    func testStationIsAsWideAsAStation() {
+        // Boarding noticed 200 m from the route's stop still counts (two of the owner's fast-tram rides), 300 m does not.
+        XCTAssertNotNil(Transit.match(ride(2200, 8000), routes: [line(1)]))
+        XCTAssertNil(Transit.match(ride(2300, 8000), routes: [line(1)]))
+    }
+
+    func testRoughFixesRuleOutADetour() throws {
+        // Two lines join the same stations, one over a 5 km detour: rough fixes 200 m off the straight track settle it; it was a tie.
+        var detour = line(2)
+        detour.path = detour.path[...8] + stride(from: 2000.0, through: 8000, by: 250).map { at($0, 5000) } + detour.path[32...]
+        detour.stops = [detour.stops[1], detour.stops[4]]
+        let p = ride(2000, 8000, offset: 0).enumerated().map { i, q in
+            guard i > 0, i < 24 else { return q }
+            var r = q; let c = at(2000 + Double(i) * 250, 200); r.lat = c.lat; r.lon = c.lon; r.kind = .rough; r.hAcc = 1414; r.speed = -1; return r
+        }
+        XCTAssertEqual(try XCTUnwrap(Transit.match(p, routes: [line(1), detour])).route.id, 1)
+        XCTAssertNil(Transit.match(p, routes: [detour]))
+    }
+
+    func testAPlatformPastTheNextPieceIsNotThisPiecesEnd() {
+        // A false stop halfway cut the ride; both pieces found the same platforms and each claimed the whole ride.
+        func stand(_ e: Double, _ t: Double) -> FilteredPoint {
+            let c = at(e, 5); return FilteredPoint(t: t0 + t, lat: c.lat, lon: c.lon, rawLat: c.lat, rawLon: c.lon, hAcc: 10, speed: 0, kind: .still)
+        }
+        var a = piece(2400, 4500, after: 60), b = piece(5000, 7600, after: 200)
+        a.lead = stand(2000, 0); a.tail = stand(8000, 400); b.lead = stand(2000, 0); b.tail = stand(8000, 400)
+        let out = Transit.link([a, b], routes: [line(1)])
+        XCTAssertEqual(out.map(\.piece), [0, 1])
+        XCTAssertEqual(out[0].stretch.toM, out[1].stretch.fromM, accuracy: 1e-9)
+        XCTAssertEqual(out.map { $0.stretch.toM - $0.stretch.fromM }.reduce(0, +), 6000, accuracy: 5)
+    }
+
     func testOffTrackRejected() {
         // Fixes 400 m away from the track (a motorway beside it) are not this train.
         XCTAssertNil(Transit.match(ride(2000, 8000, offset: 400), routes: [line(1)]))

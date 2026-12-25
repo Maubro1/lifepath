@@ -196,4 +196,16 @@ final class TravelModesTests: XCTestCase {
         let s = TravelModes.settle([stretch(.bike, 0, 599)], points: points([(0, 600, 5)]))
         XCTAssertEqual(s.map(\.mode), [.bike])
     }
+
+    /// Ten minutes of rough fixes at 25 m/s, then a minute of slow steps on the platform: a train, not a walk.
+    func testRoughRideWithStepsOnThePlatformIsNoWalk() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        func fix(_ t: Double, _ north: Double, _ kind: PointKind) -> FilteredPoint {
+            let p = Geo.offset(lat: 52, lon: 5, north: north, east: 0)
+            return FilteredPoint(t: t0 + t, lat: p.lat, lon: p.lon, rawLat: p.lat, rawLon: p.lon, hAcc: kind == .rough ? 1414 : 15, speed: kind == .rough ? -1 : 0.5, kind: kind)
+        }
+        let p = (0...20).map { fix(Double($0) * 30, Double($0) * 750, .rough) } + (1...6).map { fix(600 + Double($0) * 5, 15_000, .moving) }
+        let s = TravelModes.settle([ModeStretch(seq: 0, mode: .train, confidence: 1, start: p[0].t, end: p[26].t)], points: p)
+        XCTAssertEqual(s.map(\.mode), [.train])
+    }
 }

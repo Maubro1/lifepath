@@ -9,6 +9,7 @@ public struct Trip: Sendable, Equatable {
 }
 
 public enum Trips {
+    static let coarse = Quality.balanced.accuracyCeiling   // m: a worse fix says nothing about jumps, distance or the track
     /// Moving and rough points; a still point, a gap > maxGap or a jump > maxJump between precise points ends a trip (a rough
     /// point can be a kilometre off, so it never counts as a jump); trips with < 2 points are dropped.
     /// A still point first trims the run's slow settling tail (within 30 m of it and within 5 m of the fix before it), then ends the trip at its position.
@@ -25,7 +26,8 @@ public enum Trips {
             guard run.count >= 2 else { return }
             trips += rides(run).map(trip)
         }
-        for p in points {
+        for var p in points {
+            if p.kind == .moving, p.hAcc > coarse { p.kind = .rough }   // battery saving stored kilometre-wide fixes as moving (30 Nov: one train ride became four trips)
             guard p.kind != .still else {
                 defer { rest = p }
                 if let a = rest, let first = run.first, first.t.timeIntervalSince(a.t) <= 1800 {
@@ -42,7 +44,7 @@ public enum Trips {
                 }
                 // Kind .moving so the end fix counts as movement; skipped across a gap/jump like any other fix.
                 if let last = lastFix, p.t.timeIntervalSince(last.t) <= maxGap, Geo.distance(last.lat, last.lon, p.lat, p.lon) <= maxJump {
-                    var end = p; end.kind = .moving; run.append(end)
+                    var end = p; end.kind = p.hAcc > coarse ? .rough : .moving; run.append(end)
                 }
                 flush(); continue
             }
@@ -90,7 +92,7 @@ public enum Trips {
 
     /// A run cut around its train rides (owner, 30 Nov: "label the part between the station where the high top speeds started and
     /// the station where they ended; everything outside of that is a different trip"). A ride is a stretch moving faster than
-    /// 40 km/h (over a minute's mean) for at least 2 min, from the last moment at walking pace or slower before it (the platform)
+    /// 40 km/h (over a minute's mean) for at least 2 min, with the slower hops (over 25 km/h) within 5 min around it, from the last moment at walking pace or slower before it (the platform)
     /// to the first one after it; rides with less than 5 min between them are one ride (stops along the line). The walk before,
     /// between or after becomes its own trip only when it goes somewhere (150 m from the ride's end) at foot or bike speed
     /// (top under 25 km/h), so a car leaving town never splits, nor does shuffling on the platform. Pieces share their boundary
@@ -105,19 +107,25 @@ public enum Trips {
             while j < p.count, p[j].t.timeIntervalSince(p[i].t) <= 30 { if pace[j] >= 0 { sum += pace[j]; n += 1 }; j += 1 }
             return n > 0 ? sum / n : -1
         }
-        let fast = p.indices.filter { mean($0) > 40 / 3.6 }
+        let means = p.indices.map(mean)
         var groups: [[Int]] = []
-        for i in fast {
+        for i in p.indices where means[i] > 25 / 3.6 {
             if let g = groups.last?.last, p[i].t.timeIntervalSince(p[g].t) <= 300 { groups[groups.count - 1].append(i) } else { groups.append([i]) }
         }
-        groups = groups.filter { p[$0[$0.count - 1]].t.timeIntervalSince(p[$0[0]].t) >= 120 }
+        groups = groups.filter { g in
+            let fast = g.filter { means[$0] > 40 / 3.6 }
+            return fast.count > 1 && p[fast[fast.count - 1]].t.timeIntervalSince(p[fast[0]].t) >= 120
+        }
         guard !groups.isEmpty else { return [p] }
         let slow = { (i: Int) in pace[i] >= 0 && pace[i] < 2 }
         var bounds: [(s: Int, e: Int)] = []
         for g in groups {
             let floor = bounds.last?.e ?? 0
-            let s = (floor..<g[0]).last(where: slow) ?? floor
-            let e = ((g[g.count - 1] + 1)..<p.count).first(where: slow) ?? p.count - 1
+            // A minute's mean runs on for some seconds while standing: the ride itself is from its first to its last moving point.
+            let a = g.first { !slow($0) } ?? g[0], b = g.last { !slow($0) } ?? g[g.count - 1]
+            let e = ((b + 1)..<p.count).first(where: slow) ?? p.count - 1
+            if floor > a { bounds[bounds.count - 1].e = e; continue }   // no stop since the last fast stretch: the same ride
+            let s = (floor..<a).last(where: slow) ?? floor
             bounds.append((s, e))
         }
         // A piece outside the rides counts as a walk when it goes somewhere at foot or bike speed.

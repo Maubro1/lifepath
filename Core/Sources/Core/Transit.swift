@@ -36,8 +36,9 @@ public struct Route: Sendable, Equatable {
 /// Snaps a ride to the line it was on (stage 7 spec, section 3): its first and last fixes lie near two stops of one route
 /// relation, boarding before alighting (which settles the direction), and its fixes follow that route's track between them.
 public enum Transit {
-    /// Stop radius by mode: stations are big, bus stops small.
-    static func radius(_ m: TravelMode) -> Double { m == .train ? 150 : m == .bus ? 40 : 80 }
+    /// Stop radius by mode: stations are big, bus stops small. Train: 250 m got all 24 rail rides of 16-30 Nov 2026 right, 150 m
+    /// missed two; 350 m and more picked the next tram stop more often.
+    static func radius(_ m: TravelMode) -> Double { m == .train ? 250 : m == .bus ? 40 : 80 }
     /// How close fixes must follow the track.
     static func tolerance(_ m: TravelMode) -> Double { m == .train || m == .boat ? 60 : 30 }
 
@@ -61,6 +62,10 @@ public enum Transit {
             let precise = piece.filter { p in p.kind == .moving && ![r.stops[i], r.stops[j]].contains { Geo.distance(p.lat, p.lon, $0.lat, $0.lon) <= rad } }
             let near = precise.filter { distance($0, to: slice) <= tolerance(r.mode) }.count
             guard precise.isEmpty || Double(near) >= 0.7 * Double(precise.count) else { continue }
+            // Rough fixes lie about 200 m off the right track (median, at most 240 m over 17 rides) and kilometres off a detour between
+            // the same stations, which otherwise ties with it.
+            let rough = piece.filter { $0.kind == .rough }.map { distance($0, to: slice) }.sorted()
+            if rough.count >= 5, rough[rough.count / 2] > 1500 { continue }
             let passed = r.stops[(i + 1)..<j].filter { s in piece.contains { Geo.distance($0.lat, $0.lon, s.lat, s.lon) <= rad } }.count
             let length = zip(slice, slice.dropFirst()).map { Geo.distance($0.lat, $0.lon, $1.lat, $1.lon) }.reduce(0, +)
             if let b = best {
@@ -122,7 +127,10 @@ public enum Transit {
             var j = i, found = false
             while !found, j < pieces.count, j - i <= 8, j == i || pieces[j].joins {
                 defer { if !found { j += 1 } }
-                let plain = pieces[i...j].flatMap(\.points), lead = pieces[i].lead, tail = pieces[j].tail
+                let plain = pieces[i...j].flatMap(\.points)
+                // A platform on the far side of a joined piece belongs to that piece, or one piece would claim the whole ride.
+                let lead = pieces[i].lead.flatMap { i > 0 && pieces[i].joins && $0.t <= pieces[i - 1].points.last!.t ? nil : $0 }
+                let tail = pieces[j].tail.flatMap { j + 1 < pieces.count && pieces[j + 1].joins && $0.t >= pieces[j + 1].points[0].t ? nil : $0 }
                 let anchored = (lead.map { [$0] } ?? []) + plain + (tail.map { [$0] } ?? [])
                 guard let m = match(anchored, routes: routes) ?? (anchored.count > plain.count ? match(plain, routes: routes) : nil) else { continue }
                 let r = m.route, rad = radius(r.mode)

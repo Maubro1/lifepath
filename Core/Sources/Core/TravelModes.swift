@@ -17,7 +17,7 @@ public struct ModeStretch: Sendable, Equatable, Codable {
 /// Travel mode per stretch: a small Hidden Markov Model over 30 s windows of a trip, decoded with Viterbi in log space.
 /// Features: CoreMotion activity, speed, halts at mapped stops, nearness to each network, share of rough fixes.
 public enum TravelModes {
-    public static let version = 6   // 5: rides anchored to the platform (Transit.link); 6: train rides cut into trips of their own; re-matches history once
+    public static let version = 7   // 5: rides anchored to the platform (Transit.link); 6: train rides cut into trips of their own; 7: rides of rough fixes no longer walks, wider stations; re-matches history once
     public static let confident = 0.6
 
     /// What one 30 s window shows.
@@ -183,7 +183,7 @@ public enum TravelModes {
 
     /// Whole rides between walks, after the 30 s windows: consecutive non-foot stretches form one piece (a change of vehicle
     /// passes through walking). A piece whose 95th-percentile speed is walking pace is a walk (one GPS spike sets a maximum,
-    /// not a P95); at cycling speeds with a bike window it is a bike; otherwise it keeps its longest confident mode, which the
+    /// not a P95; rough fixes count at their run's speed); at cycling speeds with a bike window it is a bike; otherwise it keeps its longest confident mode, which the
     /// windows chose with rail, tram, ferry and bus-stop evidence, or becomes `vehicle` when no mode is confident.
     public static func settle(_ stretches: [ModeStretch], points: [FilteredPoint]) -> [ModeStretch] {
         let foot: Set<TravelMode> = [.walk, .run]
@@ -192,12 +192,18 @@ public enum TravelModes {
             if let last = pieces.last?.last, !foot.contains(last.mode), !foot.contains(s.mode) { pieces[pieces.count - 1].append(s) }
             else { pieces.append([s]) }
         }
+        // Without the rough fixes a few slow steps on the platform made a whole train ride a walk (5 of the owner's 17 rides).
+        let rough = MapMatcher.roughRunSpeed(points)
+        let known = points.indices.compactMap { i -> (t: Date, v: Double)? in
+            let v = points[i].kind == .rough ? rough[i] : points[i].speed
+            return v >= 0 ? (points[i].t, v) : nil
+        }
         var out: [ModeStretch] = []
         for piece in pieces {
             let first = piece[0], start = first.start, end = piece[piece.count - 1].end
             var mode = first.mode, confidence = first.confidence
             if !foot.contains(first.mode) {
-                let speeds = points.filter { $0.t >= start && $0.t <= end && $0.speed >= 0 }.map(\.speed).sorted()
+                let speeds = known.filter { $0.t >= start && $0.t <= end }.map(\.v).sorted()
                 let p95 = speeds.isEmpty ? nil : speeds[min(speeds.count - 1, Int(Double(speeds.count) * 0.95))]
                 var time: [TravelMode: Double] = [:]
                 for s in piece where s.confidence >= confident { time[s.mode, default: 0] += s.end.timeIntervalSince(s.start) }

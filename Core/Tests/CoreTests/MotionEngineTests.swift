@@ -173,6 +173,67 @@ final class MotionEngineTests: XCTestCase {
         }
     }
 
+    /// Two minutes at a stop, then a fix still on the spot but moving at 5 m/s (a bus pulling away): no rest (18 Nov 2026).
+    func testNoRestOnAFixThatMoves() {
+        func stop(_ speed: Double) -> MotionState {
+            var e = MotionEngine(deepSleep: false)
+            var rng = SeededRandom(seed: 31)
+            for t in 0...100 { let p = standing(Double(t), east: 168, rng: &rng); send(&e, .fix(p), Double(t)) }
+            var p = standing(125, east: 168, rng: &rng); p.speed = speed
+            send(&e, .fix(p), 125); send(&e, .tick, 130)
+            return e.state
+        }
+        XCTAssertEqual(stop(0), .still)
+        XCTAssertEqual(stop(5), .settling)
+    }
+
+    /// One precise fix in a slow train, then rough ones whose error still reaches back to it: no rest (27 Nov 2026).
+    func testRoughFixesAfterOnePreciseFixProveNoStop() {
+        var e = MotionEngine(deepSleep: false)
+        _ = ride(&e, until: 600)
+        send(&e, .fix(route(to: 18_030, speed: 30, from: 600, startEast: 18_000, seed: 6)[0]), 600)
+        XCTAssertEqual(e.state, .settling)
+        for t in stride(from: 610.0, through: 900, by: 10) {
+            let r = Geo.offset(lat: 52.37, lon: 4.90, north: 0, east: 18_000 + 4.5 * (t - 600))
+            send(&e, .roughFix(Sample(t: at(t), lat: r.lat, lon: r.lon, hAcc: 1414, speed: -1, course: -1)), t)
+            XCTAssertNotEqual(e.state, .still, "Still at \(t) s")
+        }
+    }
+
+    /// Resting under a station roof, only cell positions claiming 1414 m: the train is noticed within 700 m, not after 1.4 km; the
+    /// same readings jittering around the platform wake nothing.
+    func testVagueReadingsNoticeADeparture() throws {
+        func rest() throws -> (MotionEngine, Double) {
+            let (e, s, _) = try stillEngine()
+            return (e, s)
+        }
+        func vague(_ e: inout MotionEngine, _ east: Double, _ t: Double) {
+            let r = Geo.offset(lat: 52.37, lon: 4.90, north: 0, east: 168 + east)
+            send(&e, .confirmFix(Sample(t: at(t), lat: r.lat, lon: r.lon, hAcc: 1414, speed: -1, course: -1)), t)
+        }
+        var (train, s) = try rest()
+        for d in stride(from: 0.0, through: 700, by: 100) where train.state == .still { s += 10; vague(&train, d, s) }
+        XCTAssertEqual(train.state, .moving)
+        var (stay, t) = try rest()
+        for d in [0.0, 90, -80, 200, -150, 90, 0, 180] { t += 10; vague(&stay, d, t) }
+        XCTAssertEqual(stay.state, .still)
+    }
+
+    /// A ride of only rough fixes, then on foot in a station hall without signal: no rest back where the ride began.
+    func testNoRestAtTheStationTheRideLeft() {
+        var e = MotionEngine(deepSleep: false)
+        XCTAssertNil(feed(&e, route(to: 168, speed: 1.4, seed: 1)).stillAt)
+        for t in stride(from: 130.0, through: 700, by: 15) {
+            let r = Geo.offset(lat: 52.37, lon: 4.90, north: 0, east: 168 + 30 * (t - 130))
+            send(&e, .roughFix(Sample(t: at(t), lat: r.lat, lon: r.lon, hAcc: 1414, speed: -1, course: -1)), t)
+        }
+        send(&e, .activity(.walking, confident: true), 705)
+        XCTAssertNil(tickUntilStill(&e, from: 720, through: 1800).stillAt)
+        _ = tickUntilStill(&e, from: 1830, through: 3000)
+        XCTAssertEqual(e.state, .still)
+        XCTAssertGreaterThan(Geo.distance(e.fence!.lat, e.fence!.lon, 52.37, 4.90), 15_000)
+    }
+
     func testRedLightNotStop() {
         var e = MotionEngine(deepSleep: false)
         var rng = SeededRandom(seed: 12)
@@ -229,7 +290,7 @@ final class MotionEngineTests: XCTestCase {
         }
         XCTAssertNil(riding.stillAt)
         XCTAssertEqual(e.state, .moving)
-        XCTAssertEqual(tickUntilStill(&e, from: 810, through: 1200).stillAt, 1080)   // 5 min after the last automotive
+        XCTAssertEqual(tickUntilStill(&e, from: 810, through: 2400).stillAt, 2100)   // 30 min after the last fix
     }
 
     func testColdStartNoFixFallsToStill() throws {

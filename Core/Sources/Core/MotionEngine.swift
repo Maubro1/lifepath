@@ -83,6 +83,7 @@ public struct MotionEngine: Sendable {
     private var lastProbe = Date.distantPast
     private var atStation = false             // near a train station, by the app's latest check
     private var rideMoved: (t: Date, lat: Double, lon: Double)?   // the last rough fix that showed the ride moving on
+    private var adrift: Fence?                // the last rough fix, once far from the last precise one: that spot is behind you
     private var strayed: Double?              // Still: distance of the first keep-alive reading outside the rest area
 
     /// A steps/walking wake is still being checked for a wander; the app keeps counting steps meanwhile.
@@ -117,9 +118,12 @@ public struct MotionEngine: Sendable {
         case .tick, .confirmFix: return struggleCheck(now) + (wanderReturn(now) ?? onTick(now))
         case .roughFix(let s):
             // Far beyond its own error from the last precise fix: travelling, whatever CoreMotion says (trains often read as
-            // stationary). shortcut: 2 × hAcc rules out most bad cell fixes at home; add a second consecutive fix if one slips through.
-            if let k = lastKnown, Geo.distance(s.lat, s.lon, k.lat, k.lon) > max(300, 2 * s.hAcc) {
+            // stationary). Phones claim 1414 m for cell positions that were at most 700 m off (14-30 Nov 2026), hence the cap.
+            // shortcut: this rules out most bad cell fixes at home; add a second consecutive fix if one slips through.
+            if let k = lastKnown, Geo.distance(s.lat, s.lon, k.lat, k.lon) > max(300, min(2 * s.hAcc, 1000)) {
                 inVehicle = true; atStation = false   // the ride has left the station; the next precise fix checks again
+                needFixAfterWake = false; visitFence = nil; wanderFence = nil; place = nil   // and the last rest: never back to it from here
+                adrift = Self.pin(s.lat, s.lon, s.hAcc)
             }
             // One precise fix between two stretches of rough ones in a train started a stop, and 6 min later it counted as proven: a
             // rest 9 km behind the train cut the ride (19, 20 and 27 Nov 2026). A rough fix beyond its own error from it ends it.
@@ -131,7 +135,7 @@ public struct MotionEngine: Sendable {
             // in a car in a garage).
             if inVehicle {
                 if rideMoved.map({ Geo.distance(s.lat, s.lon, $0.lat, $0.lon) > max(300, s.hAcc) }) ?? true { rideMoved = (now, s.lat, s.lon) }
-                if let m = rideMoved, now.timeIntervalSince(m.t) < 1800 { quietSince = now }
+                if let m = rideMoved { quietSince = max(quietSince ?? m.t, m.t) }
             }
             roughSince = roughSince ?? now
             return out + struggleCheck(now) + (wanderReturn(now) ?? onTick(now))
@@ -141,7 +145,7 @@ public struct MotionEngine: Sendable {
             if confident { lastConfidentVehicle = now; wanderFence = nil }   // backing out slowly is no wander
         case .activity: if !inVehicle { roughSince = nil; return endStruggle(now) }   // never on foot
         case .wakeFix(let s, _) where (0...100).contains(s.hAcc):   // a vague fix must not pin the place
-            lastKnown = Self.pin(s.lat, s.lon, s.hAcc); lastFixAt = now
+            lastKnown = Self.pin(s.lat, s.lon, s.hAcc); lastFixAt = now; adrift = nil
             wanderOutside(s.lat, s.lon, s.hAcc)
         case .steps, .wakeFix, .geofenceExit, .spotCheckDue, .spotCheckEnded, .deepSleepChanged, .enteredPlace, .walked, .nearStation: break
         }
@@ -252,7 +256,7 @@ public struct MotionEngine: Sendable {
 
     private mutating func onFix(_ p: FilteredPoint, _ now: Date) -> [Command] {
         quietSince = now; lastFixAt = now
-        lastKnown = Self.pin(p.lat, p.lon, p.hAcc)
+        lastKnown = Self.pin(p.lat, p.lon, p.hAcc); adrift = nil
         needFixAfterWake = false
         if p.speed > 7 { lastVehicle = now }
         let recent = fixes.filter { $0.t >= p.t.addingTimeInterval(-120) }
@@ -290,6 +294,11 @@ public struct MotionEngine: Sendable {
     /// Still once the window is proven by fixes (the oldest inside, so a walk-in is never tolerated) and the outlier
     /// tolerance holds, so one multipath outlier does not restart the clock.
     private mutating func settleCheck(_ now: Date) -> [Command] {
+        // A newest fix that reports movement is a departure the positions don't show yet: after a minute without fixes a bus pulling
+        // away at 5 m/s went to rest (18 Nov 2026).
+        guard (fixes.last?.speed ?? -1) < 2 else { return [] }
+        // Only fixes that go on prove a stop. One precise fix, then rough ones or none: 2 min later the train was 1.4 km on (27 Nov 2026).
+        guard let newest = fixes.last?.t, now.timeIntervalSince(newest) <= 60, !(inVehicle && roughSince != nil) else { return [] }
         guard state == .settling, let f = fence, !(wanderFence != nil && walking(now)), !waitingForTrain else { return [] }   // a resumed walk is no stop
         let window: TimeInterval = lastVehicle.map { now.timeIntervalSince($0) <= 600 } == true ? 360 : 120
         guard let oldest = windowFixes(now).first, oldest.t <= now.addingTimeInterval(-window),
@@ -297,16 +306,19 @@ public struct MotionEngine: Sendable {
         return goStill(f, now)
     }
 
-    /// Settling without new fixes, or the indoor fallback: no fix for 5 min (2 min after waking from a fallback Still),
-    /// whatever steps or walking say, unless a confident vehicle was seen in the last 5 min.
+    /// Settling without new fixes, or the indoor fallback: no fix for 5 min (2 min after waking from a fallback Still; 30 min in a
+    /// vehicle, at riding speed or far from the last precise fix, for tunnels and carriages without signal), whatever steps or walking say, unless a confident vehicle was seen in the last 5 min.
     private mutating func onTick(_ now: Date) -> [Command] {
         let settled = settleCheck(now)
         if !settled.isEmpty { return settled }
         func quiet(_ d: Date?, _ limit: TimeInterval) -> Bool { d.map { now.timeIntervalSince($0) >= limit } ?? true }
-        guard quiet(quietSince, needFixAfterWake ? 120 : 300), quiet(lastConfidentVehicle, 300), !waitingForTrain else { return [] }
+        let riding = inVehicle || adrift != nil || (fixes.last?.speed ?? -1) >= 3
+        guard quiet(quietSince, needFixAfterWake ? 120 : riding ? 1800 : 300), quiet(lastConfidentVehicle, 300), !waitingForTrain else { return [] }
         // The settling fence trails behind a walking arrival; pin to the last known position when it lies outside.
         var pinned = fence
         if let k = lastKnown, pinned.map({ Geo.distance(k.lat, k.lon, $0.lat, $0.lon) > $0.radius }) ?? true { pinned = k }
+        // Arrived with only rough fixes: resting at the last precise spot put you back at the station you left, 18 km away.
+        if let a = adrift { return goStill(a, now, fallback: true, writePoint: false) }
         let returning = needFixAfterWake
         if returning && !fresh(now) { stepsThreshold = threshold == 15 ? 50 : 150 }   // same backoff as a wander-return
         let out = goStill(pinned, now, fallback: true)
@@ -319,7 +331,7 @@ public struct MotionEngine: Sendable {
         lastConfirmed = fallback ? lastFixAt : now; stopLogged = false   // the no-fix fallback is confirmed only by its last fix
         stopStart = writePoint && !fallback ? now : (writePoint ? nil : stopStart)   // an indoor no-fix stop has no GPS to check back with
         fixes = []; spotDelay = fresh(now) ? 15 : 30; stillByFallback = fallback; needFixAfterWake = false; stepLog = []; walkedAt = nil
-        walked = 0; stepsPending = false; paceSince = nil; strayed = nil
+        walked = 0; stepsPending = false; paceSince = nil; strayed = nil; adrift = nil
         var out: [Command] = endStruggle(now) + [.stopRecording]
         if let f { out.append(.armGeofence(departure(f))) }
         out.append(.scheduleSpotCheck(after: checkDelay(now)))
@@ -381,8 +393,11 @@ public struct MotionEngine: Sendable {
             // Away from your places readings moving away from the rest area are a departure by themselves: under a station roof a spot
             // check gets no GPS fix, and the train was 2 km on before anything else noticed (17 and 19 Nov 2026). One reading is not: they
             // come every ~10 s, and a wrong or repeated Wi-Fi position would switch GPS on many times an hour.
+            // A cell position claims 1414 m but is usually within 100 m: waiting for its whole circle to clear the platform noticed
+            // trains 1.4 to 2.4 km late, so at most 250 m of the claim counts here.
             if place == nil, s.hAcc >= 0, let f = fence {
-                if outside(s, f) {
+                var near = s; near.hAcc = min(s.hAcc, 250)
+                if outside(near, f) {
                     let d = Geo.distance(s.lat, s.lon, f.lat, f.lon), first = strayed ?? d
                     strayed = first
                     if d > first + 100 { return wake("keepalive", now, wander: true) }

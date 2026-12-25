@@ -168,7 +168,7 @@ import UIKit
         } else if recordingWanted {
             guard let p = filter.process(s, receivedAt: Date(), activity: lastActivity) else { return send(.tick) }
             buffer.add(p, at: Date())
-            if p.hAcc <= 200 { stationCheck(p) }   // under a station roof often only rough fixes arrive
+            stationCheck(p)
             guard p.kind != .rough else { return send(.roughFix(s)) }   // stored for later judging; the engine decides on precise fixes
             lastPoint = p.t
             send(.fix(p))
@@ -177,9 +177,10 @@ import UIKit
 
     /// Every 30 s: a train station within 400 m (mapped as one point, while platforms run 200 m and more) keeps the engine recording
     /// through the wait. Europe's stations come with the app, others from the streets downloaded around past trips. Not where you
-    /// usually stay long, or from 01:00 to 05:30: sleeping beside a station would keep GPS on all night.
+    /// usually stay long, or from 01:00 to 05:30: sleeping beside a station would keep GPS on all night. Under a station roof often
+    /// only cell positions arrive: too vague to say you left the station, close enough to say you reached one.
     private func stationCheck(_ p: FilteredPoint) {
-        guard p.t.timeIntervalSince(lastStationCheck) >= 30 else { return }
+        guard p.hAcc <= 1500, p.t.timeIntervalSince(lastStationCheck) >= 30 else { return }
         lastStationCheck = p.t
         let r = 400.0, dLat = r / 111_320, dLon = r / (111_320 * cos(p.lat * .pi / 180))
         var near = stations.distance(lat: p.lat, lon: p.lon, within: r) != nil
@@ -188,6 +189,7 @@ import UIKit
         if near, isNight(p.t) || PlaceService.shared.places.contains(where: { place in
             place.isLongStay && place.pin.map { Geo.distance($0.lat, $0.lon, p.lat, p.lon) <= 150 } == true
         }) { near = false }
+        guard near || p.hAcc <= 200 else { return }
         if near != nearStation { nearStation = near; log("station", near ? "near" : "away") }
         _ = engine.handle(.nearStation(near), at: Date())
     }
