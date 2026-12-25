@@ -540,8 +540,9 @@ public final class Diary: Sendable {
                 try db.execute(sql: "INSERT INTO modeStretch(tripStart, seq, mode, confidence, start, end) VALUES (?,?,?,?,?,?)", arguments: row)
             }
             // Numbered here, in time order: a transit stretch joins the matcher's own with seq 0, and a repeated key made every
-            // later matching run fail (seen from 19 Nov 2026 on). Readers order by seq, so time order is kept.
-            for (seq, m) in stretches.sorted(by: { $0.start < $1.start }).enumerated() {
+            // later matching run fail (seen from 19 Nov 2026 on). Readers order by seq, so time order is kept; short connecting ways
+            // share their start with the stretch after them, so equal starts keep the matcher's order.
+            for (seq, m) in stretches.sorted(by: { ($0.start, $0.seq) < ($1.start, $1.seq) }).enumerated() {
                 var row: StatementArguments = [tripStart.timeIntervalSince1970, seq, m.wayId, m.fromM, m.toM]
                 row += [m.confidence, m.start.timeIntervalSince1970, m.end.timeIntervalSince1970]
                 try db.execute(sql: "INSERT INTO matchedStretch(tripStart, seq, wayId, fromM, toM, confidence, start, end) VALUES (?,?,?,?,?,?,?,?)",

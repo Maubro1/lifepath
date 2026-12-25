@@ -234,6 +234,33 @@ final class MotionEngineTests: XCTestCase {
         XCTAssertGreaterThan(Geo.distance(e.fence!.lat, e.fence!.lon, 52.37, 4.90), 15_000)
     }
 
+    /// A ride of only vague positions, then hours under a station roof with the same: recording goes on however long the wait.
+    func testWaitsUnderAStationRoofWithoutALimit() {
+        var e = MotionEngine(deepSleep: false)
+        XCTAssertNil(feed(&e, route(to: 168, speed: 1.4, seed: 1)).stillAt)
+        for t in stride(from: 130.0, through: 3 * 3600, by: 15) {
+            let jitter = Int(t / 15) % 3 * 120
+            let r = Geo.offset(lat: 52.37, lon: 4.90, north: Double(jitter), east: 168 + 30 * (min(t, 730) - 130))
+            if t > 730, Int(t) % 30 == 10 { send(&e, .nearStation(true), t) }   // the app's own check, on vague positions too
+            send(&e, .roughFix(Sample(t: at(t), lat: r.lat, lon: r.lon, hAcc: 1414, speed: -1, course: -1)), t)
+            XCTAssertNotEqual(e.state, .still, "Still at \(t) s")
+        }
+    }
+
+    /// Indoors without GPS, cell positions jump between 0, 500 and 750 m for hours: they switch GPS on once, not all day.
+    func testJumpingCellPositionsWakeOnce() throws {
+        var (e, s, _) = try stillEngine()
+        var wakes = 0
+        for k in 1...720 {
+            let t = s + Double(k) * 30, before = e.state
+            let r = Geo.offset(lat: 52.37, lon: 4.90, north: 0, east: 168 + [0.0, 500, 750][k % 3])
+            if before == .still { send(&e, .confirmFix(Sample(t: at(t), lat: r.lat, lon: r.lon, hAcc: 1414, speed: -1, course: -1)), t) } else { send(&e, .tick, t) }
+            if before == .still, e.state != .still { wakes += 1 }
+        }
+        XCTAssertEqual(wakes, 1)
+        XCTAssertEqual(e.state, .still)
+    }
+
     func testRedLightNotStop() {
         var e = MotionEngine(deepSleep: false)
         var rng = SeededRandom(seed: 12)

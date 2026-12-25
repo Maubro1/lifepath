@@ -84,6 +84,7 @@ public struct MotionEngine: Sendable {
     private var atStation = false             // near a train station, by the app's latest check
     private var rideMoved: (t: Date, lat: Double, lon: Double)?   // the last rough fix that showed the ride moving on
     private var adrift: Fence?                // the last rough fix, once far from the last precise one: that spot is behind you
+    private var vagueWoke = false             // a vague reading woke GPS and no precise one has come since
     private var strayed: Double?              // Still: distance of the first keep-alive reading outside the rest area
 
     /// A steps/walking wake is still being checked for a wander; the app keeps counting steps meanwhile.
@@ -120,8 +121,9 @@ public struct MotionEngine: Sendable {
             // Far beyond its own error from the last precise fix: travelling, whatever CoreMotion says (trains often read as
             // stationary). Phones claim 1414 m for cell positions that were at most 700 m off (14-30 Nov 2026), hence the cap.
             // shortcut: this rules out most bad cell fixes at home; add a second consecutive fix if one slips through.
-            if let k = lastKnown, Geo.distance(s.lat, s.lon, k.lat, k.lon) > max(300, min(2 * s.hAcc, 1000)) {
-                inVehicle = true; atStation = false   // the ride has left the station; the next precise fix checks again
+            let far = lastKnown.map { Geo.distance(s.lat, s.lon, $0.lat, $0.lon) > max(300, min(2 * s.hAcc, 1000)) } ?? false
+            if far {
+                inVehicle = true
                 needFixAfterWake = false; visitFence = nil; wanderFence = nil; place = nil   // and the last rest: never back to it from here
                 adrift = Self.pin(s.lat, s.lon, s.hAcc)
             }
@@ -134,7 +136,12 @@ public struct MotionEngine: Sendable {
             // A train can bring only rough fixes for an hour: the ride goes on, unless they stay in one place for 30 min (a phone left
             // in a car in a garage).
             if inVehicle {
-                if rideMoved.map({ Geo.distance(s.lat, s.lon, $0.lat, $0.lon) > max(300, s.hAcc) }) ?? true { rideMoved = (now, s.lat, s.lon) }
+                if rideMoved.map({ Geo.distance(s.lat, s.lon, $0.lat, $0.lon) > max(300, s.hAcc) }) ?? true {
+                    rideMoved = (now, s.lat, s.lon)
+                    // The ride has left the station. Only while it moves on: waiting under the next station's roof is as far from the last
+                    // precise fix, and there recording must go on however long the wait.
+                    if far { atStation = false }
+                }
                 if let m = rideMoved { quietSince = max(quietSince ?? m.t, m.t) }
             }
             roughSince = roughSince ?? now
@@ -256,7 +263,7 @@ public struct MotionEngine: Sendable {
 
     private mutating func onFix(_ p: FilteredPoint, _ now: Date) -> [Command] {
         quietSince = now; lastFixAt = now
-        lastKnown = Self.pin(p.lat, p.lon, p.hAcc); adrift = nil
+        lastKnown = Self.pin(p.lat, p.lon, p.hAcc); adrift = nil; vagueWoke = false
         needFixAfterWake = false
         if p.speed > 7 { lastVehicle = now }
         let recent = fixes.filter { $0.t >= p.t.addingTimeInterval(-120) }
@@ -396,12 +403,13 @@ public struct MotionEngine: Sendable {
             // A cell position claims 1414 m but is usually within 100 m: waiting for its whole circle to clear the platform noticed
             // trains 1.4 to 2.4 km late, so at most 250 m of the claim counts here.
             if place == nil, s.hAcc >= 0, let f = fence {
-                var near = s; near.hAcc = min(s.hAcc, 250)
+                // Only once until GPS or Wi-Fi confirms where you are: cell positions jumping around indoors would wake GPS all day.
+                var near = s; near.hAcc = min(s.hAcc, vagueWoke ? s.hAcc : 250)
                 if outside(near, f) {
                     let d = Geo.distance(s.lat, s.lon, f.lat, f.lon), first = strayed ?? d
                     strayed = first
-                    if d > first + 100 { return wake("keepalive", now, wander: true) }
-                } else if s.hAcc <= 100 { strayed = nil }
+                    if d > first + 100 { vagueWoke = vagueWoke || s.hAcc > 250; return wake("keepalive", now, wander: true) }
+                } else if s.hAcc <= 100 { strayed = nil; vagueWoke = false }
             }
             return (confirm(s, now) ?? []) + stillPointIfDue(now)
         case .fix, .deepSleepChanged, .enteredPlace, .walked, .roughFix, .nearStation:

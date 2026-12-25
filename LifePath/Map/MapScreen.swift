@@ -194,15 +194,17 @@ struct MapOptions: Equatable {
                     var nc: [(lat: Double, lon: Double)] = [], ns: [Double] = [], nm: [TravelMode?] = [], nr: [Bool] = [], next = 0
                     // Stretches are timed, not indexed: this trip's points were read in a box and chunks, so only a stretch whose end points are both here applies.
                     let at = Dictionary(trip.points.enumerated().map { ($1.t, $0) }, uniquingKeysWith: { a, _ in a })
-                    for m in stretches {
+                    for (k, m) in stretches.enumerated() {   // the rules of `TripLines.snapped`
                         guard let first = at[m.start], let last = at[m.end], first >= next, first <= last, let way = ways[m.wayId] else { continue }
-                        nc += coords[next..<first]; ns += speeds[next..<first]; nm += modes[next..<first]; nr += rough[next..<first]
+                        let street = way.slice(fromM: m.fromM, toM: m.toM, near: Array(coords[first...last]))
+                        let joined = nc.last.map { l in street.first.map { Geo.distance(l.lat, l.lon, $0.lat, $0.lon) <= 1 } ?? false } ?? false
+                        if !joined { nc += coords[next..<first]; ns += speeds[next..<first]; nm += modes[next..<first]; nr += rough[next..<first] }
                         var j = first   // vertices run in travel order, so the nearest fix only moves forward
-                        for v in way.slice(fromM: m.fromM, toM: m.toM, near: Array(coords[first...last])) {
+                        for v in street {
                             while j < last, Geo.distance(v.lat, v.lon, coords[j + 1].lat, coords[j + 1].lon) < Geo.distance(v.lat, v.lon, coords[j].lat, coords[j].lon) { j += 1 }
                             nc.append(v); ns.append(speeds[j]); nm.append(modes[j]); nr.append(false)
                         }
-                        next = last + 1
+                        next = k + 1 < stretches.count && stretches[k + 1].start == m.end ? last : last + 1
                     }
                     if next > 0 { nc += coords[next...]; ns += speeds[next...]; nm += modes[next...]; nr += rough[next...]; coords = nc; speeds = ns; modes = nm; rough = nr }
                 }

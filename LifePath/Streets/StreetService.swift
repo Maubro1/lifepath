@@ -96,7 +96,6 @@ enum StreetService {
 
     private struct Count {
         var tiles = 0, matched = 0, modes = 0, unsure = 0, walked = ""
-        var from: Date?   // the earliest trip matched since the last `finish`
     }
 
     /// The downloads of one run.
@@ -194,6 +193,9 @@ enum StreetService {
         }
         for w in try diary.ways(ids: matches.map(\.wayId).filter { $0 < 0 }) { byId[w.id] = w }
         try Task.checkCancellation()   // the days recount and the linking below must follow every saved match
+        // Before the trip counts as done: a run stopped before `finish` leaves its rides to the next one.
+        let link = try diary.meta("linkFrom").flatMap(TimeInterval.init) ?? .infinity
+        if trip.start.timeIntervalSince1970 < link { try diary.setMeta("linkFrom", String(trip.start.timeIntervalSince1970)) }
         // The days' distances are counted again from the earliest trip matched since the last count (`DayService`).
         let recount = try diary.meta("streetsUntil").flatMap(TimeInterval.init) ?? .infinity
         if trip.start.timeIntervalSince1970 < recount { try diary.setMeta("streetsUntil", String(trip.start.timeIntervalSince1970)) }
@@ -206,20 +208,15 @@ enum StreetService {
         count.matched += 1
         count.modes += modes.count
         count.unsure += modes.filter { $0.confidence < TravelModes.confident }.count
-        count.from = min(count.from ?? trip.start, trip.start)
     }
 
     /// After a round of matching: rides cut by signal gaps are linked across trips, and the street tally is brought up to date.
     private static func finish(_ diary: Diary, _ count: inout Count) throws {
-        // Remembered until it is done: a run stopped halfway leaves its rides to the next one.
-        let waiting = try diary.meta("linkFrom").flatMap(TimeInterval.init).map { Date(timeIntervalSince1970: $0) }
-        let from = [count.from, waiting].compactMap { $0 }.min()
-        count.from = nil
+        let from = try diary.meta("linkFrom").flatMap(TimeInterval.init).map { Date(timeIntervalSince1970: $0) }   // set by `match`, cleared once linked
         let dirty = try diary.meta("coverageDirty") == "1"   // days were deleted: count streets again without them
         guard from != nil || dirty else { return }
         // Rides cut into pieces by signal gaps or long station stops, linked across trips (looks back 3 h, so a ride still going links later).
         if let from {
-            try diary.setMeta("linkFrom", String(from.timeIntervalSince1970))
             // Rides still off the rails are asked for by `askRides`, once downloads run.
             let open = try linkRides(diary, from: from).filter { try diary.meta(asked($0.from, $0.to)) == nil }.map(\.start.timeIntervalSince1970)
             let earlier = try diary.meta("askFrom").flatMap(TimeInterval.init)
