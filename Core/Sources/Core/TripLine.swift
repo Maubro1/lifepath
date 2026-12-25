@@ -123,15 +123,22 @@ public enum TripLines {
         var speeds = MapColors.filledSpeeds(p.map(\.speed))
         let at = Dictionary(p.enumerated().map { ($1.t, $0) }, uniquingKeysWith: { a, _ in a })
         var nc: [(lat: Double, lon: Double)] = [], ns: [Double] = [], next = 0
-        for m in matches.filter({ $0.confidence >= MapMatcher.confident }).sorted(by: { $0.start < $1.start }) {
+        let sure = matches.filter { $0.confidence >= MapMatcher.confident }.sorted { ($0.start, $0.seq) < ($1.start, $1.seq) }
+        for (k, m) in sure.enumerated() {
             guard let first = at[m.start], let last = at[m.end], first >= next, first <= last, let way = ways[m.wayId] else { continue }
-            nc += coords[next..<first]; ns += speeds[next..<first]
+            let street = way.slice(fromM: m.fromM, toM: m.toM, near: Array(coords[first...last]))
+            // Two stretches that meet at a corner: the line turns on the corner, not through the fixes beside it.
+            let joined = nc.last.map { l in street.first.map { Geo.distance(l.lat, l.lon, $0.lat, $0.lon) <= 1 } ?? false } ?? false
+            if !joined {
+                nc += coords[next..<first]; ns += speeds[next..<first]
+            }
             var j = first   // vertices run in travel order, so the nearest fix only moves forward
-            for v in way.slice(fromM: m.fromM, toM: m.toM, near: Array(coords[first...last])) {
+            for v in street {
                 while j < last, Geo.distance(v.lat, v.lon, coords[j + 1].lat, coords[j + 1].lon) < Geo.distance(v.lat, v.lon, coords[j].lat, coords[j].lon) { j += 1 }
                 nc.append(v); ns.append(speeds[j])
             }
-            next = last + 1
+            // A way too short to hold a fix is timed at the next stretch's first fix: that fix belongs to the next stretch.
+            next = k + 1 < sure.count && sure[k + 1].start == m.end ? last : last + 1
         }
         if next > 0 { nc += coords[next...]; ns += speeds[next...]; coords = nc; speeds = ns }
         guard next > 0 || !smoothed.isEmpty else { return make(trip) }

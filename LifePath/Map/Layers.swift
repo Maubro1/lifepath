@@ -105,7 +105,8 @@ extension MKOverlayRenderer {
             guard l1 > 0, l2 > 0 else { continue }   // a repeated point
             let cos = ((a.x - b.x) * (c.x - b.x) + (a.y - b.y) * (c.y - b.y)) / (l1 * l2)
             let half = acos(Swift.max(-1, Swift.min(1, cos))) / 2   // half the angle at the corner
-            let r = Swift.min(radius, 0.5 * Swift.min(l1, l2) * tan(half))
+            // The last term keeps the 0.41 at sharp turns too: without it the tip of a street walked up and down was cut by up to 51 m.
+            let r = Swift.min(radius, 0.5 * Swift.min(l1, l2) * tan(half), 0.41 * radius / (1 / sin(half) - 1))
             if half < 1e-3 || half > .pi / 2 - 1e-3 || r < 1e-6 { p.addLine(to: b) } else { p.addArc(tangent1End: b, tangent2End: c, radius: r) }
             a = b
         }

@@ -39,9 +39,13 @@ extension Way {
         let forward = toM >= fromM ? straight(fromM: fromM, toM: toM) : straight(fromM: fromM, toM: total) + straight(fromM: 0, toM: toM).dropFirst()
         if oneway { return forward }
         let back = toM < fromM ? straight(fromM: fromM, toM: toM) : straight(fromM: fromM, toM: 0) + straight(fromM: total, toM: toM).dropFirst()
+        func length(_ s: [(lat: Double, lon: Double)]) -> Double { zip(s, s.dropFirst()).map { Geo.distance($0.lat, $0.lon, $1.lat, $1.lon) }.reduce(0, +) }
+        // The whole way round also passes every fix of a short stretch, so its length counts too: 10 m too long or short weighs
+        // as 1 m off the fixes (a few metres of a park path were drawn as 2 km around the park).
         func miss(_ s: [(lat: Double, lon: Double)]) -> Double {
-            fixes.isEmpty ? zip(s, s.dropFirst()).map { Geo.distance($0.lat, $0.lon, $1.lat, $1.lon) }.reduce(0, +)
-                : fixes.map { Transit.distance(FilteredPoint(t: .distantPast, lat: $0.lat, lon: $0.lon, rawLat: $0.lat, rawLon: $0.lon, hAcc: 0, speed: 0, kind: .moving), to: s) }.reduce(0, +)
+            guard !fixes.isEmpty else { return length(s) }
+            let off = fixes.map { Transit.distance(FilteredPoint(t: .distantPast, lat: $0.lat, lon: $0.lon, rawLat: $0.lat, rawLon: $0.lon, hAcc: 0, speed: 0, kind: .moving), to: s) }.reduce(0, +)
+            return off / Double(fixes.count) + 0.1 * abs(length(s) - length(fixes))
         }
         return miss(forward) <= miss(back) ? forward : back
     }
@@ -234,7 +238,7 @@ public struct RoadGraph: Sendable {
     let index: [Int64: Int]
     let lens: [[Double]]
     var grid: [PlaceCell: [Int]] = [:]  // cell -> (way index << 16 | segment), see seg(_:)
-    var edges: [Int64: [(to: Int64, len: Double, against: Bool)]] = [:]  // against: backwards on a one-way road
+    var edges: [Int64: [(to: Int64, len: Double, against: Bool, way: Int, seg: Int)]] = [:]  // against: backwards on a one-way road
 
     // shortcut: a way has < 65536 segments, and metres per degree of longitude are those at 52°N (PlaceGrid); upgrade for far-away travel
     public init(ways: [Way]) {
@@ -243,8 +247,8 @@ public struct RoadGraph: Sendable {
         lens = ways.map { w in (0..<w.nodes.count - 1).map { Geo.distance(w.coords[$0].lat, w.coords[$0].lon, w.coords[$0 + 1].lat, w.coords[$0 + 1].lon) } }
         for (wi, w) in ways.enumerated() {
             for i in 0..<w.nodes.count - 1 {
-                edges[w.nodes[i], default: []].append((w.nodes[i + 1], lens[wi][i], false))
-                edges[w.nodes[i + 1], default: []].append((w.nodes[i], lens[wi][i], w.oneway))
+                edges[w.nodes[i], default: []].append((w.nodes[i + 1], lens[wi][i], false, wi, i))
+                edges[w.nodes[i + 1], default: []].append((w.nodes[i], lens[wi][i], w.oneway, wi, i))
                 let a = Self.metres(w.coords[i]), b = Self.metres(w.coords[i + 1])
                 for cx in Self.span(a.x, b.x) { for cy in Self.span(a.y, b.y) {
                     grid[PlaceCell(x: cx, y: cy), default: []].append(wi << 16 | i)
@@ -301,6 +305,41 @@ public struct RoadGraph: Sendable {
             for e in edges[n] ?? [] where !(oneway && e.against) { push(e.to, d + e.len) }
         }
         return best <= limit ? best : nil
+    }
+
+    /// The ways along the shortest route between candidates on two ways, each with the metres it is used from and to: `a`'s way
+    /// from `a` to where the route leaves it, the ways in between, `b`'s way from where the route joins it to `b`.
+    func route(from a: Candidate, to b: Candidate, limit: Double, oneway: Bool) -> [(way: Int64, fromM: Double, toM: Double)]? {
+        guard let ai = index[a.wayId], let bi = index[b.wayId] else { return nil }
+        let aw = ways[ai], bw = ways[bi], al = lens[ai][a.segment], bl = lens[bi][b.segment]
+        func at(_ w: Int, _ node: Int) -> Double { lens[w][..<node].reduce(0, +) }
+        var dist: [Int64: Double] = [:], from: [Int64: (node: Int64, way: Int, a: Int, b: Int)] = [:], heap = MinHeap()
+        dist[aw.nodes[a.segment + 1]] = (1 - a.t) * al; heap.push((1 - a.t) * al, aw.nodes[a.segment + 1])
+        if !(oneway && aw.oneway), a.t * al < dist[aw.nodes[a.segment], default: .infinity] {
+            dist[aw.nodes[a.segment]] = a.t * al; heap.push(a.t * al, aw.nodes[a.segment])
+        }
+        let ends = [(node: b.segment, len: b.t * bl)] + (oneway && bw.oneway ? [] : [(node: b.segment + 1, len: (1 - b.t) * bl)])
+        var best = limit, last: Int?
+        while let (d, n) = heap.pop(), d < best {
+            if d > dist[n]! { continue }
+            for e in ends where bw.nodes[e.node] == n && d + e.len <= best { best = d + e.len; last = e.node }
+            for e in edges[n] ?? [] where !(oneway && e.against) && d + e.len < dist[e.to, default: .infinity] {
+                dist[e.to] = d + e.len; heap.push(d + e.len, e.to)
+                let up = ways[e.way].nodes[e.seg] == n
+                from[e.to] = (n, e.way, up ? e.seg : e.seg + 1, up ? e.seg + 1 : e.seg)
+            }
+        }
+        guard let last else { return nil }
+        var out = [(way: b.wayId, fromM: at(bi, last), toM: at(bi, b.segment) + b.t * bl)], n = bw.nodes[last]
+        func add(_ way: Int, _ a: Int, _ b: Int) {   // backwards: one way's edges join into one piece
+            if out[0].way == ways[way].id, abs(out[0].fromM - at(way, b)) < 0.01 { out[0].fromM = at(way, a) }
+            else { out.insert((ways[way].id, at(way, a), at(way, b)), at: 0) }
+        }
+        while let f = from[n] { add(f.way, f.a, f.b); n = f.node }
+        let start = at(ai, a.segment) + a.t * al, node = n == aw.nodes[a.segment + 1] ? a.segment + 1 : a.segment
+        if out[0].way == a.wayId, abs(out[0].fromM - at(ai, node)) < 0.01 { out[0].fromM = start }
+        else { out.insert((a.wayId, start, at(ai, node)), at: 0) }
+        return out
     }
 
     /// `routeDistance` from `a` to each target with one search: same rules, same results.

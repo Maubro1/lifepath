@@ -14,7 +14,7 @@ public struct MatchedStretch: Sendable, Equatable, Codable {
 
 /// Hidden Markov Model map matching with Viterbi decoding (Newson & Krumm 2009), in log space.
 public enum MapMatcher {
-    public static let version = 3   // 3: one candidate per way, bad fixes on rails skipped; re-matches history once
+    public static let version = 4   // 3: one candidate per way, bad fixes on rails skipped; 4: the line follows the route through every corner; re-matches history once
     public static let confident = 0.6
 
     /// A used point: its candidates, their log emissions, and the best log score of a path ending in each (forward Viterbi).
@@ -84,40 +84,67 @@ public enum MapMatcher {
         for k in stride(from: chain.count - 2, through: 0, by: -1) {
             bwd[k] = bwd[k].indices.map { i in chain[k + 1].cands.indices.map { j in trans[k + 1][i][j] + chain[k + 1].emis[j] + bwd[k + 1][j] }.max()! }
         }
-        // Chosen candidate, whether it lies within 2σ, and the margin over the best candidate on another way.
+        // Chosen candidate, whether it lies within 2σ (precise fixes: at most 15 m, as iOS often says 14 m for fixes 5 m off, and a
+        // short cut the map lacks was bent onto a street 25 m away), and the margin over the best candidate on another way more
+        // than 10 m beside it (a cycle path along the road is as good a line, so it does not make the choice unsure).
         var picks: [(c: Candidate, near: Bool, margin: Double)] = []
         for (k, s) in chain.enumerated() {
             let m = s.cands.indices.map { s.fwd[$0] + bwd[k][$0] }, best = m.max()!
             // Ties (a junction node shared by two ways) keep the previous way, so a street is not split at every crossing.
             let j = m.indices.first { m[$0] >= best - 1e-6 && s.cands[$0].wayId == picks.last?.c.wayId } ?? m.firstIndex(of: best)!
-            let c = s.cands[j], runner = m.indices.filter { s.cands[$0].wayId != c.wayId }.map { m[$0] }.max() ?? -.infinity
-            picks.append((c, c.distance <= 2 * s.sigma, 1 - exp(runner - best)))
+            let c = s.cands[j], runner = m.indices.filter { s.cands[$0].wayId != c.wayId && Geo.distance(s.cands[$0].lat, s.cands[$0].lon, c.lat, c.lon) > 10 }.map { m[$0] }.max() ?? -.infinity
+            picks.append((c, c.distance <= (s.rough ? 2 * s.sigma : min(2 * s.sigma, 15)), 1 - exp(runner - best)))
         }
         var runs: [(way: Int64, a: Int, b: Int)] = []  // picks a..<b on one way
         for (k, p) in picks.enumerated() {
             if runs.last?.way == p.c.wayId { runs[runs.count - 1].b = k + 1 } else { runs.append((p.c.wayId, k, k + 1)) }
         }
-        // A one-point run is a nick into a crossing way at a junction: dropped, and the way on both sides rejoined.
+        // A one-point run is a nick into a crossing way at a junction when the same way goes on after it: dropped, and that way rejoined.
+        // Between two different ways it is a short piece of the route (half the ways are under 31 m): kept while the route joins it on both sides.
         var kept: [(way: Int64, a: Int, b: Int)] = []
-        for r in runs where r.b - r.a > 1 {
+        for (n, r) in runs.enumerated() where r.b - r.a > 1 || (n > 0 && n + 1 < runs.count && runs[n - 1].way != runs[n + 1].way) {
             if kept.last?.way == r.way { kept[kept.count - 1].b = r.b } else { kept.append(r) }
         }
-        return kept.enumerated().map { n, r -> MatchedStretch in
+        func confidence(_ r: (way: Int64, a: Int, b: Int)) -> Double {
             let run = picks[r.a..<r.b], len = Double(run.count)
-            var conf = Double(run.filter(\.near).count) / len * run.map(\.margin).reduce(0, +) / len
+            let conf = Double(run.filter(\.near).count) / len * run.map(\.margin).reduce(0, +) / len
             // Without a confident mode rough fixes see only rail/tram/ferry, so no road competes: below train-only speeds
             // (25 m/s) a car beside a railway is as likely, and the stretch stays unsure.
             let steps = chain[r.a..<r.b]
-            if steps.allSatisfy({ $0.rough && $0.mode == nil }) {
+            if steps.count > 1, steps.allSatisfy({ $0.rough && $0.mode == nil }) {
                 let v = zip(steps, steps.dropFirst()).map { a, b -> Double in
                     let dt = points[b.i].t.timeIntervalSince(points[a.i].t)
                     return dt > 0 ? distance(points[a.i], points[b.i]) / dt : 0
                 }.sorted()
-                if v[v.count / 2] < 25 { conf = min(conf, confident / 2) }
+                if v[v.count / 2] < 25 { return min(conf, confident / 2) }
             }
-            return MatchedStretch(seq: seq + n, wayId: r.way, fromM: along(picks[r.a].c, graph), toM: along(picks[r.b - 1].c, graph),
-                                  confidence: max(0, min(1, conf)), start: points[chain[r.a].i].t, end: points[chain[r.b - 1].i].t)
+            return max(0, min(1, conf))
         }
+        let conf = kept.map(confidence)
+        // Where the route turns from one sure run into the next, both run to their corner, and ways too short to hold a fix come
+        // between them: the line then follows the route instead of the fixes beside it. Never over a detour (a right-angled corner
+        // is at most 1.41 times the straight line), as where you cross a square with no mapped path: there the fixes are drawn.
+        var links = kept.indices.map { n -> [(way: Int64, fromM: Double, toM: Double)]? in
+            guard n > 0, kept[n - 1].b == kept[n].a, min(conf[n - 1], conf[n]) >= confident else { return nil }
+            let a = kept[n].a - 1, b = kept[n].a, u = picks[a].c, v = picks[b].c
+            let r = graph.route(from: u, to: v, limit: 1.5 * Geo.distance(u.lat, u.lon, v.lat, v.lon) + 5, oneway: !(chain[a].walking && chain[b].walking))
+            return r.flatMap { $0.count > 1 && $0[0].way == u.wayId && $0[$0.count - 1].way == v.wayId ? $0 : nil }
+        } + [nil]
+        var gone = Set<Int>(), before = -1
+        while gone.count > before {   // a one-point run stays only while linked on both sides
+            before = gone.count
+            for n in kept.indices where kept[n].b - kept[n].a == 1 && (links[n] == nil || links[n + 1] == nil) { gone.insert(n); links[n] = nil; links[n + 1] = nil }
+        }
+        var out: [MatchedStretch] = []
+        for (n, r) in kept.enumerated() where !gone.contains(n) {
+            let start = points[chain[r.a].i].t
+            for w in links[n]?.dropFirst().dropLast() ?? [] {   // timed at the next run's first fix, as no fix is theirs
+                out.append(MatchedStretch(seq: seq + out.count, wayId: w.way, fromM: w.fromM, toM: w.toM, confidence: min(conf[n - 1], conf[n]), start: start, end: start))
+            }
+            out.append(MatchedStretch(seq: seq + out.count, wayId: r.way, fromM: links[n]?.last?.fromM ?? along(picks[r.a].c, graph),
+                                      toM: links[n + 1]?.first?.toM ?? along(picks[r.b - 1].c, graph), confidence: conf[n], start: start, end: points[chain[r.b - 1].i].t))
+        }
+        return out
     }
 
     static func along(_ c: Candidate, _ g: RoadGraph) -> Double {

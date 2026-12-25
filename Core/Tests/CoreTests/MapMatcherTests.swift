@@ -158,4 +158,19 @@ final class MapMatcherTests: XCTestCase {
         print("MEAS still share", share(m, pts, on: 1), m.map { ($0.wayId, $0.start, $0.end, $0.confidence) })
         XCTAssertGreaterThanOrEqual(share(m, pts, on: 1), 0.95)
     }
+
+    /// Two streets joined by a 15 m piece too short to hold two fixes: the line turns on both corners, though every fix lies
+    /// 6 m inside the bend and the one-fix piece used to be dropped.
+    func testLineFollowsShortPieceThroughCorner() {
+        let g = RoadGraph(ways: [way(1, .foot, [(1, 0, 0), (2, 200, 0)]), way(2, .foot, [(2, 200, 0), (3, 215, 0)]),
+                                 way(3, .foot, [(3, 215, 0), (4, 215, 200)])])
+        let pts = ride(path: [(0, 6), (209, 6), (209, 200)], speed: 1.4, every: 5, noise: 0, seed: 1, start: t0)
+        let trip = Trip(points: pts, start: pts[0].t, end: pts[pts.count - 1].t, distance: 400, movingTime: 300)
+        let m = MapMatcher.match(pts, graph: g, modes: [whole(.walk, pts)])
+        let line = TripLines.snapped(trip, smoothed: [:], matches: m, ways: Dictionary(uniqueKeysWithValues: g.ways.map { ($0.id, $0) })).coords
+        let corner = Geo.offset(lat: 52.37, lon: 4.90, north: 215, east: 0)
+        XCTAssertLessThan(line.map { Geo.distance($0.lat, $0.lon, corner.lat, corner.lon) }.min()!, 1, "\(m.map { ($0.wayId, $0.fromM, $0.toM, $0.confidence) })")
+        // Nothing between the ends leaves the streets.
+        XCTAssertTrue(line.dropFirst().dropLast().allSatisfy { g.candidates(lat: $0.lat, lon: $0.lon, radius: 1).count > 0 })
+    }
 }

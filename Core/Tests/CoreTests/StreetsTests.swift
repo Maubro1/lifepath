@@ -196,4 +196,12 @@ final class StreetsTests: XCTestCase {
         let far = [(100.0, 50.0), (100, 100), (50, 100)].map { Geo.offset(lat: 52, lon: 5, north: $0.0, east: $0.1) }
         XCTAssertEqual(length(ring.slice(fromM: 350, toM: 50, near: far)), 300, accuracy: 1)
     }
+
+    /// A few metres of a path round a park stay a few metres, though the whole way round passes the fixes just as closely.
+    func testShortStretchOfClosedWayIsNotDrawnAllTheWayRound() {
+        let at = { (n: Double, e: Double) in Geo.offset(lat: 52, lon: 5, north: n, east: e) }
+        let loop = Way(id: 1, kind: .foot, name: nil, oneway: false, nodes: [1, 2, 3, 4, 1], coords: [at(0, 0), at(0, 300), at(300, 300), at(300, 0), at(0, 0)])
+        let line = loop.slice(fromM: 100, toM: 104, near: [at(1, 97), at(-1, 109)])
+        XCTAssertLessThan(zip(line, line.dropFirst()).map { Geo.distance($0.lat, $0.lon, $1.lat, $1.lon) }.reduce(0, +), 10)
+    }
 }
