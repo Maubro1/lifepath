@@ -112,6 +112,10 @@ import UIKit
         _ = NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { self.flushFailedAt = nil; self.flush() }
         }
+        // Swiped away while running: save what is in memory and tell the owner it stopped.
+        _ = NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { self.flush(); StoppedReminder.closing() }
+        }
         location.start()
         location.setKeepAlive(true)
         motion.startActivity()
@@ -151,6 +155,7 @@ import UIKit
         followClock()
         let now = time()
         lastCheckIn = now
+        StoppedReminder.push()
         if nearStation, isNight(now) { nearStation = false; _ = engine.handle(.nearStation(false), at: now) }   // also when no fix comes in to check
         let before = engine.state
         let commands = engine.handle(e, at: now)
@@ -353,7 +358,7 @@ import UIKit
     private func setPaused(_ on: Bool) {
         paused = on
         buffer.add(LoggedEvent(t: time(), kind: "pause", detail: on ? "on" : "off"))
-        if on { spotTimer?.invalidate(); spotChecking = false }
+        if on { spotTimer?.invalidate(); spotChecking = false; StoppedReminder.cancel() }
         location.setPaused(on)
         applyGPS()
         flush()

@@ -26,7 +26,7 @@ struct OnboardingView: View {
             step("Keep it running",
                  "Please don't swipe LifePath away in the app switcher. That stops it recording.", nil).tag(3 + o)
             step("Motion and notifications",
-                 "Motion & Fitness lets LifePath notice when you set off and save battery while you're still. Notifications remind you weekly to refresh the app's signing. Both are optional.",
+                 "Motion & Fitness lets LifePath notice when you set off and save battery while you're still. Notifications remind you weekly to refresh the app's signing and tell you when recording has stopped. Both are optional.",
                  ("Allow Motion and Notifications", {
                      CMMotionActivityManager().queryActivityStarting(from: .now.addingTimeInterval(-60), to: .now, to: .main) { _, _ in }
                      UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
