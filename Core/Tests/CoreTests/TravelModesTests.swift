@@ -127,6 +127,19 @@ final class TravelModesTests: XCTestCase {
         XCTAssertFalse(s.contains { $0.mode == .boat }, "\(s.map(\.mode))")
     }
 
+    /// A motorway drive at 105 km/h of which only the first 500 m of map is stored: a car, no train and no boat.
+    func testDriveOffTheStoredMapIsACar() {
+        let pts = ride(path: [(0, 0), (0, 17_400)], speed: 29, every: 1, noise: 4, seed: 15, start: t0)
+        let graph = RoadGraph(ways: [line(1, .road, north: 0, from: 0, to: 500)]), edge = Geo.offset(lat: 52.37, lon: 4.90, north: 0, east: 500).lon
+        for (g, acts) in [(graph, [(t0, Activity.automotive)]), (RoadGraph(ways: []), [(t0, .automotive)]), (graph, [])] {
+            let s = TravelModes.settle(TravelModes.classify(pts, graph: g, stops: [], activities: acts, mapped: { $0.lon < edge }), points: pts, activities: acts)
+            XCTAssertEqual(s.map(\.mode), [.car])
+        }
+        // Rough fixes at that speed without a map stay a train.
+        let rough = ride(path: [(0, 0), (0, 17_400)], speed: 29, every: 20, noise: 100, seed: 16, start: t0).map { p in var p = p; p.kind = .rough; p.speed = -1; p.hAcc = 1414; return p }
+        XCTAssertEqual(TravelModes.classify(rough, graph: RoadGraph(ways: []), stops: [], activities: []).map(\.mode), [.train])
+    }
+
     func testNoActivityStillClassifies() {
         let trip = walkBusWalk()
         let s = TravelModes.classify(trip.pts, graph: trip.graph, stops: trip.stops, activities: [])
@@ -195,6 +208,14 @@ final class TravelModesTests: XCTestCase {
     func testBikeKeptAtBikeSpeeds() {
         let s = TravelModes.settle([stretch(.bike, 0, 599)], points: points([(0, 600, 5)]))
         XCTAssertEqual(s.map(\.mode), [.bike])
+    }
+
+    /// A bus crawling through town at cycling speed: the phone felt a vehicle and no cycling, so it is no bike ride.
+    func testSlowBusIsNoBikeRide() {
+        let pts = points([(0, 300, 6)]), ride = [stretch(.bike, 0, 299)]
+        XCTAssertEqual(TravelModes.settle(ride, points: pts, activities: [(t0, .unknown), (t0 + 180, .automotive)]).map(\.mode), [.vehicle])
+        XCTAssertEqual(TravelModes.settle(ride, points: pts, activities: [(t0, .cycling), (t0 + 270, .automotive)]).map(\.mode), [.bike])
+        XCTAssertEqual(TravelModes.settle(ride, points: pts, activities: [(t0, .unknown), (t0 + 290, .automotive)]).map(\.mode), [.bike])
     }
 
     /// Ten minutes of rough fixes at 25 m/s, then a minute of slow steps on the platform: a train, not a walk.

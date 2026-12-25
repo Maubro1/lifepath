@@ -195,8 +195,11 @@ enum StreetService {
         let roughOnly = !trip.points.contains { $0.kind != .rough && $0.kind != .still }
         let kinds: Set<WayKind> = roughOnly ? [.rail, .tram, .ferry] : [.foot, .cycle, .road, .rail, .tram, .ferry]
         let graph = RoadGraph(ways: byId.values.filter { kinds.contains($0.kind) }.sorted { $0.id < $1.id })
-        var modes = try TravelModes.settle(TravelModes.classify(trip.points, graph: graph, stops: stopById.values.sorted { $0.id < $1.id },
-                                             activities: diary.activities(from: trip.start, to: trip.end)), points: trip.points)
+        let unmapped = try needed.filter { try !diary.hasTile($0, version: OSM.version) }
+        let activities = try diary.activities(from: trip.start, to: trip.end)
+        var modes = TravelModes.settle(TravelModes.classify(trip.points, graph: graph, stops: stopById.values.sorted { $0.id < $1.id },
+                                             activities: activities,
+                                             mapped: { !unmapped.contains(Tile(lat: $0.lat, lon: $0.lon)) }), points: trip.points, activities: activities)
         var matches = MapMatcher.match(trip.points, graph: graph, modes: modes)
         // Rides that start and end at stops of one route, in order, and follow its track: drawn as that route's track.
         let box = (lat: trip.points.map(\.lat), lon: trip.points.map(\.lon))

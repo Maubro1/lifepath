@@ -49,7 +49,9 @@ public enum Transit {
         for r in routes where r.stops.count >= 2 && r.path.count >= 2 {
             let rad = radius(r.mode)
             func nearest(_ p: FilteredPoint) -> Int? {
-                r.stops.indices.filter { Geo.distance(p.lat, p.lon, r.stops[$0].lat, r.stops[$0].lon) <= rad }
+                // A vague fix lies within twice its accuracy (95%); once its accuracy, a bus could miss its route by 2 m.
+                let reach = r.mode == .bus ? max(rad, min(2 * p.hAcc, 2 * rad)) : rad
+                return r.stops.indices.filter { Geo.distance(p.lat, p.lon, r.stops[$0].lat, r.stops[$0].lon) <= reach }
                     .min { Geo.distance(p.lat, p.lon, r.stops[$0].lat, r.stops[$0].lon) < Geo.distance(p.lat, p.lon, r.stops[$1].lat, r.stops[$1].lon) }
             }
             guard let i = nearest(first), let j = nearest(last), i < j else { continue }

@@ -17,7 +17,7 @@ public struct ModeStretch: Sendable, Equatable, Codable {
 /// Travel mode per stretch: a small Hidden Markov Model over 30 s windows of a trip, decoded with Viterbi in log space.
 /// Features: CoreMotion activity, speed, halts at mapped stops, nearness to each network, share of rough fixes.
 public enum TravelModes {
-    public static let version = 7   // 5: rides anchored to the platform (Transit.link); 6: train rides cut into trips of their own; 7: rides of rough fixes no longer walks, wider stations; re-matches history once
+    public static let version = 8   // 5: rides anchored to the platform (Transit.link); 6: train rides cut into trips of their own; 7: rides of rough fixes no longer walks, wider stations; 8: a missing map says nothing (motorway drives read as train or boat), slow bus rides no longer bike rides; re-matches history once
     public static let confident = 0.6
 
     /// What one 30 s window shows.
@@ -31,8 +31,9 @@ public enum TravelModes {
         var rough: Double                  // share of rough points
     }
 
-    public static func classify(_ points: [FilteredPoint], graph: RoadGraph, stops: [Stop],
-                                activities: [(t: Date, activity: Activity)]) -> [ModeStretch] {
+    /// `mapped`: whether the map around a point is stored; "no road here" means something only where it is.
+    public static func classify(_ points: [FilteredPoint], graph: RoadGraph, stops: [Stop], activities: [(t: Date, activity: Activity)],
+                                mapped: (FilteredPoint) -> Bool = { _ in true }) -> [ModeStretch] {
         let used = points.indices.filter { points[$0].kind != .still }
         guard let start = used.first.map({ points[$0].t }) else { return [] }
         // Windows of 30 s from the trip start; empty ones are skipped, so a tunnel joins the windows on either side.
@@ -49,7 +50,7 @@ public enum TravelModes {
             return k > 0 ? acts[k - 1].activity : nil
         }
         let roughV = MapMatcher.roughRunSpeed(points)
-        let windows = groups.map { window($0, points, roughV, act, graph, stops) }
+        let windows = groups.map { window($0, points, roughV, act, graph, stops, mapped) }
         let modes = TravelMode.allCases.filter { $0 != .vehicle }   // `vehicle` comes only from settle
         let e = windows.map { w in modes.map { emission(w, $0) } }
 
@@ -80,7 +81,8 @@ public enum TravelModes {
         return out
     }
 
-    static func window(_ idx: [Int], _ p: [FilteredPoint], _ roughV: [Double], _ act: [Activity?], _ g: RoadGraph, _ stops: [Stop]) -> Window {
+    static func window(_ idx: [Int], _ p: [FilteredPoint], _ roughV: [Double], _ act: [Activity?], _ g: RoadGraph, _ stops: [Stop],
+                       _ mapped: (FilteredPoint) -> Bool = { _ in true }) -> Window {
         let precise = idx.filter { p[$0].kind == .moving }, roughs = idx.filter { p[$0].kind == .rough }
         // Speed: median Doppler; else straight line first to last precise point; else the median rough-run speed.
         var v: Double?
@@ -112,7 +114,7 @@ public enum TravelModes {
 
         var kinds: [Set<WayKind>] = [], open = 0
         // No downloaded ways at all says nothing about the network: kinds stay empty and the network is left out of the emission.
-        for i in idx where !g.ways.isEmpty {
+        for i in idx where !g.ways.isEmpty && mapped(p[i]) {
             let q = p[i], rough = q.kind == .rough, r = rough ? min(q.hAcc, 300) : 25
             let c = g.candidates(lat: q.lat, lon: q.lon, radius: rough ? r : 50)
             kinds.append(Set(c.filter { $0.distance <= r }.map { g.ways[g.index[$0.wayId]!].kind }))
@@ -157,6 +159,8 @@ public enum TravelModes {
         e -= w.rough * (m == .tram ? 1 : m == .train ? 0 : 2)
         // Boats are rare and their narrow speed prior beats bus and car at 3 to 10 m/s: without street data a boat needs more.
         if m == .boat && w.kinds.isEmpty { e -= 1.5 }
+        // A train at motorway speed without a map needs the rough fixes trains give, or it is a car.
+        if m == .train && w.kinds.isEmpty { e -= 3 * (1 - w.rough) }
         if let d = w.stopDist {
             func within(_ k: StopKind, _ r: Double) -> Bool { (d[k] ?? .infinity) <= r }
             switch m {
@@ -184,8 +188,16 @@ public enum TravelModes {
     /// Whole rides between walks, after the 30 s windows: consecutive non-foot stretches form one piece (a change of vehicle
     /// passes through walking). A piece whose 95th-percentile speed is walking pace is a walk (one GPS spike sets a maximum,
     /// not a P95; rough fixes count at their run's speed); at cycling speeds with a bike window it is a bike; otherwise it keeps its longest confident mode, which the
-    /// windows chose with rail, tram, ferry and bus-stop evidence, or becomes `vehicle` when no mode is confident.
-    public static func settle(_ stretches: [ModeStretch], points: [FilteredPoint]) -> [ModeStretch] {
+    /// windows chose with rail, tram, ferry and bus-stop evidence, or becomes `vehicle` when no mode is confident. A piece the
+    /// phone felt as a vehicle for 15 s, and longer than as cycling, is no bike ride (real bike rides had none of it).
+    public static func settle(_ stretches: [ModeStretch], points: [FilteredPoint], activities: [(t: Date, activity: Activity)] = []) -> [ModeStretch] {
+        let acts = activities.sorted { $0.t < $1.t }
+        func felt(_ a: Activity, _ from: Date, _ to: Date) -> TimeInterval {
+            acts.indices.reduce(0) { sum, i in
+                guard acts[i].activity == a else { return sum }
+                return sum + max(0, min(i + 1 < acts.count ? acts[i + 1].t : to, to).timeIntervalSince(max(acts[i].t, from)))
+            }
+        }
         let foot: Set<TravelMode> = [.walk, .run]
         var pieces: [[ModeStretch]] = []
         for s in stretches.sorted(by: { $0.start < $1.start }) {
@@ -206,10 +218,11 @@ public enum TravelModes {
                 let speeds = known.filter { $0.t >= start && $0.t <= end }.map(\.v).sorted()
                 let p95 = speeds.isEmpty ? nil : speeds[min(speeds.count - 1, Int(Double(speeds.count) * 0.95))]
                 var time: [TravelMode: Double] = [:]
-                for s in piece where s.confidence >= confident { time[s.mode, default: 0] += s.end.timeIntervalSince(s.start) }
+                let ride = felt(.automotive, start, end), noBike = ride >= 15 && ride > felt(.cycling, start, end)
+                for s in piece where s.confidence >= confident && !(noBike && s.mode == .bike) { time[s.mode, default: 0] += s.end.timeIntervalSince(s.start) }
                 let best = time.max { $0.value < $1.value || ($0.value == $1.value && $0.key.rawValue > $1.key.rawValue) }?.key
                 if let p95, p95 < 8 / 3.6 { mode = .walk }
-                else if let p95, p95 < 35 / 3.6, piece.contains(where: { $0.mode == .bike }) { mode = .bike }
+                else if !noBike, let p95, p95 < 35 / 3.6, piece.contains(where: { $0.mode == .bike }) { mode = .bike }
                 else { mode = best ?? .vehicle }
                 let backing = piece.filter { $0.mode == best }
                 confidence = (backing.isEmpty ? piece : backing).map(\.confidence).max() ?? 0

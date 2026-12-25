@@ -43,7 +43,8 @@ public enum Simplify {
 
     /// Visvalingam–Whyatt effective area per vertex, in m², computed once: a vertex is drawn when its area exceeds the
     /// screen's (pixel size)². Areas never decrease in removal order, so a coarser view keeps a subset of a finer one and a
-    /// line never jumps between shapes while zooming. Ends are `.infinity` (always kept).
+    /// line never jumps between shapes while zooming. A turning point (there and back over the same track) spans no area, so
+    /// it counts for the square of how far it sticks out. Ends are `.infinity` (always kept).
     public static func visvalingam(_ coords: [(lat: Double, lon: Double)]) -> [Double] {
         let n = coords.count
         var area = [Double](repeating: .infinity, count: n)
@@ -53,7 +54,11 @@ public enum Simplify {
         var prev = Array(-1..<(n - 1)), next = Array(1...n)
         func tri(_ i: Int) -> Double {
             let a = xy[prev[i]], b = xy[i], c = xy[next[i]]
-            return abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) / 2
+            let area = abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) / 2
+            let dx = c.x - a.x, dy = c.y - a.y, len2 = dx * dx + dy * dy
+            let t = len2 == 0 ? 0 : min(1, max(0, ((b.x - a.x) * dx + (b.y - a.y) * dy) / len2))
+            let ox = b.x - a.x - t * dx, oy = b.y - a.y - t * dy   // from the line without b to b
+            return max(area, ox * ox + oy * oy)
         }
         // Min-heap of (area, vertex, version); a stale entry (older version) is skipped when popped.
         var heap: [(a: Double, i: Int, v: Int)] = [], version = [Int](repeating: 0, count: n)

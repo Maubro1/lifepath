@@ -33,6 +33,16 @@ final class TransitTests: XCTestCase {
         XCTAssertEqual(s.fromM, 0); XCTAssertEqual(s.toM, 4000, accuracy: 1)
     }
 
+    func testBusBoardedWithAVagueFixMatches() {
+        // Waiting 60 m from the stop with 42 m accuracy is still at the stop; with 10 m accuracy it is not. A tram keeps its own radius.
+        func bus(_ acc: Double, _ mode: TravelMode = .bus, off: Double = 60) -> Bool {
+            var r = ride(2000, 6000); let p = at(2000, off)
+            r[0].lat = p.lat; r[0].lon = p.lon; r[0].hAcc = acc
+            return Transit.match(r, routes: [line(1, mode)]) != nil
+        }
+        XCTAssertTrue(bus(42)); XCTAssertFalse(bus(10)); XCTAssertFalse(bus(500, off: 120)); XCTAssertFalse(bus(500, .tram, off: 120))
+    }
+
     func testLinksPiecesAcrossAGap() throws {
         // Boarded at 2 km, no signal from 4.5 to 6 km for 5 minutes, alighted at 8 km: one ride, drawn without a gap.
         let out = Transit.link([piece(2000, 4500, after: 0, walkBefore: true), piece(6000, 8000, after: 400, walkAfter: true)], routes: [line(1)])

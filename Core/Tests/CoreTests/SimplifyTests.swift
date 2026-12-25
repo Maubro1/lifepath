@@ -67,6 +67,16 @@ final class SimplifyTests: XCTestCase {
         XCTAssertGreaterThan(a[2], 1000)            // the corner
     }
 
+    /// 30 km out and back over the same track, a few metres apart: the far end stays on the map at every zoom.
+    func testVisvalingamKeepsTheTurningPoint() {
+        for side in [0.0, 4, 30] { for pixel in [20.0, 150, 400, 2000] {
+            let line = (0...60).map { i in Geo.offset(lat: 50, lon: 4, north: Double(min(i, 60 - i)) * 1000, east: i == 30 ? side / 2 : i > 30 ? side : 0) }
+            let a = Simplify.visvalingam(line)
+            let far = line.indices.filter { a[$0] >= pixel * pixel }.map { Geo.distance(50, 4, line[$0].lat, line[$0].lon) }.max() ?? 0
+            XCTAssertGreaterThan(far, 30_000 - 2 * pixel)
+        } }
+    }
+
     func testDropSpikesRemovesOutAndBackKeepsCorners() {
         func at(_ e: Double, _ n: Double) -> (lat: Double, lon: Double) { Geo.offset(lat: 52, lon: 5, north: n, east: e) }
         // A walk east every 10 m with one fix 60 m north and straight back, and a two-fix wander of 40 m at the end.
