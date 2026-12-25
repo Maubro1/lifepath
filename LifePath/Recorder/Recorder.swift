@@ -112,6 +112,10 @@ import UIKit
         _ = NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { self.flushFailedAt = nil; self.flush() }
         }
+        // Swiped away while running: save what is in memory and tell the owner it stopped.
+        _ = NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { self.flush(); StoppedReminder.closing() }
+        }
         location.start()
         location.setKeepAlive(true)
         motion.startActivity()
