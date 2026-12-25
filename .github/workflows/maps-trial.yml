@@ -1,0 +1,24 @@
+name: Map size trial
+on:
+  push:
+    branches: [maps-trial]
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: sudo apt-get update -q && sudo apt-get install -yq osmium-tool && pip install osmium
+      - name: Dutch map, only what LifePath can use
+        run: |
+          set -e
+          curl -sfL --retry 3 -o nl.osm.pbf https://download.geofabrik.de/europe/netherlands-latest.osm.pbf
+          curl -sfL --retry 3 https://download.geofabrik.de/europe/netherlands-latest.osm.pbf.md5 | awk '{print $1"  nl.osm.pbf"}' | md5sum -c
+          osmium tags-filter nl.osm.pbf w/highway w/railway w/aerialway w/route=ferry w/man_made=pier n/highway=bus_stop n/railway=tram_stop,station,halt n/amenity=ferry_terminal -o ways.osm.pbf
+          osmium tags-filter nl.osm.pbf r/route=bus,tram,train,subway,light_rail,ferry,trolleybus,monorail,funicular r/boundary=administrative r/boundary=place -o rels.osm.pbf
+          ls -l *.pbf
+      - name: Measure
+        run: |
+          python maps/measure.py ways.osm.pbf rels.osm.pbf > out.txt 2> err.txt || { tail -5 err.txt | while read -r l; do echo "::error::$l"; done; exit 1; }
+          cat out.txt; while read -r l; do echo "::notice::$l"; done < out.txt
