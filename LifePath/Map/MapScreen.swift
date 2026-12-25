@@ -19,6 +19,7 @@ struct MapLine: Sendable {
     var modes: [TravelMode?]  // per coord; nil: unsure or unknown
     var locations: [Double]   // per coord, 0...1 along the line, for the speed gradient
     var dateFraction: Double  // trip start within the time range
+    var levels: [Int] = []    // per coord, the thickness up to the next one (`Bundles`); empty: one pass
     var importance: [Double] = []   // Visvalingam area per coord (m²): drawn when above the screen's pixel², so shapes never jump
 }
 
@@ -31,7 +32,7 @@ struct MapData: Sendable {
     var places: [Place] = []                    // pins visible at the end of the range, in the visible region
     var outlines: [Int64: Set<PlaceCell>] = [:] // their regions, at street zoom only
     var fog: [(key: String, stroke: FogStroke)] = []   // what clears the fog, in Fog mode
-    var fogFills: [FogFill] = []                       // closed pockets narrower than a walk's band, cleared whole
+    var fogFills: [FogFill] = []                       // closed pockets (narrow strips, city blocks no street crosses), cleared whole
     var here: Here?                                    // the area under the map centre, for the place chip
     var today: (distance: Double, steps: Int?, newStreets: Int)?
     var walked: (covered: Int, total: Int)?     // the tally; nil before the first coverage run
@@ -310,6 +311,11 @@ struct MapOptions: Equatable {
                                      locations: along.enumerated().map { total > 0 ? $1 / total : Double($0) / Double(max(1, keep.count - 1)) },
                                      dateFraction: fraction, importance: Simplify.visvalingam(keep.map { coords[$0] })))
         }
+        // Streets: passes along the same street become one line, thicker the more often you went (owner, 25 Dec).
+        if q.mode == .streets, !q.recorded {
+            try Task.checkCancellation()
+            out.lines = Self.bundled(out.lines, q)
+        }
         if q.mode == .fog {
             for l in out.lines where l.coords.count > 1 {
                 var a = 0
@@ -326,9 +332,42 @@ struct MapOptions: Equatable {
         if q.mode == .fog {
             try Task.checkCancellation()
             let b = Self.fogBox(q)
-            out.fogFills = Fog.enclosedGaps(out.fog.map(\.stroke), minLat: b.minLat, maxLat: b.maxLat, minLon: b.minLon, maxLon: b.maxLon)
+            // Past 50 km a city block is about a screen point: its streets are not worth reading.
+            let ways = (b.maxLat - b.minLat) * 111_320 > 50_000 ? []
+                : try diary.ways(minLat: b.minLat, maxLat: b.maxLat, minLon: b.minLon, maxLon: b.maxLon).filter { $0.countable || $0.kind == .rail || $0.kind == .tram }
+            var stored: [Tile: Bool] = [:]
+            out.fogFills = Fog.enclosedGaps(out.fog.map(\.stroke), minLat: b.minLat, maxLat: b.maxLat, minLon: b.minLon, maxLon: b.maxLon,
+                                            ways: ways.map(\.coords)) { lat, lon in
+                guard !ways.isEmpty else { return false }
+                let t = Tile(lat: lat, lon: lon)
+                if let known = stored[t] { return known }
+                let known = (try? diary.hasTile(t, version: OSM.version)) ?? false
+                stored[t] = known
+                return known
+            }
         }
         return out
+    }
+
+    private nonisolated static func bundled(_ lines: [MapLine], _ q: Query) -> [MapLine] {
+        let solid = lines.filter { !$0.rough && $0.coords.count > 1 }.sorted { $0.dateFraction > $1.dateFraction }   // the newest trip draws a shared street
+        // Lines that would touch on screen are one line: 5 screen points, at least 9 m so both sides of a small road stay one zoomed
+        // in. In half steps of the zoom, so small zooms keep the drawn lines.
+        let halfSteps: Double = (log2(q.metresPerPoint) * 2).rounded()
+        let radius: Double = max(9, 5 * pow(2, halfSteps / 2))
+        let dLat = (q.maxLat - q.minLat) / 2, dLon = (q.maxLon - q.minLon) / 2   // half a screen more on every side, for panning
+        let pieces = Bundles.pieces(solid.map(\.coords), radius: radius, box: (q.minLat - dLat, q.maxLat + dLat, q.minLon - dLon, q.maxLon + dLon))
+        let rest: [MapLine] = lines.filter { $0.rough || $0.coords.count < 2 }
+        return rest + pieces.reversed().map { (p: Bundles.Piece) -> MapLine in
+            let l = solid[p.line]
+            var h = Hasher()
+            for i in p.coords.indices { h.combine(p.coords[i].lat); h.combine(p.coords[i].lon); h.combine(p.levels[i]); h.combine(l.speeds[p.source[i]]) }
+            h.combine(Int(l.dateFraction * 64))
+            let area = Simplify.visvalingam(p.coords)
+            return MapLine(key: "b\(h.finalize())", rough: false, coords: p.coords, speeds: p.source.map { l.speeds[$0] }, modes: p.source.map { l.modes[$0] },
+                           locations: p.source.map { l.locations[$0] }, dateFraction: l.dateFraction, levels: p.levels,
+                           importance: area.indices.map { (i: Int) -> Double in p.fixed[i] ? .infinity : area[i] })
+        }
     }
 
     /// The query box grown to at least 3 km across each way, around its centre.

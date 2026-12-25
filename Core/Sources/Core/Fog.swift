@@ -17,6 +17,10 @@ public struct FogFill: Sendable {
 public enum Fog {
     public static let onFoot = 15.0, road = 6.0, stop = 25.0, place = 25.0
 
+    /// The largest pocket cleared as a city block, in square metres. A way crosses it when both sides reach over `beside` metres
+    /// from what is cleared: a pavement along the edge or a cut corner does not.
+    static let block = 20_000.0, beside = 18.0
+
     static func halfWidth(_ m: ModeStretch?) -> Double {
         guard let m, m.confidence >= TravelModes.confident else { return road }
         switch m.mode {
@@ -51,8 +55,11 @@ public enum Fog {
     /// Fog pockets closed in by cleared bands on every side and narrower than one walk's band (2 × `onFoot`), such as the
     /// road between two cycle paths ridden on both sides, closed off where the trips cross it. Each pocket comes back as cell
     /// rectangles to clear. A pocket touching the edge of the box may not be closed, so it stays: callers pass a box well
-    /// beyond the screen. Rasterised on a grid of 2.5 m or coarser over the box, at most about 2 million cells.
-    public static func enclosedGaps(_ strokes: [FogStroke], minLat: Double, maxLat: Double, minLon: Double, maxLon: Double) -> [FogFill] {
+    /// beyond the screen. A pocket up to a city block (2 hectares) is cleared too when its map is known (`mapped`) and no street,
+    /// path or track in `ways` crosses it from edge to edge (owner, 25 Dec); dead ends and courtyards do not count.
+    /// Rasterised on a grid of 2.5 m or coarser over the box, at most about 2 million cells.
+    public static func enclosedGaps(_ strokes: [FogStroke], minLat: Double, maxLat: Double, minLon: Double, maxLon: Double,
+                                    ways: [[(lat: Double, lon: Double)]] = [], mapped: (_ lat: Double, _ lon: Double) -> Bool = { _, _ in false }) -> [FogFill] {
         let k = cos((minLat + maxLat) / 2 * .pi / 180), m = 111_320.0
         let width = (maxLon - minLon) * m * k, height = (maxLat - minLat) * m
         guard width > 0, height > 0 else { return [] }
@@ -94,9 +101,36 @@ public enum Fog {
                 }
             }
         }
-        // Pockets: 4-connected fog cells; kept when closed (never touching the box edge) and under one band wide.
+        // Cells with a way in them.
+        var way = [Bool](repeating: false, count: n)
+        for w in ways {
+            let p = w.map(grid)
+            for (a, b) in zip(p, p.dropFirst()) {
+                let steps = max(1, Int((max(abs(b.x - a.x), abs(b.y - a.y)) * 2).rounded(.up)))
+                guard max(a.x, b.x) >= 0, max(a.y, b.y) >= 0, min(a.x, b.x) < Double(nx), min(a.y, b.y) < Double(ny) else { continue }
+                for s in 0...steps {
+                    let f = Double(s) / Double(steps), x = Int((a.x + (b.x - a.x) * f).rounded(.down)), y = Int((a.y + (b.y - a.y) * f).rounded(.down))
+                    if x >= 0, y >= 0, x < nx, y < ny { way[y * nx + x] = true }
+                }
+            }
+        }
+        // Pockets: 4-connected fog cells; kept when closed (never touching the box edge) and under one band wide, or a block no way crosses.
         var seen = clear, out: [FogFill] = []
-        let limit = Float(onFoot / cell)
+        let limit = Float(onFoot / cell), most = Int(block / (cell * cell)), deep = Float(beside / cell)
+        /// Whether the ways cut a pocket into two parts or more.
+        func crossed(_ cells: [Int]) -> Bool {
+            var left = Set(cells.filter { !way[$0] }), parts = 0
+            while let first = left.first {
+                var stack = [first], reach: Float = 0
+                left.remove(first)
+                while let i = stack.popLast() {
+                    reach = max(reach, d[i])
+                    for j in [i - 1, i + 1, i - nx, i + nx] where left.remove(j) != nil { stack.append(j) }   // a closed pocket never touches the box edge
+                }
+                if reach > deep { parts += 1 }
+            }
+            return parts > 1
+        }
         for start in 0..<n where !seen[start] {
             var stack = [start], cells: [Int] = [], open = false, widest: Float = 0
             seen[start] = true
@@ -109,7 +143,8 @@ public enum Fog {
                     seen[j] = true; stack.append(j)
                 }
             }
-            guard !open, widest < limit else { continue }
+            guard !open, widest < limit || (cells.count <= most
+                && mapped(minLat + (Double(start / nx) + 0.5) * cell / m, minLon + (Double(start % nx) + 0.5) * cell / (m * k)) && !crossed(cells)) else { continue }
             // Row runs as rectangles, grown half a cell so neighbouring rows overlap and no hairline of fog shows between them.
             var rects: [(minLat: Double, minLon: Double, maxLat: Double, maxLon: Double)] = []
             let sorted = cells.sorted()

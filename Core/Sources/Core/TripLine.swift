@@ -25,7 +25,7 @@ public struct TripLine: Sendable, Equatable {
 
 public enum TripLines {
     public static let tolerance: Double = 3  // m: detail kept in the cache; the map thins by Visvalingam area per zoom
-    public static let version = 9   // a new version rebuilds the cache once; 3: top speed per trip; 4: pottering is no trip; 5: rough fixes smoothed; 6: roundabouts the short way; 7: no out-and-back jumps; 8: train rides are trips of their own; 9: rides cut short by an app opening restored
+    public static let version = 10   // a new version rebuilds the cache once; 3: top speed per trip; 4: pottering is no trip; 5: rough fixes smoothed; 6: roundabouts the short way; 7: no out-and-back jumps; 8: train rides are trips of their own; 9: rides cut short by an app opening restored; 10: a rest filled in during a ride no longer cuts it
 
     /// Where an incremental rebuild restarts: the newest line's start, or, when a train ride cut its run into trips that share their
     /// boundary points, the start of that whole run. Restarting halfway replaced a full ride with its last minutes (v0.9.24).

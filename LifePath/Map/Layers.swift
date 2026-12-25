@@ -213,7 +213,7 @@ struct LinesContent: LayerContent {
 
     func draw(_ rect: MKMapRect, scale: MKZoomScale, in ctx: CGContext, renderer: MKOverlayRenderer) {
         ctx.setLineCap(.round); ctx.setLineJoin(.round)
-        let near = rect.insetBy(dx: -8 / scale, dy: -8 / scale)   // also covers the shadow's reach across tile seams
+        let near = rect.insetBy(dx: -10 / scale, dy: -10 / scale)   // also covers the shadow's reach across tile seams
         if shadowed {
             // Shadows are set in device pixels: convert 1.5 pt down and 2 pt of blur through the tile's transform (flip included).
             // 1 pt / 2.5 pt / 35% was invisible on the dark map in the v0.9.24 screenshots; a dark map needs a stronger shadow.
@@ -229,11 +229,12 @@ struct LinesContent: LayerContent {
             let width = (l.rough ? 2.0 : 3.0) * k / scale
             ctx.setLineDash(phase: 0, lengths: l.rough ? [4 / scale, 4 / scale] : [])
             let shown = l.importance.count == l.coords.count ? l.coords.indices.filter { l.importance[$0] >= cut } : Array(l.coords.indices)
-            ctx.setLineWidth(width)
-            // Runs of one colour as one line, corners rounded by at most 12 pt: the spline used before bulged off the road
+            func level(_ i: Int) -> Int { l.levels.isEmpty ? 0 : l.levels[i] }
+            // Runs of one colour and thickness as one line, corners rounded by at most 12 pt: the spline used before bulged off the road
             // (over 10 m in 38 of 99 trips in a real backup) and plain straight lines looked jagged (owner, 30 Nov).
             var a = 0
-            for b in 1..<shown.count where b == shown.count - 1 || hex(l, shown[b]) != hex(l, shown[a]) {
+            for b in 1..<shown.count where b == shown.count - 1 || hex(l, shown[b]) != hex(l, shown[a]) || level(shown[b]) != level(shown[a]) {
+                ctx.setLineWidth(width * Bundles.width(level: level(shown[a])))
                 ctx.setStrokeColor(cgColor(hex(l, shown[a]), dark: dark))
                 ctx.addPath(renderer.rounded(shown[a...b].map { l.coords[$0] }, radius: 12 / scale)); ctx.strokePath()
                 a = b

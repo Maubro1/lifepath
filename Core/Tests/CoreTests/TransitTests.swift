@@ -33,14 +33,16 @@ final class TransitTests: XCTestCase {
         XCTAssertEqual(s.fromM, 0); XCTAssertEqual(s.toM, 4000, accuracy: 1)
     }
 
-    func testBusBoardedWithAVagueFixMatches() {
-        // Waiting 60 m from the stop with 42 m accuracy is still at the stop; with 10 m accuracy it is not. A tram keeps its own radius.
-        func bus(_ acc: Double, _ mode: TravelMode = .bus, off: Double = 60) -> Bool {
-            var r = ride(2000, 6000); let p = at(2000, off)
-            r[0].lat = p.lat; r[0].lon = p.lon; r[0].hAcc = acc
+    func testBusBoardedAFewStepsFromTheStopMatches() {
+        // Boarding 60 m from the stop is this bus when the ride follows its track; 120 m is not, for a tram neither.
+        func bus(off: Double, _ mode: TravelMode = .bus, strays: Int = 0) -> Bool {
+            var r = ride(2000, 6000)
+            for i in 0...strays { let p = at(2000 + Double(i) * 250, i == 0 ? off : 90); r[i].lat = p.lat; r[i].lon = p.lon }
             return Transit.match(r, routes: [line(1, mode)]) != nil
         }
-        XCTAssertTrue(bus(42)); XCTAssertFalse(bus(10)); XCTAssertFalse(bus(500, off: 120)); XCTAssertFalse(bus(500, .tram, off: 120))
+        XCTAssertTrue(bus(off: 60)); XCTAssertFalse(bus(off: 120)); XCTAssertFalse(bus(off: 120, .tram))
+        // A quarter of the fixes off the track: fine from the stop itself, too much from 60 m away.
+        XCTAssertTrue(bus(off: 10, strays: 4)); XCTAssertFalse(bus(off: 60, strays: 4))
     }
 
     func testLinksPiecesAcrossAGap() throws {

@@ -63,6 +63,22 @@ final class FogTests: XCTestCase {
         XCTAssertTrue(gaps(sides + [walk((0, 0), (40, 0))]).isEmpty, "open at one end: the strip stays fog")
     }
 
+    /// A walked block clears whole unless an untaken street crosses it, its map is unknown, or it is bigger than a city block.
+    func testWalkedBlockIsFilledWhenNoStreetCrossesIt() {
+        func block(_ m: Double) -> [FogStroke] { [walk((0, 0), (0, m)), walk((0, m), (m, m)), walk((m, m), (m, 0)), walk((m, 0), (0, 0))] }
+        func way(_ a: (Double, Double), _ b: (Double, Double)) -> [(lat: Double, lon: Double)] { walk(a, b).coords }
+        let lo = Geo.offset(lat: 52, lon: 5, north: -300, east: -300), hi = Geo.offset(lat: 52, lon: 5, north: 600, east: 600)
+        func filled(_ m: Double, _ ways: [[(lat: Double, lon: Double)]], mapped: Bool = true) -> Bool {
+            !Fog.enclosedGaps(block(m), minLat: lo.lat, maxLat: hi.lat, minLon: lo.lon, maxLon: hi.lon, ways: ways, mapped: { _, _ in mapped }).isEmpty
+        }
+        XCTAssertTrue(filled(100, []))
+        XCTAssertTrue(filled(100, [way((0, 0), (0, 100)), way((20, 0), (20, 100))]), "the walked street and its pavement")
+        XCTAssertFalse(filled(100, [way((50, -50), (50, 150))]), "a street not taken")
+        XCTAssertTrue(filled(100, [way((50, -50), (50, 60))]), "a dead end")
+        XCTAssertFalse(filled(100, [], mapped: false))
+        XCTAssertFalse(filled(300, []), "a park")
+    }
+
     func testWalkedBlockIsTooWideToFill() {
         // Around a 100 m block: the fog inside is 70 m wide, more than one walk's 30 m band.
         let block = [walk((0, 0), (0, 100)), walk((0, 100), (100, 100)), walk((100, 100), (100, 0)), walk((100, 0), (0, 0))]

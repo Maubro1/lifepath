@@ -29,6 +29,17 @@ final class TripsTests: XCTestCase {
         XCTAssertTrue(line.allSatisfy { $0.lat < 50.003 }, "\(line.map(\.lat).max() ?? 0)")
     }
 
+    /// A clock set by hand made LifePath fill in rests during rides: a rest you drove through never cuts the trip.
+    func testARestInTheMiddleOfADriveIsIgnored() {
+        func drive(_ speed: Double) -> [FilteredPoint] {
+            var p = (0..<20).map { i in var q = pt(i, dt: Double(i), dLat: Double(i) * 0.0001); q.speed = speed; return q }
+            p.insert(pt(0, dt: 10.3, dLat: 0.001, kind: .still), at: 11)
+            return p
+        }
+        XCTAssertEqual(Trips.split(drive(11)).count, 1)
+        XCTAssertEqual(Trips.split(drive(0.5)).count, 2)   // slow on both sides: a real stop
+    }
+
     func testGapSplitsTrip() {
         let pts = (0..<3).map { pt($0) } + (0..<3).map { pt($0, dt: 2000 + Double($0) * 10, dLat: 0.0003 + Double($0) * 0.0001) }
         XCTAssertEqual(Trips.split(pts).map(\.points.count), [3, 3])
@@ -54,8 +65,9 @@ final class TripsTests: XCTestCase {
     func testSettlingTailIsTrimmed() throws {
         // Walk north toward a still point at lat 50.003, then 120 fixes wandering within ~26 m of it at <= 3 m steps, then the still point.
         let walk = (0...26).map { at(Double($0) * 10, 50 + Double($0) * 0.0001, 4) }   // last fix ~44 m short
-        let settle = (0..<120).map { k in
-            at(270 + Double(k + 1) * 10, 50.003 + 0.0002 * sin(Double(k) * 0.1), 4 + 0.0002 * cos(Double(k) * 0.1))
+        let settle = (0..<120).map { (k: Int) -> FilteredPoint in
+            let turn = Double(k) * 0.1, t = 270 + Double(k + 1) * 10
+            return at(t, 50.003 + 0.0002 * sin(turn), 4 + 0.0002 * cos(turn))
         }
         let still = at(1500, 50.003, 4, kind: .still, hAcc: 40)
         let trip = try XCTUnwrap(Trips.split(walk + settle + [still]).first)

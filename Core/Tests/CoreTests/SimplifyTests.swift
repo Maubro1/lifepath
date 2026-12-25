@@ -70,7 +70,11 @@ final class SimplifyTests: XCTestCase {
     /// 30 km out and back over the same track, a few metres apart: the far end stays on the map at every zoom.
     func testVisvalingamKeepsTheTurningPoint() {
         for side in [0.0, 4, 30] { for pixel in [20.0, 150, 400, 2000] {
-            let line = (0...60).map { i in Geo.offset(lat: 50, lon: 4, north: Double(min(i, 60 - i)) * 1000, east: i == 30 ? side / 2 : i > 30 ? side : 0) }
+            let line = (0...60).map { (i: Int) -> (lat: Double, lon: Double) in   // small steps: one long expression timed out the Mac's compiler
+                let north = Double(min(i, 60 - i)) * 1000
+                let east: Double = i < 30 ? 0 : i == 30 ? side / 2 : side
+                return Geo.offset(lat: 50, lon: 4, north: north, east: east)
+            }
             let a = Simplify.visvalingam(line)
             let far = line.indices.filter { a[$0] >= pixel * pixel }.map { Geo.distance(50, 4, line[$0].lat, line[$0].lon) }.max() ?? 0
             XCTAssertGreaterThan(far, 30_000 - 2 * pixel)

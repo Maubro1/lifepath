@@ -49,8 +49,8 @@ public enum Transit {
         for r in routes where r.stops.count >= 2 && r.path.count >= 2 {
             let rad = radius(r.mode)
             func nearest(_ p: FilteredPoint) -> Int? {
-                // A vague fix lies within twice its accuracy (95%); once its accuracy, a bus could miss its route by 2 m.
-                let reach = r.mode == .bus ? max(rad, min(2 * p.hAcc, 2 * rad)) : rad
+                // The first and last fix are often a few steps from the stop: twice as far, see `vague`.
+                let reach = r.mode == .bus ? 2 * rad : rad
                 return r.stops.indices.filter { Geo.distance(p.lat, p.lon, r.stops[$0].lat, r.stops[$0].lon) <= reach }
                     .min { Geo.distance(p.lat, p.lon, r.stops[$0].lat, r.stops[$0].lon) < Geo.distance(p.lat, p.lon, r.stops[$1].lat, r.stops[$1].lon) }
             }
@@ -58,12 +58,15 @@ public enum Transit {
             let a = vertex(r.path, near: r.stops[i]), b = vertex(r.path, near: r.stops[j])
             guard a < b else { continue }
             let slice = Array(r.path[a...b])
+            // Boarded or alighted past `rad` of a stop: only a ride that follows the track nearly all the way was this bus.
+            let vague = r.mode == .bus && (Geo.distance(first.lat, first.lon, r.stops[i].lat, r.stops[i].lon) > rad
+                                           || Geo.distance(last.lat, last.lon, r.stops[j].lat, r.stops[j].lon) > rad)
             // Fixes along the way follow the track; with no fixes between the stations (a metro) the stations decide. Fixes inside
             // the end stations say nothing about the track: 27 s standing in Utrecht Centraal, 95 m off the route's stop, outvoted a
             // ride's good fixes (2026-11-24).
             let precise = piece.filter { p in p.kind == .moving && ![r.stops[i], r.stops[j]].contains { Geo.distance(p.lat, p.lon, $0.lat, $0.lon) <= rad } }
             let near = precise.filter { distance($0, to: slice) <= tolerance(r.mode) }.count
-            guard precise.isEmpty || Double(near) >= 0.7 * Double(precise.count) else { continue }
+            guard precise.isEmpty || Double(near) >= (vague ? 0.8 : 0.7) * Double(precise.count) else { continue }
             // Rough fixes lie about 200 m off the right track (median, at most 240 m over 17 rides) and kilometres off a detour between
             // the same stations, which otherwise ties with it.
             let rough = piece.filter { $0.kind == .rough }.map { distance($0, to: slice) }.sorted()

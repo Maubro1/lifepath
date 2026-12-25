@@ -26,7 +26,8 @@ public enum Trips {
             guard run.count >= 2 else { return }
             trips += rides(run).map(trip)
         }
-        for var p in points {
+        for (i, q) in points.enumerated() where !contradicted(points, i) {
+            var p = q
             if p.kind == .moving, p.hAcc > coarse { p.kind = .rough }   // battery saving stored kilometre-wide fixes as moving (30 Nov: one train ride became four trips)
             guard p.kind != .still else {
                 defer { rest = p }
@@ -59,6 +60,17 @@ public enum Trips {
         }
         flush()
         return trips
+    }
+
+    /// A rest that the fixes within 10 s on both sides contradict: you moved faster than 3 m/s, or were over 100 m away. A phone clock
+    /// set by hand can fill in a rest every 5 min, right through later rides.
+    // shortcut: a rest at the very edge of a read chunk has no neighbour to judge it by and still cuts; upgrade if one ever shows
+    static func contradicted(_ p: [FilteredPoint], _ i: Int) -> Bool {
+        guard p[i].kind == .still, i > 0, i + 1 < p.count else { return false }
+        let a = p[i - 1], b = p[i + 1], s = p[i]
+        guard a.kind == .moving, b.kind == .moving, s.t.timeIntervalSince(a.t) <= 10, b.t.timeIntervalSince(s.t) <= 10 else { return false }
+        func away(_ q: FilteredPoint) -> Bool { q.hAcc <= 50 && Geo.distance(q.lat, q.lon, s.lat, s.lon) > 100 + s.hAcc + q.hAcc }
+        return (a.speed > 3 && b.speed > 3) || (away(a) && away(b))
     }
 
     /// `split` over time-ordered chunks: trips that may run on past the chunk stay in `carry` for the next call; `split(carry)` finishes.
