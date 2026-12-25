@@ -357,8 +357,8 @@ struct MapOptions: Equatable {
         let radius: Double = max(9, 2.5 * pow(2, halfSteps / 2))
         let dLat = (q.maxLat - q.minLat) / 2, dLon = (q.maxLon - q.minLon) / 2   // half a screen more on every side, for panning
         let pieces = Bundles.pieces(solid.map(\.coords), radius: radius, half: 1.5 * pow(2, halfSteps / 2), box: (q.minLat - dLat, q.maxLat + dLat, q.minLon - dLon, q.maxLon + dLon))
-        let rest: [MapLine] = lines.filter { $0.rough || $0.coords.count < 2 }
-        return rest + pieces.reversed().map { (p: Bundles.Piece) -> MapLine in
+        // Every trip is drawn whole, the thicker streets on top: a stretch the merging leaves out never leaves a gap (owner, 25 Dec).
+        return lines + pieces.reversed().filter { $0.levels.contains { $0 > 0 } }.map { (p: Bundles.Piece) -> MapLine in
             let l = solid[p.line], age = solid[p.newest].dateFraction
             var h = Hasher()
             for i in p.coords.indices { h.combine(p.coords[i].lat); h.combine(p.coords[i].lon); h.combine(p.levels[i]); h.combine(l.speeds[p.source[i]]) }

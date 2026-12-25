@@ -221,27 +221,76 @@ struct LinesContent: LayerContent {
             ctx.setShadow(offset: CGSize(width: 0, height: down), blur: 2 * a, color: UIColor(white: 0, alpha: dark ? 0.85 : 0.5).cgColor)
             ctx.beginTransparencyLayer(auxiliaryInfo: nil)   // one shadow under all lines: crossings and colour runs don't shadow each other
         }
-        for (r, l) in lines where r.intersects(near) && l.coords.count > 1 {
-            // Only vertices whose Visvalingam area beats this zoom's pixel² (nested sets: zooming never reshapes a line).
-            let px = 1 / (Double(scale) * pointsPerMetre(l.coords[0].lat)), cut = px * px
-            // Thinner zoomed out (3 pt in the street, ~1.5 pt over a city, 1 pt over a region), so trips side by side stay lines.
-            let k = Swift.max(1 / 3, Swift.min(1, 1 - 0.47 * log10(Swift.max(px, 2) / 2)))
-            let width = (l.rough ? 2.0 : 3.0) * k / scale
-            ctx.setLineDash(phase: 0, lengths: l.rough ? [4 / scale, 4 / scale] : [])
-            let shown = l.importance.count == l.coords.count ? l.coords.indices.filter { l.importance[$0] >= cut } : Array(l.coords.indices)
-            func level(_ i: Int) -> Int { l.levels.isEmpty ? 0 : l.levels[i] }
-            // Runs of one colour and thickness as one line, corners rounded by at most 12 pt: the spline used before bulged off the road
-            // (over 10 m in 38 of 99 trips in a real backup) and plain straight lines looked jagged (owner, 30 Nov).
-            var a = 0
-            for b in 1..<shown.count where b == shown.count - 1 || hex(l, shown[b]) != hex(l, shown[a]) || level(shown[b]) != level(shown[a]) {
-                ctx.setLineWidth(width * Bundles.width(level: level(shown[a])))
-                ctx.setStrokeColor(cgColor(hex(l, shown[a]), dark: dark))
-                ctx.addPath(renderer.rounded(shown[a...b].map { l.coords[$0] }, radius: 12 / scale)); ctx.strokePath()
-                a = b
+        for (r, l) in lines where l.rough && r.intersects(near) && l.coords.count > 1 { stroke(l, scale: scale, in: ctx, renderer: renderer) }
+        if lines.contains(where: { !$0.line.rough && $0.rect.intersects(near) && $0.line.coords.count > 1 }) {
+            // The colours fill the smoothed outline, a little wider so they reach all of it.
+            let flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 2 * renderer.rect(for: near).midY)   // images draw upwards, the map runs down
+            ctx.saveGState()
+            if let shape = outline(near, scale: scale, pixels: abs(ctx.ctm.a), renderer: renderer) {
+                ctx.concatenate(flip); ctx.clip(to: renderer.rect(for: near), mask: shape); ctx.concatenate(flip)
             }
+            for (r, l) in lines where !l.rough && r.intersects(near) && l.coords.count > 1 { stroke(l, scale: scale, extra: 3, in: ctx, renderer: renderer) }
+            ctx.restoreGState()
         }
         if shadowed { ctx.endTransparencyLayer() }
         ctx.setLineDash(phase: 0, lengths: [])
+    }
+
+    /// Thinner zoomed out (3 pt in the street, ~1.5 pt over a city, 1 pt over a region), so trips side by side stay lines.
+    private func thin(_ metresPerPoint: Double) -> Double { Swift.max(1 / 3, Swift.min(1, 1 - 0.47 * log10(Swift.max(metresPerPoint, 2) / 2))) }
+
+    /// All solid lines as one shape with its edge smoothed: bumps and slits between passes of one street go, nothing drawn disappears
+    /// (owner, 25 Dec: a visual filter at the end, when the lines are already together). Blurred by half a line's width and cut
+    /// where a single line keeps its own width.
+    private func outline(_ rect: MKMapRect, scale: MKZoomScale, pixels: CGFloat, renderer: MKOverlayRenderer) -> CGImage? {
+        let r = renderer.rect(for: rect), w = Int((r.width * pixels).rounded(.up)), h = Int((r.height * pixels).rounded(.up))
+        guard w > 0, h > 0, w * h < 16_000_000,
+              let mask = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
+                                   bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+        mask.clear(CGRect(x: 0, y: 0, width: w, height: h))
+        mask.translateBy(x: 0, y: CGFloat(h)); mask.scaleBy(x: CGFloat(w) / r.width, y: -CGFloat(h) / r.height); mask.translateBy(x: -r.minX, y: -r.minY)
+        mask.setLineCap(.round); mask.setLineJoin(.round)
+        for (box, l) in lines where !l.rough && box.intersects(rect) && l.coords.count > 1 { stroke(l, scale: scale, white: true, in: mask, renderer: renderer) }
+        guard let data = mask.data else { return nil }
+        let middle = MKMapPoint(x: rect.midX, y: rect.midY).coordinate.latitude
+        let perPoint: Double = Double(pixels) / Double(scale), metres: Double = 1 / (Double(scale) * pointsPerMetre(middle))
+        let sigma: Double = 1.5 * thin(metres) * perPoint   // pixels
+        let reach = Int((sqrt(6 * sigma * sigma + 1) - 1).rounded()), size = UInt32(2 * reach + 1)   // a tent of this size spreads as much
+        guard reach > 0 else { return mask.makeImage() }
+        var src = vImage_Buffer(data: data, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: w)
+        var soft = [UInt8](repeating: 0, count: w * h)
+        let cut: Double = 0.5 * erf(2.0.squareRoot()), slope: Double = 2.5 * sigma   // half of 3 pt over 1.5 pt of blur; the edge stays one pixel soft
+        let table = (0..<256).map { (i: Int) -> UInt8 in
+            let v: Double = (Double(i) / 255 - cut) * slope + 0.5
+            return UInt8(255 * Swift.max(0, Swift.min(1, v)))
+        }
+        soft.withUnsafeMutableBytes { t in
+            var dst = vImage_Buffer(data: t.baseAddress, height: src.height, width: src.width, rowBytes: w)
+            _ = vImageTentConvolve_Planar8(&src, &dst, nil, 0, 0, size, size, 0, vImage_Flags(kvImageEdgeExtend))
+            _ = vImageTableLookUp_Planar8(&dst, &src, table, vImage_Flags(kvImageNoFlags))
+        }
+        return mask.makeImage()
+    }
+
+    private func stroke(_ l: MapLine, scale: MKZoomScale, extra: Double = 0, white: Bool = false, in ctx: CGContext, renderer: MKOverlayRenderer) {
+        // Only vertices whose Visvalingam area beats this zoom's pixel² (nested sets: zooming never reshapes a line).
+        let px = 1 / (Double(scale) * pointsPerMetre(l.coords[0].lat)), cut = px * px
+        let k = thin(px)
+        let width: Double = (l.rough ? 2.0 : 3.0) * k / Double(scale), more: Double = extra * k / Double(scale)
+        ctx.setLineDash(phase: 0, lengths: l.rough ? [4 / scale, 4 / scale] : [])
+        let shown = l.importance.count == l.coords.count ? l.coords.indices.filter { l.importance[$0] >= cut } : Array(l.coords.indices)
+        func level(_ i: Int) -> Int { l.levels.isEmpty ? 0 : l.levels[i] }
+        // Runs of one colour and thickness as one line, corners rounded by at most 12 pt: the spline used before bulged off the road
+        // (over 10 m in 38 of 99 trips in a real backup) and plain straight lines looked jagged (owner, 30 Nov).
+        var a = 0
+        guard shown.count > 1 else { return }
+        for b in 1..<shown.count where b == shown.count - 1 || (!white && hex(l, shown[b]) != hex(l, shown[a])) || level(shown[b]) != level(shown[a]) {
+            defer { a = b }
+            if !l.levels.isEmpty, level(shown[a]) == 0 { continue }   // passed once: the trip itself is there already
+            ctx.setLineWidth(CGFloat(width * Bundles.width(level: level(shown[a])) + more))
+            if white { ctx.setStrokeColor(gray: 1, alpha: 1) } else { ctx.setStrokeColor(cgColor(hex(l, shown[a]), dark: dark)) }
+            ctx.addPath(renderer.rounded(shown[a...b].map { l.coords[$0] }, radius: 12 / scale)); ctx.strokePath()
+        }
     }
 }
 

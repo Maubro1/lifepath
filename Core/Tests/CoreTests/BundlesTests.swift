@@ -54,13 +54,6 @@ final class BundlesTests: XCTestCase {
         XCTAssertEqual(top(p), Bundles.level(2))
     }
 
-    /// The last step, for the eye: a line against a much thicker one is part of it, one clear of it stays.
-    func testALineAgainstAThickOneDisappearsIntoIt() {
-        let street = (0..<40).map { _ in pass(0) }
-        XCTAssertEqual(Bundles.pieces([pass(12)] + street, radius: 9, half: 5).count, 1)
-        XCTAssertEqual(Bundles.pieces([pass(40)] + street, radius: 9, half: 5).count, 2)
-    }
-
     /// Two sides of a canal that come close for a moment stay two lines all along.
     func testAShortTouchDoesNotMergeTwoLines() {
         let other = [(0.0, 25.0), (480, 25), (490, 7), (510, 7), (520, 25), (1000, 25)].map { Geo.offset(lat: 48.2, lon: 16.37, north: $0.1, east: $0.0) as LL }

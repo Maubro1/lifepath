@@ -1,6 +1,7 @@
 import Foundation
 
-/// The map's lines as one street network: every stretch drawn once, thicker the more often you passed (owner, 25 Dec). Passes in
+/// Where the map's lines run together, so a street is drawn thicker the more often you passed (owner, 25 Dec). The map draws every
+/// trip itself and these on top, so a stretch left out here never leaves a gap. Passes in
 /// the same direction of a street, or the opposite one, that would touch on screen (closer than `radius`) share one line and one
 /// count, so a narrow road is as thick as either half of a wide road passed as often; sides clearly apart stay two lines, each
 /// with its own count. The smoothest line draws a shared stretch: the newest one brought its GPS wobble along (owner, 25 Dec).
@@ -28,7 +29,7 @@ public enum Bundles {
     private struct Sample { var x, y, dx, dy: Double; var i: Int }   // on segment i
     private struct Node { var x, y, dx, dy: Double; var passes: Int; var line, at, run, newest: Int }   // `line`, `at`: the last pass counted; `run`: the drawn stretch it is on
 
-    /// `half`: half the drawn width of a street passed once, in metres at this zoom: the last step tidies what the eye sees by it.
+    /// `half`: half the drawn width of a street passed once, in metres at this zoom: a shared stretch is smoothed by it.
     /// `box`: only what lies inside is drawn, so a street view never walks whole train rides.
     public static func pieces(_ lines: [[(lat: Double, lon: Double)]], radius: Double, half: Double = 0,
                               box: (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double)? = nil) -> [Piece] {
@@ -132,44 +133,8 @@ public enum Bundles {
                 return w[w.count / 2]
             }
         }
-        // The last step is for the eye only (owner, 25 Dec): a line that nowhere comes clear of a thicker one is a bump on its edge.
-        var spots: [Int64: [(x: Double, y: Double, run: Int, level: Int)]] = [:]
-        let wide = max(half * (thickest + 3), 1)
-        if half > 0 {
-            for (n, r) in runs.enumerated() { for (s, v) in zip(r.samples, levels[n]) {
-                spots[key(Int((s.x / wide).rounded(.down)), Int((s.y / wide).rounded(.down))), default: []].append((s.x, s.y, n, v))
-            } }
-        }
-        var hidden = Set<Int>()
-        func covered(_ s: Sample, _ n: Int, _ own: Int) -> Bool {
-            let nub = runs[n].samples.count <= again ? 2.0 : 0   // a short one may stick out by a line's width: a nub
-            let cx = Int((s.x / wide).rounded(.down)), cy = Int((s.y / wide).rounded(.down))
-            for x in cx - 1...cx + 1 { for y in cy - 1...cy + 1 {
-                for o in spots[key(x, y)] ?? [] where o.level > own + 1 && o.run != n && !hidden.contains(o.run) {
-                    if hypot(o.x - s.x, o.y - s.y) <= half * (width(level: o.level) + 1 + nub) { return true }   // it touches the thicker line
-                }
-            } }
-            return false
-        }
-        if half > 0 {
-            for n in runs.indices.reversed() where zip(runs[n].samples, levels[n]).allSatisfy({ covered($0, n, $1) }) { hidden.insert(n) }
-        }
-        /// A node to end on; on a line that disappeared, the nearest spot still drawn.
-        func place(_ n: Int) -> (lat: Double, lon: Double) {
-            var x = nodes[n].x, y = nodes[n].y
-            if hidden.contains(nodes[n].run) {
-                let cx = Int((x / wide).rounded(.down)), cy = Int((y / wide).rounded(.down)), at = (x: x, y: y)
-                var best = Double.infinity
-                for i in cx - 1...cx + 1 { for j in cy - 1...cy + 1 {
-                    for o in spots[key(i, j)] ?? [] where !hidden.contains(o.run) {
-                        let d = hypot(o.x - at.x, o.y - at.y)
-                        if d < best { best = d; x = o.x; y = o.y }
-                    }
-                } }
-            }
-            return (y / ky, x / kx)
-        }
-        return runs.indices.filter { !hidden.contains($0) }.map { n in
+        func place(_ n: Int) -> (lat: Double, lon: Double) { (nodes[n].y / ky, nodes[n].x / kx) }
+        return runs.indices.map { n in
             let r = runs[n], lv = levels[n], c = lines[r.line], a = r.samples[0]
             var out = Piece(line: r.line, newest: r.nodes.map { nodes[$0].newest }.sorted()[r.nodes.count / 2], coords: [], source: [], levels: [], fixed: [])
             func put(_ p: (lat: Double, lon: Double), _ i: Int, _ level: Int, _ fixed: Bool) {
