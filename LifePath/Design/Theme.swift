@@ -21,6 +21,7 @@ extension Color {
     static let ink = Color(UIColor(Palette.text))
     static let muted = Color(UIColor(Palette.muted))
     static let satsuma = Color(UIColor(Palette.satsuma))
+    static let tripLine = Color(UIColor(Palette.line))
 }
 
 extension Font {

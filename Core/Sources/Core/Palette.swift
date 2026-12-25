@@ -14,6 +14,8 @@ public enum Palette {
     public static let text = Hex(light: 0x1C1C1E, dark: 0xEDEDEC)
     public static let muted = Hex(light: 0x5C5E63, dark: 0xA6A6A3)
     public static let satsuma = Hex(light: 0xC4521A, dark: 0xF08C4E)
+    /// Your lines on the map: the same bright orange in light and dark (owner, 25 Dec). Text and buttons keep the deeper satsuma in light mode, to stay readable.
+    public static let line = Hex(light: 0xF08C4E, dark: 0xF08C4E)
     public static let cherry = Hex(light: 0xB2362C, dark: 0xE86A5B)
     public static let mustard = Hex(light: 0xB07D12, dark: 0xE7B547)
     public static let unsure = Hex(light: 0x8E8E93, dark: 0x8E8E93)

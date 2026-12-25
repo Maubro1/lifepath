@@ -211,7 +211,7 @@ struct LinesContent: LayerContent {
 
     private func hex(_ l: MapLine, _ i: Int) -> Hex {
         switch colour {
-        case .plain: return Palette.satsuma
+        case .plain: return Palette.line
         case .date: let r = Palette.dateRamp(1 - l.dateFraction); return Hex(light: r.light, dark: r.dark)
         case .speed:   // in eighth steps of the log scale: runs of one colour stay long, so a line is a few strokes, not hundreds
             let kmh = Swift.max(1, l.speeds[i] * 3.6), r = Palette.speedRamp(exp((log(kmh) * 8).rounded() / 8))
@@ -239,7 +239,11 @@ struct LinesContent: LayerContent {
             if let shape = outline(lines, near, scale: scale, pixels: abs(ctx.ctm.a), renderer: renderer) {
                 ctx.concatenate(flip); ctx.clip(to: renderer.rect(for: near), mask: shape); ctx.concatenate(flip)
             }
-            for (r, l) in lines where !l.rough && r.intersects(near) && l.coords.count > 1 { stroke(l, scale: scale, extra: 3, in: ctx, renderer: renderer) }
+            // 7 reaches the middle of a filled hole; more colours are then drawn again just over their own line, so none covers its neighbour.
+            let extras: [Double] = colour == .plain ? [7] : [7, 3]
+            for extra in extras {
+                for (r, l) in lines where !l.rough && r.intersects(near) && l.coords.count > 1 { stroke(l, scale: scale, extra: extra, in: ctx, renderer: renderer) }
+            }
             ctx.restoreGState()
         }
         if shadowed { ctx.endTransparencyLayer() }
@@ -283,6 +287,10 @@ struct LinesContent: LayerContent {
             _ = vImageTentConvolve_Planar8(&src, &dst, nil, 0, 0, size, size, 0, vImage_Flags(kvImageEdgeExtend))
             _ = vImageTableLookUp_Planar8(&dst, &src, table, vImage_Flags(kvImageNoFlags))
         }
+        // Zoomed out, gaps narrower than a line and tiny holes fill up; the colour strokes above reach their middle. Up close they are real:
+        // the two sides of a street, or walks up and down it.
+        let out: Double = Swift.max(0, Swift.min(1, (metres - 2) / 3))
+        SmallGaps.fill(data.assumingMemoryBound(to: UInt8.self), width: w, height: h, radius: sigma * out)
         return mask.makeImage()
     }
 

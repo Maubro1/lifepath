@@ -33,8 +33,8 @@ struct DetailDrawing: View {
                 }
                 var line = Path()
                 line.addLines(points)
-                g.stroke(line, with: .color(.satsuma), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                for p in points { g.fill(Path(ellipseIn: CGRect(x: p.x - 2.5, y: p.y - 2.5, width: 5, height: 5)), with: .color(.satsuma)) }
+                g.stroke(line, with: .color(.tripLine), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                for p in points { g.fill(Path(ellipseIn: CGRect(x: p.x - 2.5, y: p.y - 2.5, width: 5, height: 5)), with: .color(.tripLine)) }
             }
             .frame(height: 56)
             HStack(spacing: 4) {
@@ -164,7 +164,7 @@ struct RedrawDrawing: View {
     var body: some View {
         Canvas { g, size in
             if share > 0 {
-                g.stroke(Street.path(from: 4, to: 4 + (size.width - 8) * CGFloat(min(share, 1)), size), with: .color(.satsuma),
+                g.stroke(Street.path(from: 4, to: 4 + (size.width - 8) * CGFloat(min(share, 1)), size), with: .color(.tripLine),
                          style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
             }
             for x in stride(from: CGFloat(4), through: size.width - 4, by: 14) {

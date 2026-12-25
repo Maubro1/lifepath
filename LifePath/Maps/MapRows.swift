@@ -176,7 +176,7 @@ private struct SnapDrawing: View {
                                   CGPoint(x: w * 0.52, y: h * 0.42), CGPoint(x: w * 0.75, y: h * 0.14), CGPoint(x: w, y: h * 0.42)]
             var trip = Path()
             trip.addLines(snapped ? on : off)
-            g.stroke(trip, with: .color(.satsuma), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+            g.stroke(trip, with: .color(.tripLine), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
         }
         .frame(height: 48)
         .frame(maxWidth: 130)

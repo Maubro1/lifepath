@@ -9,12 +9,12 @@ import UIKit
     var showDay: Date?   // set by a day page; the map takes it and clears it
 }
 
-/// A small picture of a day: the muted map with that day's lines in satsuma. Made once, kept in Caches.
+/// A small picture of a day: the muted map with that day's lines in orange. Made once, kept in Caches.
 @MainActor enum DaySnapshot {
     static func image(key: String, lines: [[(lat: Double, lon: Double)]], dark: Bool, size: CGSize) async -> UIImage? {
         let all = lines.joined()
         guard let first = all.first else { return nil }
-        let name = "\(key)-\(dark ? "d" : "l")-\(Int(size.width))x\(Int(size.height))-\(all.count).png"
+        let name = "\(key)-\(dark ? "d" : "l2")-\(Int(size.width))x\(Int(size.height))-\(all.count).png"
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("daymaps")
         let file = dir.appendingPathComponent(name)
         if let data = try? Data(contentsOf: file), let img = UIImage(data: data, scale: UIScreen.main.scale) { return img }
@@ -33,7 +33,7 @@ import UIKit
         let img = UIGraphicsImageRenderer(size: size).image { ctx in
             shot.image.draw(at: .zero)
             let c = ctx.cgContext
-            c.setStrokeColor(UIColor(rgb: dark ? Palette.satsuma.dark : Palette.satsuma.light).cgColor)
+            c.setStrokeColor(UIColor(rgb: dark ? Palette.line.dark : Palette.line.light).cgColor)
             c.setLineWidth(2); c.setLineCap(.round); c.setLineJoin(.round)
             for line in lines where line.count > 1 {
                 for (i, p) in line.enumerated() {
