@@ -151,6 +151,7 @@ import UIKit
         followClock()
         let now = time()
         lastCheckIn = now
+        StoppedReminder.push()
         if nearStation, isNight(now) { nearStation = false; _ = engine.handle(.nearStation(false), at: now) }   // also when no fix comes in to check
         let before = engine.state
         let commands = engine.handle(e, at: now)
@@ -353,7 +354,7 @@ import UIKit
     private func setPaused(_ on: Bool) {
         paused = on
         buffer.add(LoggedEvent(t: time(), kind: "pause", detail: on ? "on" : "off"))
-        if on { spotTimer?.invalidate(); spotChecking = false }
+        if on { spotTimer?.invalidate(); spotChecking = false; StoppedReminder.cancel() }
         location.setPaused(on)
         applyGPS()
         flush()
