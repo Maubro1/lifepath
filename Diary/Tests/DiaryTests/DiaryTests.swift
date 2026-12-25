@@ -813,4 +813,50 @@ final class DiaryTests: XCTestCase {
         XCTAssertEqual(try diary.unmatched(version: "2").allSatisfy(\.fresh), true)
         XCTAssertEqual(try diary.tripSpans().first?.start, d(100))
     }
+
+    /// Rests stored at the wrong place are corrected once; places are learned again and get their names back.
+    func testRepairRests() throws {
+        let diary = try Diary(path: tempPath())
+        func at(_ t: Double, _ lat: Double, _ kind: PointKind = .still) -> FilteredPoint {
+            FilteredPoint(t: d(t), lat: lat, lon: 5, rawLat: lat, rawLon: 5, hAcc: 5, speed: 0, kind: kind)
+        }
+        let honest = [at(100, 52), at(400, 52), at(9000, 52.4, .moving), at(9300, 52.4), at(9600, 52.4)]
+        try diary.append(honest + [at(9450, 52), at(9500, 52)])
+        let cell = PlaceGrid.cell(lat: 52, lon: 5)
+        func home(_ id: Int64, _ name: String?) -> Place {
+            Place(id: id, name: name, cells: [cell: 1], recent: [cell: 1], visitDays: [], updatedAt: d(400), lastVisit: d(400), totalSeconds: 300,
+                  visits: 1, isCandidate: false, realDays: [])
+        }
+        try diary.saveLearned(places: [home(3, "Flat")], removing: [], visits: [Visit(start: d(100), end: d(400), placeId: 3)], meta: "placesProcessedUntil", "9600")
+        try diary.setMeta("smoothingVersion", "5")
+
+        let fixed = try XCTUnwrap(diary.repairRests())
+        XCTAssertEqual(fixed.moved, 2); XCTAssertEqual(fixed.removed, 0)
+        let after = try diary.points(from: d(0), to: d(10_000))
+        XCTAssertEqual(after.count, 7, "no rest is lost")
+        XCTAssertEqual(after.filter { honest.map(\.t).contains($0.t) }, honest, "honest points stay as they were")
+        XCTAssertEqual(after.filter { $0.t == d(9450) || $0.t == d(9500) }.map(\.lat), [52.4, 52.4])
+        XCTAssertEqual(after.first { $0.t == d(9450) }?.rawLat, 52, "the stored position stays readable")
+        XCTAssertTrue(try diary.places().isEmpty)
+        XCTAssertTrue(try diary.visits(from: d(0), to: d(10_000)).isEmpty)
+        XCTAssertNil(try diary.meta("placesProcessedUntil")); XCTAssertNil(try diary.meta("smoothingVersion"))
+        XCTAssertNil(try diary.repairRests(), "once")
+
+        try diary.returnNames()
+        XCTAssertNotNil(try diary.meta("placeNames"), "waits until the place is learned")
+        try diary.savePlaces([home(1, nil)], removing: [])
+        try diary.returnNames()
+        XCTAssertEqual(try diary.places().first?.name, "Flat")
+        XCTAssertNil(try diary.meta("placeNames"))
+    }
+
+    func testRepairLeavesAnHonestDiaryAlone() throws {
+        let diary = try Diary(path: tempPath())
+        try diary.append([pt(100), pt(400), pt(700)])
+        try diary.setMeta("placesProcessedUntil", "700")
+        let fixed = try XCTUnwrap(diary.repairRests())
+        XCTAssertEqual(fixed.moved + fixed.removed, 0)
+        XCTAssertEqual(try diary.points(from: d(0), to: d(1000)), [pt(100), pt(400), pt(700)])
+        XCTAssertEqual(try diary.meta("placesProcessedUntil"), "700")
+    }
 }
