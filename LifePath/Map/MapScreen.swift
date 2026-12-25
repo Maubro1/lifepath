@@ -20,6 +20,7 @@ struct MapLine: Sendable {
     var locations: [Double]   // per coord, 0...1 along the line, for the speed gradient
     var dateFraction: Double  // trip start within the time range
     var levels: [Int] = []    // per coord, the thickness up to the next one (`Bundles`); empty: one pass
+    var zoom: Int?            // a thicker stretch (`Bundles`): the zoom it belongs to, see `LinesContent.zoom`; nil: at every zoom
     var importance: [Double] = []   // Visvalingam area per coord (m²): drawn when above the screen's pixel², so shapes never jump
 }
 
@@ -352,20 +353,29 @@ struct MapOptions: Equatable {
     private nonisolated static func bundled(_ lines: [MapLine], _ q: Query) -> [MapLine] {
         let solid = lines.filter { !$0.rough && $0.coords.count > 1 }.sorted { $0.dateFraction > $1.dateFraction }   
         // Only lines that touch on screen are one line: 2.5 screen points (5 merged both sides of a canal; owner, 25 Dec), at least 9 m
-        // so both sides of a small road stay one zoomed in. In half steps of the zoom, so small zooms keep the drawn lines.
-        let halfSteps: Double = (log2(q.metresPerPoint) * 2).rounded()
-        let radius: Double = max(9, 2.5 * pow(2, halfSteps / 2))
+        // so both sides of a small road stay one zoomed in. Worked out for the zooms around this one too, and each drawn tile takes its
+        // own: roads that part while you zoom are thin at once, not only after the next load (owner, 25 Dec).
+        // shortcut: five zooms per load, under 0.4 s with a month of trips and 1.2 s with ten times that (on a PC); show this zoom first if it gets slow
+        let perMetre: Double = pointsPerMetre(q.centerLat)
+        let top = Int(log2(q.metresPerPoint * perMetre).rounded(.up))
+        return lines + (top - 3...top + 1).flatMap { (z: Int) -> [MapLine] in
+            Task.isCancelled ? [] : thicker(solid, q, zoom: z, metresPerPoint: pow(2, Double(z)) / perMetre)
+        }
+    }
+
+    private nonisolated static func thicker(_ solid: [MapLine], _ q: Query, zoom: Int, metresPerPoint: Double) -> [MapLine] {
+        let radius: Double = max(9, 2.5 * metresPerPoint)
         let dLat = (q.maxLat - q.minLat) / 2, dLon = (q.maxLon - q.minLon) / 2   // half a screen more on every side, for panning
-        let pieces = Bundles.pieces(solid.map(\.coords), radius: radius, half: 1.5 * pow(2, halfSteps / 2), box: (q.minLat - dLat, q.maxLat + dLat, q.minLon - dLon, q.maxLon + dLon))
+        let pieces = Bundles.pieces(solid.map(\.coords), radius: radius, half: 1.5 * metresPerPoint, box: (q.minLat - dLat, q.maxLat + dLat, q.minLon - dLon, q.maxLon + dLon))
         // Every trip is drawn whole, the thicker streets on top: a stretch the merging leaves out never leaves a gap (owner, 25 Dec).
-        return lines + pieces.reversed().filter { $0.levels.contains { $0 > 0 } }.map { (p: Bundles.Piece) -> MapLine in
+        return pieces.reversed().filter { $0.levels.contains { $0 > 0 } }.map { (p: Bundles.Piece) -> MapLine in
             let l = solid[p.line], age = solid[p.newest].dateFraction
             var h = Hasher()
             for i in p.coords.indices { h.combine(p.coords[i].lat); h.combine(p.coords[i].lon); h.combine(p.levels[i]); h.combine(l.speeds[p.source[i]]) }
-            h.combine(Int(age * 64))
+            h.combine(Int(age * 64)); h.combine(zoom)
             let area = Simplify.visvalingam(p.coords)
             return MapLine(key: "b\(h.finalize())", rough: false, coords: p.coords, speeds: p.source.map { l.speeds[$0] }, modes: p.source.map { l.modes[$0] },
-                           locations: p.source.map { l.locations[$0] }, dateFraction: age, levels: p.levels,
+                           locations: p.source.map { l.locations[$0] }, dateFraction: age, levels: p.levels, zoom: zoom,
                            importance: area.indices.map { (i: Int) -> Double in p.fixed[i] ? .infinity : area[i] })
         }
     }
