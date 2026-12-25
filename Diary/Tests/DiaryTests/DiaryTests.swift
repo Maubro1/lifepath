@@ -820,7 +820,7 @@ final class DiaryTests: XCTestCase {
         func at(_ t: Double, _ lat: Double, _ kind: PointKind = .still) -> FilteredPoint {
             FilteredPoint(t: d(t), lat: lat, lon: 5, rawLat: lat, rawLon: 5, hAcc: 5, speed: 0, kind: kind)
         }
-        let honest = [at(100, 52), at(400, 52), at(9000, 52.4, .moving), at(9300, 52.4), at(9600, 52.4)]
+        let honest = [at(100, 52), at(400, 52), at(9000, 52.4, .moving), at(9300, 52.4), at(9600, 52.4), at(9700, 52.4, .moving)]
         try diary.append(honest + [at(9450, 52), at(9500, 52)])
         let cell = PlaceGrid.cell(lat: 52, lon: 5)
         func home(_ id: Int64, _ name: String?) -> Place {
@@ -833,7 +833,7 @@ final class DiaryTests: XCTestCase {
         let fixed = try XCTUnwrap(diary.repairRests())
         XCTAssertEqual(fixed.moved, 2); XCTAssertEqual(fixed.removed, 0)
         let after = try diary.points(from: d(0), to: d(10_000))
-        XCTAssertEqual(after.count, 7, "no rest is lost")
+        XCTAssertEqual(after.count, 8, "no rest is lost")
         XCTAssertEqual(after.filter { honest.map(\.t).contains($0.t) }, honest, "honest points stay as they were")
         XCTAssertEqual(after.filter { $0.t == d(9450) || $0.t == d(9500) }.map(\.lat), [52.4, 52.4])
         XCTAssertEqual(after.first { $0.t == d(9450) }?.rawLat, 52, "the stored position stays readable")

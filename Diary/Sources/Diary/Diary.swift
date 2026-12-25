@@ -893,7 +893,10 @@ public final class Diary: Sendable {
             for m in check.moved { try db.execute(sql: "UPDATE point SET lat = ?, lon = ? WHERE t = ?", arguments: [m.lat, m.lon, m.key]) }
             for t in check.removed { try db.execute(sql: "DELETE FROM point WHERE t = ? AND kind = 'still'", arguments: [t]) }
             if !check.moved.isEmpty || !check.removed.isEmpty {
-                let names = try Row.fetchAll(db, sql: "SELECT name, pinLat, pinLon FROM place WHERE name IS NOT NULL AND pinLat IS NOT NULL")
+                // Names still waiting since an earlier correction keep waiting.
+                let waiting = try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'placeNames'")
+                    .flatMap { try? JSONDecoder().decode([PlaceName].self, from: Data($0.utf8)) } ?? []
+                let names = try waiting + Row.fetchAll(db, sql: "SELECT name, pinLat, pinLon FROM place WHERE name IS NOT NULL AND pinLat IS NOT NULL")
                     .map { PlaceName(name: $0["name"], lat: $0["pinLat"], lon: $0["pinLon"]) }
                 if !names.isEmpty { try Self.writeNames(db, names) }
                 for table in ["placeCell", "place", "visit"] { try db.execute(sql: "DELETE FROM \(table)") }

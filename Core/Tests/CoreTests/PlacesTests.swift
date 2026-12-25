@@ -342,9 +342,8 @@ final class PlacesTests: XCTestCase {
 
     func testRestsElsewhereMoveToWhereThePhoneWas() {
         // Real rests every 5 min, 45 km away; false ones at Home in between.
-        let c = check([pt(day0, north: 0, east: 45_000, kind: .moving)] + (1...20).map {
-            pt(day0 + Double($0) * 150, north: 0, east: $0 % 2 == 0 ? 45_000 : 0)
-        })
+        let rests = (1...20).map { pt(day0 + Double($0) * 150, north: 0, east: $0 % 2 == 0 ? 45_000 : 0) }
+        let c = check([pt(day0, north: 0, east: 45_000, kind: .moving)] + rests + [pt(day0 + 3100, north: 0, east: 45_000, kind: .moving)])
         XCTAssertEqual(c.moved.map(\.key), stride(from: 1.0, through: 19, by: 2).map { $0 })
         XCTAssertTrue(c.removed.isEmpty)
         let there = pt(day0, north: 0, east: 45_000)
@@ -360,5 +359,24 @@ final class PlacesTests: XCTestCase {
         // Resting, a silent trip of half an hour, resting elsewhere.
         let c = check((0...3).map { pt(day0 + Double($0) * 300, north: 0, east: 0) } + (0...3).map { pt(day0 + 2700 + Double($0) * 300, north: 0, east: 20_000) })
         XCTAssertTrue(c.moved.isEmpty); XCTAssertTrue(c.removed.isEmpty)
+    }
+
+    func testANightStaysWhateverOneWrongPositionSays() {
+        func night(_ from: Double, east: Double) -> [FilteredPoint] { (0..<100).map { pt(day0 + from + Double($0) * 300, north: 0, east: east) } }
+        let end = pt(day0 + 31_000, north: 0, east: 0, kind: .moving), home = pt(day0, north: 0, east: 0), left = pt(day0, north: 0, east: 0, kind: .moving)
+        let wrongFix = pt(day0 + 700, north: 0, east: 1500, hAcc: 60, kind: .moving), wrongCell = pt(day0 + 750, north: 0, east: 3000, hAcc: 1414, kind: .rough)
+        // Rests from spot checks in a train must not go back to the station it left.
+        let train = [left, pt(day0 + 300, north: 0, east: 0), pt(day0 + 453, north: 0, east: 5600), pt(day0 + 668, north: 0, east: 10_260),
+                     pt(day0 + 763, north: 0, east: 12_400, kind: .moving)]
+        let cases: [(String, [FilteredPoint])] = [
+            ("a wrong precise fix", [home, wrongFix] + night(705, east: 0) + [end]),
+            ("a wrong cell position", [home, wrongCell] + night(900, east: 0) + [end]),
+            ("there and back without GPS", [left] + night(420, east: 4000) + [end]),
+            ("a train", train),
+        ]
+        for (name, points) in cases {
+            let c = check(points)
+            XCTAssertTrue(c.moved.isEmpty, name); XCTAssertTrue(c.removed.isEmpty, name)
+        }
     }
 }
