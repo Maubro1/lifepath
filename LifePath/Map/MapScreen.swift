@@ -294,6 +294,7 @@ struct MapOptions: Equatable {
                     out.fog.append(("c\(l.start.timeIntervalSince1970)-\(i)", FogStroke(coords: keep.map { st.coords[$0] }, halfWidth: st.halfWidth)))
                 }
             }
+            for st in Fog.joins(cached.filter { q.keep($0.topSpeed) }) { out.fog.append(("j\(st.coords[0].lat),\(st.coords[0].lon)", st)) }
             for st in Fog.circles(places: q.places) { out.fog.append(("p\(st.coords[0].lat),\(st.coords[0].lon)", st)) }
         }
         // All time ages from the diary's first trip, not the first one in view: a key holds the age, so a per-view origin would

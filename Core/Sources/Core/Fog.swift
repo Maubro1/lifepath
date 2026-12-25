@@ -173,6 +173,16 @@ public enum Fog {
         return out
     }
 
+    /// Bands over the hole between two trips of one journey, such as a train line that ends short of the platform where the walk
+    /// begins: no time passed between them, so the way across was travelled. `lines` in time order.
+    public static func joins(_ lines: [TripLine]) -> [FogStroke] {
+        zip(lines, lines.dropFirst()).compactMap { a, b in
+            guard abs(b.start.timeIntervalSince(a.end)) <= 2, let p = a.coords.last, let q = b.coords.first,
+                  Geo.distance(p.lat, p.lon, q.lat, q.lon) <= 200 else { return nil }
+            return FogStroke(coords: [(lat: p.lat, lon: p.lon), (lat: q.lat, lon: q.lon)], halfWidth: road)
+        }
+    }
+
     /// A circle at every learned place.
     public static func circles(places: [Place]) -> [FogStroke] {
         places.filter { !$0.isCandidate }.compactMap { $0.pin.map { FogStroke(coords: [$0], halfWidth: place) } }

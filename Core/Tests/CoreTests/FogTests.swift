@@ -87,4 +87,17 @@ final class FogTests: XCTestCase {
         let block = [walk((0, 0), (0, 100)), walk((0, 100), (100, 100)), walk((100, 100), (100, 0)), walk((100, 0), (0, 0))]
         XCTAssertTrue(gaps(block).isEmpty)
     }
+
+    /// A ride that ends short of the platform: the hole to the walk that follows at once clears, one after a pause or far away does not.
+    func testHoleBetweenRideAndWalkIsCleared() {
+        func line(_ from: Double, _ to: Double, start: Double, end: Double) -> TripLine {
+            let a = Geo.offset(lat: 52, lon: 5, north: 0, east: from), b = Geo.offset(lat: 52, lon: 5, north: 0, east: to)
+            return TripLine(start: Date(timeIntervalSince1970: start), end: Date(timeIntervalSince1970: end), minLat: 0, maxLat: 0, minLon: 0, maxLon: 0,
+                            distance: 0, coords: [(lat: a.lat, lon: a.lon, speed: 1), (lat: b.lat, lon: b.lon, speed: 1)])
+        }
+        let ride = line(0, 1000, start: 0, end: 100)
+        XCTAssertEqual(Fog.joins([ride, line(1060, 1200, start: 100, end: 200)]).count, 1)
+        XCTAssertTrue(Fog.joins([ride, line(1060, 1200, start: 160, end: 200)]).isEmpty, "after a pause")
+        XCTAssertTrue(Fog.joins([ride, line(1400, 1500, start: 100, end: 200)]).isEmpty, "too far to be sure")
+    }
 }
