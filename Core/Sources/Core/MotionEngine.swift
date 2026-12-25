@@ -82,6 +82,8 @@ public struct MotionEngine: Sendable {
     private var struggle = false
     private var lastProbe = Date.distantPast
     private var atStation = false             // near a train station, by the app's latest check
+    private var rideMoved: (t: Date, lat: Double, lon: Double)?   // the last rough fix that showed the ride moving on
+    private var strayed: Double?              // Still: distance of the first keep-alive reading outside the rest area
 
     /// A steps/walking wake is still being checked for a wander; the app keeps counting steps meanwhile.
     public var wandering: Bool { wanderFence != nil }
@@ -116,14 +118,21 @@ public struct MotionEngine: Sendable {
         case .roughFix(let s):
             // Far beyond its own error from the last precise fix: travelling, whatever CoreMotion says (trains often read as
             // stationary). shortcut: 2 × hAcc rules out most bad cell fixes at home; add a second consecutive fix if one slips through.
-            if let k = lastKnown, Geo.distance(s.lat, s.lon, k.lat, k.lon) > max(300, 2 * s.hAcc) { inVehicle = true }
+            if let k = lastKnown, Geo.distance(s.lat, s.lon, k.lat, k.lon) > max(300, 2 * s.hAcc) {
+                inVehicle = true; atStation = false   // the ride has left the station; the next precise fix checks again
+            }
             // One precise fix between two stretches of rough ones in a train started a stop, and 6 min later it counted as proven: a
             // rest 9 km behind the train cut the ride (19, 20 and 27 Nov 2026). A rough fix beyond its own error from it ends it.
             var out: [Command] = []
             if inVehicle, state == .settling, let f = fence, outside(s, f) {
                 state = .moving; fixes = []; out = [log("state", "moving", now)]
             }
-            if inVehicle { quietSince = now }   // a train can bring only rough fixes for an hour: the ride goes on
+            // A train can bring only rough fixes for an hour: the ride goes on, unless they stay in one place for 30 min (a phone left
+            // in a car in a garage).
+            if inVehicle {
+                if rideMoved.map({ Geo.distance(s.lat, s.lon, $0.lat, $0.lon) > max(300, s.hAcc) }) ?? true { rideMoved = (now, s.lat, s.lon) }
+                if let m = rideMoved, now.timeIntervalSince(m.t) < 1800 { quietSince = now }
+            }
             roughSince = roughSince ?? now
             return out + struggleCheck(now) + (wanderReturn(now) ?? onTick(now))
         case .steps(let n) where wanderFence != nil: logSteps(n, now)
@@ -153,7 +162,7 @@ public struct MotionEngine: Sendable {
 
     /// A precise fix, on foot or Still: struggle mode ends.
     private mutating func endStruggle(_ now: Date) -> [Command] {
-        roughSince = nil
+        roughSince = nil; rideMoved = nil
         guard struggle else { return [] }
         struggle = false
         return [.setStruggle(false), log("struggle", "off", now)]
@@ -215,10 +224,14 @@ public struct MotionEngine: Sendable {
         place == nil && stopStart.map { now.timeIntervalSince($0) < 900 } == true
     }
 
+    /// Saving battery checks back every 15 min, but every minute while fresh: a short stop never sleeps through its departure.
+    private func checkDelay(_ now: Date) -> TimeInterval { deepSleep ? (fresh(now) ? 60 : 900) : spotDelay }
+
     /// At a train station recording goes on instead of resting, however long the wait, so the ride is recorded from the platform
     /// and the trip split puts it on its own (owner, 30 Nov: "when my location is at or near a train station, don't stop tracking",
-    /// "indefinitely"). Not on one of your pins: a home beside a station would keep GPS on all night.
-    private func waitingForTrain(_ now: Date) -> Bool { atStation && place == nil }
+    /// "indefinitely"). Not on one of your pins; the app also reports no station at night and where you usually stay long, because a
+    /// bed 190 m from a station would keep GPS on all night (29 Nov 2026).
+    private var waitingForTrain: Bool { atStation && place == nil }
 
     /// Still points sit on the pin at a known place.
     private func stillPoint(_ f: Fence, _ now: Date) -> FilteredPoint {
@@ -229,7 +242,7 @@ public struct MotionEngine: Sendable {
     /// walk barely moves the fixes) or the drift lies outside: pottering (walked >= 40 m while the drift stays within its noise
     /// + 10 m), or 60 s with fixes.
     private mutating func wanderReturn(_ now: Date) -> [Command]? {
-        guard let w = wanderFence, !walking(now) else { return nil }
+        guard let w = wanderFence, !walking(now), !waitingForTrain else { return nil }
         let d = drift(now)
         let potter = walked - walkedAtWake >= 40 && d.map { $0.d <= $0.n + 10 } == true
         guard potter || (wanderFixed && now.timeIntervalSince(wanderSince) >= 60 && d?.out != true) else { return nil }
@@ -277,7 +290,7 @@ public struct MotionEngine: Sendable {
     /// Still once the window is proven by fixes (the oldest inside, so a walk-in is never tolerated) and the outlier
     /// tolerance holds, so one multipath outlier does not restart the clock.
     private mutating func settleCheck(_ now: Date) -> [Command] {
-        guard state == .settling, let f = fence, !(wanderFence != nil && walking(now)), !waitingForTrain(now) else { return [] }   // a resumed walk is no stop
+        guard state == .settling, let f = fence, !(wanderFence != nil && walking(now)), !waitingForTrain else { return [] }   // a resumed walk is no stop
         let window: TimeInterval = lastVehicle.map { now.timeIntervalSince($0) <= 600 } == true ? 360 : 120
         guard let oldest = windowFixes(now).first, oldest.t <= now.addingTimeInterval(-window),
               f.contains(oldest), tolerates(f, now) else { return [] }
@@ -290,7 +303,7 @@ public struct MotionEngine: Sendable {
         let settled = settleCheck(now)
         if !settled.isEmpty { return settled }
         func quiet(_ d: Date?, _ limit: TimeInterval) -> Bool { d.map { now.timeIntervalSince($0) >= limit } ?? true }
-        guard quiet(quietSince, needFixAfterWake ? 120 : 300), quiet(lastConfidentVehicle, 300), !waitingForTrain(now) else { return [] }
+        guard quiet(quietSince, needFixAfterWake ? 120 : 300), quiet(lastConfidentVehicle, 300), !waitingForTrain else { return [] }
         // The settling fence trails behind a walking arrival; pin to the last known position when it lies outside.
         var pinned = fence
         if let k = lastKnown, pinned.map({ Geo.distance(k.lat, k.lon, $0.lat, $0.lon) > $0.radius }) ?? true { pinned = k }
@@ -306,10 +319,10 @@ public struct MotionEngine: Sendable {
         lastConfirmed = fallback ? lastFixAt : now; stopLogged = false   // the no-fix fallback is confirmed only by its last fix
         stopStart = writePoint && !fallback ? now : (writePoint ? nil : stopStart)   // an indoor no-fix stop has no GPS to check back with
         fixes = []; spotDelay = fresh(now) ? 15 : 30; stillByFallback = fallback; needFixAfterWake = false; stepLog = []; walkedAt = nil
-        walked = 0; stepsPending = false; paceSince = nil
+        walked = 0; stepsPending = false; paceSince = nil; strayed = nil
         var out: [Command] = endStruggle(now) + [.stopRecording]
         if let f { out.append(.armGeofence(departure(f))) }
-        out.append(.scheduleSpotCheck(after: deepSleep ? (fresh(now) ? 60 : 900) : spotDelay))   // a short stop never sleeps through its departure
+        out.append(.scheduleSpotCheck(after: checkDelay(now)))
         if let f, writePoint, confirmed(now) { out.append(.writeStillPoint(stillPoint(f, now))) }
         return out + [log("state", "still", now)]
     }
@@ -355,7 +368,7 @@ public struct MotionEngine: Sendable {
                 spotChecking = false
                 let calm = place != nil && stillSince.map { now.timeIntervalSince($0) >= 1800 } == true   // 30 min at a known place
                 spotDelay = fresh(now) ? 15 : min(max(spotDelay, 15) * 2, calm ? 900 : 300)
-                out = [.stopSpotCheck, .scheduleSpotCheck(after: deepSleep ? (fresh(now) ? 60 : 900) : spotDelay)]
+                out = [.stopSpotCheck, .scheduleSpotCheck(after: checkDelay(now))]
             }
             return out + stillPointIfDue(now)
         case .tick:
@@ -365,9 +378,16 @@ public struct MotionEngine: Sendable {
             if stepsPending, stepLog.last.map({ now.timeIntervalSince($0.t) <= 300 }) == true, s.hAcc >= 0, let f = fence, outside(s, f) {
                 return wake("keepalive", now, wander: true)
             }
-            // Away from your places a reading outside the rest area is a departure by itself: under a station roof a spot check gets no
-            // GPS fix, and the train was 2 km on before anything else noticed (17 and 19 Nov 2026).
-            if place == nil, s.hAcc >= 0, let f = fence, outside(s, f) { return wake("keepalive", now, wander: true) }
+            // Away from your places readings moving away from the rest area are a departure by themselves: under a station roof a spot
+            // check gets no GPS fix, and the train was 2 km on before anything else noticed (17 and 19 Nov 2026). One reading is not: they
+            // come every ~10 s, and a wrong or repeated Wi-Fi position would switch GPS on many times an hour.
+            if place == nil, s.hAcc >= 0, let f = fence {
+                if outside(s, f) {
+                    let d = Geo.distance(s.lat, s.lon, f.lat, f.lon), first = strayed ?? d
+                    strayed = first
+                    if d > first + 100 { return wake("keepalive", now, wander: true) }
+                } else if s.hAcc <= 100 { strayed = nil }
+            }
             return (confirm(s, now) ?? []) + stillPointIfDue(now)
         case .fix, .deepSleepChanged, .enteredPlace, .walked, .roughFix, .nearStation:
             return []
@@ -449,7 +469,7 @@ public struct MotionEngine: Sendable {
         if state == .still {
             if on {
                 if spotChecking { spotChecking = false; out.append(.stopSpotCheck) }
-                out.append(.scheduleSpotCheck(after: 900))
+                out.append(.scheduleSpotCheck(after: checkDelay(now)))
             } else {
                 spotDelay = 30
                 out += [.setKeepAlive(true), .scheduleSpotCheck(after: spotDelay)]

@@ -118,6 +118,61 @@ final class MotionEngineTests: XCTestCase {
         XCTAssertNotNil(walkThenStand(&away).stillAt)
     }
 
+    /// A rest that began before the station was known: a wake on the platform is no wander, recording goes on.
+    func testNoWanderReturnAtStation() throws {
+        var (e, s, _) = try stillEngine()
+        send(&e, .steps(15), s + 60)
+        XCTAssertEqual(e.state, .moving)
+        send(&e, .nearStation(true), s + 61)
+        var rng = SeededRandom(seed: 26)
+        XCTAssertNil(feed(&e, (62...600).map { standing(s + Double($0), east: 168, rng: &rng) }).stillAt)
+    }
+
+    /// Leaves a station with only rough fixes and gets home, where only rough fixes arrive: the station's hold must not keep GPS on.
+    func testStationLeftOnRoughFixesOnlyStillRests() throws {
+        var e = MotionEngine(deepSleep: false)
+        send(&e, .nearStation(true), 0)
+        _ = ride(&e, activity: .stationary, until: 1200)
+        let home = Geo.offset(lat: 52.37, lon: 4.90, north: 0, east: 36_000)
+        send(&e, .activity(.walking, confident: true), 1210)
+        var stillAt: TimeInterval?
+        for t in stride(from: 1220.0, through: 5000, by: 10) where stillAt == nil {
+            send(&e, .roughFix(Sample(t: at(t), lat: home.lat, lon: home.lon, hAcc: 100, speed: -1, course: -1)), t)
+            if e.state == .still { stillAt = t }
+        }
+        XCTAssertLessThan(try XCTUnwrap(stillAt, "GPS stayed on at home"), 1220 + 2200)
+    }
+
+    /// A phone left in a car in a garage: rough fixes from one spot are no ride.
+    func testRoughFixesInOnePlaceEndTheRide() throws {
+        var e = MotionEngine(deepSleep: false)
+        send(&e, .activity(.automotive, confident: true), 0)
+        XCTAssertNil(feed(&e, route(to: 4500, speed: 15, seed: 5)).stillAt)
+        let car = Geo.offset(lat: 52.37, lon: 4.90, north: 0, east: 4500)
+        var stillAt: TimeInterval?
+        for t in stride(from: 310.0, through: 7200, by: 10) where stillAt == nil {
+            send(&e, .roughFix(Sample(t: at(t), lat: car.lat, lon: car.lon, hAcc: 100, speed: -1, course: -1)), t)
+            if e.state == .still { stillAt = t }
+        }
+        let s = try XCTUnwrap(stillAt, "GPS stayed on in the garage")
+        XCTAssert((2100.0...2500).contains(s), "Still at \(s) s")
+    }
+
+    /// One precise fix between rough ones in a train (19, 20, 27 Nov): no rest behind the train.
+    func testOnePreciseFixInTrainStartsNoRest() {
+        var e = MotionEngine(deepSleep: false)
+        _ = ride(&e, until: 600)
+        let p = route(to: 18_030, speed: 30, from: 600, startEast: 18_000, seed: 6)[0]
+        send(&e, .fix(p), 600)
+        XCTAssertEqual(e.state, .settling)
+        for t in stride(from: 602.0, through: 1800, by: 2) {
+            let r = Geo.offset(lat: 52.37, lon: 4.90, north: 0, east: 30 * t)
+            send(&e, .roughFix(Sample(t: at(t), lat: r.lat, lon: r.lon, hAcc: 900, speed: -1, course: -1)), t)
+            XCTAssertNotEqual(e.state, .still, "Still at \(t) s")
+            if e.state == .still { return }
+        }
+    }
+
     func testRedLightNotStop() {
         var e = MotionEngine(deepSleep: false)
         var rng = SeededRandom(seed: 12)
@@ -611,9 +666,11 @@ final class MotionEngineTests: XCTestCase {
     func testDeepSleepKeepsKeepAliveAndSlowsSpotChecks() throws {
         var (e, s, entry) = try stillEngine(deepSleep: true)
         XCTAssertFalse(entry.contains(.setKeepAlive(false)))                 // keeps the app alive for spot checks
-        XCTAssertEqual(scheduled(entry), [60])                               // a fresh stop away from a place: every minute at first
-        XCTAssertEqual(send(&e, .spotCheckDue, s + 900), [.startSpotCheck])  // then every 15 min
-        XCTAssertEqual(scheduled(send(&e, .spotCheckEnded, s + 920)), [900])
+        XCTAssertEqual(scheduled(entry), [60])                               // a fresh stop checks back every minute, not every 15 min
+        XCTAssertEqual(send(&e, .spotCheckDue, s + 60), [.startSpotCheck])
+        XCTAssertEqual(scheduled(send(&e, .spotCheckEnded, s + 80)), [60])
+        XCTAssertEqual(send(&e, .spotCheckDue, s + 900), [.startSpotCheck])
+        XCTAssertEqual(scheduled(send(&e, .spotCheckEnded, s + 920)), [900]) // after 15 min spot checks go on, every 15 min
         XCTAssertEqual(e.state, .still)
     }
 
@@ -622,7 +679,7 @@ final class MotionEngineTests: XCTestCase {
         let on = send(&e, .deepSleepChanged(true), s + 10)
         XCTAssertFalse(on.contains(.setKeepAlive(false)))
         XCTAssert(on.contains(log(s + 10, "deepSleep", "on")))
-        XCTAssertEqual(scheduled(on), [900])
+        XCTAssertEqual(scheduled(on), [60])                                  // still a fresh stop
         let off = send(&e, .deepSleepChanged(false), s + 100)
         XCTAssert(off.contains(.setKeepAlive(true)))
         XCTAssertEqual(scheduled(off), [30])
@@ -796,6 +853,18 @@ final class MotionEngineTests: XCTestCase {
         send(&e, .steps(50), s + 60)
         send(&e, .confirmFix(sample(north: 200, hAcc: 30, s + 65)), s + 65)
         XCTAssertEqual(e.state, .moving)
+    }
+
+    /// Away from your places keep-alive readings come every ~10 s: a wrong one, or the same one repeated, is no departure; moving away is.
+    func testKeepAliveAwayWakesOnlyWhenMovingAway() throws {
+        var (e, s, _) = try stillEngine()
+        let f = try XCTUnwrap(e.fence)
+        for i in 1...60 { send(&e, reading(f, north: 400, hAcc: 65, s + Double(i) * 10), s + Double(i) * 10) }
+        XCTAssertEqual(e.state, .still, "a repeated wrong position woke GPS")
+        send(&e, reading(f, north: 10, hAcc: 65, s + 610), s + 610)
+        send(&e, reading(f, north: 700, hAcc: 65, s + 620), s + 620)           // back inside in between: starts over
+        XCTAssertEqual(e.state, .still)
+        assertWoke(send(&e, reading(f, north: 1000, hAcc: 65, s + 630), s + 630), e, reason: "keepalive", stillAt: s, when: s + 630)
     }
 
     /// At a visible pin a steps wake runs on keep-alive readings first: no GPS until one lies outside the shape.

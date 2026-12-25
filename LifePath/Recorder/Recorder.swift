@@ -123,6 +123,7 @@ import UIKit
         guard !paused else { return }   // paused: nothing reaches the engine, nothing is recorded
         let now = Date()
         lastCheckIn = now
+        if nearStation, isNight(now) { nearStation = false; _ = engine.handle(.nearStation(false), at: now) }   // also when no fix comes in to check
         let before = engine.state
         let commands = engine.handle(e, at: now)
         // The wake log follows resolveDeparture in the same batch; take its reason before executing.
