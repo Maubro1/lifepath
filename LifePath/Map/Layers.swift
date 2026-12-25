@@ -199,6 +199,14 @@ struct LinesContent: LayerContent {
     init(_ lines: [MapLine], colour: LineColour, shadowed: Bool, dark: Bool) {
         self.colour = colour; self.shadowed = shadowed; self.dark = dark
         self.lines = lines.map { (mapRect($0.coords, pad: 400), $0) }
+        zooms = Set(lines.compactMap(\.zoom)).sorted()
+    }
+
+    private let zooms: [Int]   // the zooms the thicker stretches were worked out for
+    /// Tile scales go in powers of two: the zoom is how often a screen point doubles from one map point, held to the zooms at hand.
+    private func zoom(_ scale: MKZoomScale) -> Int? {
+        guard let first = zooms.first, let last = zooms.last else { return nil }
+        return Swift.min(last, Swift.max(first, Int((-log2(Double(scale))).rounded())))
     }
 
     private func hex(_ l: MapLine, _ i: Int) -> Hex {
@@ -214,6 +222,7 @@ struct LinesContent: LayerContent {
     func draw(_ rect: MKMapRect, scale: MKZoomScale, in ctx: CGContext, renderer: MKOverlayRenderer) {
         ctx.setLineCap(.round); ctx.setLineJoin(.round)
         let near = rect.insetBy(dx: -10 / scale, dy: -10 / scale)   // also covers the shadow's reach across tile seams
+        let z = zoom(scale), lines = self.lines.filter { ($0.line.zoom == nil || $0.line.zoom == z) && $0.rect.intersects(near) }
         if shadowed {
             // Shadows are set in device pixels: convert 1.5 pt down and 2 pt of blur through the tile's transform (flip included).
             // 1 pt / 2.5 pt / 35% was invisible on the dark map in the v0.9.24 screenshots; a dark map needs a stronger shadow.
@@ -226,7 +235,7 @@ struct LinesContent: LayerContent {
             // The colours fill the smoothed outline, a little wider so they reach all of it.
             let flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 2 * renderer.rect(for: near).midY)   // images draw upwards, the map runs down
             ctx.saveGState()
-            if let shape = outline(near, scale: scale, pixels: abs(ctx.ctm.a), renderer: renderer) {
+            if let shape = outline(lines, near, scale: scale, pixels: abs(ctx.ctm.a), renderer: renderer) {
                 ctx.concatenate(flip); ctx.clip(to: renderer.rect(for: near), mask: shape); ctx.concatenate(flip)
             }
             for (r, l) in lines where !l.rough && r.intersects(near) && l.coords.count > 1 { stroke(l, scale: scale, extra: 3, in: ctx, renderer: renderer) }
@@ -242,7 +251,7 @@ struct LinesContent: LayerContent {
     /// All solid lines as one shape with its edge smoothed: bumps and slits between passes of one street go, nothing drawn disappears
     /// (owner, 25 Dec: a visual filter at the end, when the lines are already together). Blurred by half a line's width and cut
     /// where a single line keeps its own width.
-    private func outline(_ rect: MKMapRect, scale: MKZoomScale, pixels: CGFloat, renderer: MKOverlayRenderer) -> CGImage? {
+    private func outline(_ lines: [(rect: MKMapRect, line: MapLine)], _ rect: MKMapRect, scale: MKZoomScale, pixels: CGFloat, renderer: MKOverlayRenderer) -> CGImage? {
         let r = renderer.rect(for: rect), w = Int((r.width * pixels).rounded(.up)), h = Int((r.height * pixels).rounded(.up))
         guard w > 0, h > 0, w * h < 16_000_000,
               let mask = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
