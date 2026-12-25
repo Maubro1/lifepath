@@ -44,7 +44,9 @@ public enum Trips {
                 }
                 // Kind .moving so the end fix counts as movement; skipped across a gap/jump like any other fix.
                 if let last = lastFix, p.t.timeIntervalSince(last.t) <= maxGap, Geo.distance(last.lat, last.lon, p.lat, p.lon) <= maxJump {
-                    var end = p; end.kind = p.hAcc > coarse ? .rough : .moving; run.append(end)
+                    var end = p; end.kind = p.hAcc > coarse ? .rough : .moving
+                    end.rawLat = p.lat; end.rawLon = p.lon   // a corrected rest keeps its wrong raw position, and lines are smoothed from raw ones
+                    run.append(end)
                 }
                 flush(); continue
             }

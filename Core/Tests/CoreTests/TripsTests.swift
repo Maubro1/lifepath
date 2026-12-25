@@ -20,6 +20,15 @@ final class TripsTests: XCTestCase {
         XCTAssertLessThan(trips.first?.distance ?? .infinity, 30 + straight * 2)   // the 1 km rough zigzag adds nothing
     }
 
+    /// `Diary.repairRests` moves a rest but keeps its raw position: the smoothed line must still end at the rest, not in the other town.
+    func testTripEndsAtACorrectedRest() throws {
+        var rest = pt(20, kind: .still); rest.rawLat += 0.4
+        let trip = try XCTUnwrap(Trips.split((0..<20).map { pt($0) } + [rest]).first)
+        let line = TripSmoother.smooth(trip.points.map { Sample(t: $0.t, lat: $0.rawLat, lon: $0.rawLon, hAcc: $0.hAcc, speed: $0.speed, course: $0.course) })
+        XCTAssertEqual(trip.end, rest.t)
+        XCTAssertTrue(line.allSatisfy { $0.lat < 50.003 }, "\(line.map(\.lat).max() ?? 0)")
+    }
+
     func testGapSplitsTrip() {
         let pts = (0..<3).map { pt($0) } + (0..<3).map { pt($0, dt: 2000 + Double($0) * 10, dLat: 0.0003 + Double($0) * 0.0001) }
         XCTAssertEqual(Trips.split(pts).map(\.points.count), [3, 3])

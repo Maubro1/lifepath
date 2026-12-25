@@ -9,7 +9,7 @@ public enum TripSmoother {
     private static let metresPerDegree = 6_371_008.8 * Double.pi / 180
 
     /// Bump to re-smooth every stored trip once (SmoothingService compares it with the diary's `meta`).
-    public static let version = 3   // 3: detours nothing proves are drawn straight
+    public static let version = 4   // 3: detours nothing proves are drawn straight; 4: trips end at the corrected rest
 
     /// Time-weighted median speed: valid Doppler, and each rough stretch at its end-to-end speed (a train ride of rough
     /// fixes is not a walk). Below 2.5 m/s the trip counts as walking.
