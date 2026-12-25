@@ -14,3 +14,4 @@ LifePath/Info.plist
 .build/
 handoff/private/
 screens-for-review/
+__pycache__/
