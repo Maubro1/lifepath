@@ -17,9 +17,9 @@ public struct FogFill: Sendable {
 public enum Fog {
     public static let onFoot = 15.0, road = 6.0, stop = 25.0, place = 25.0
 
-    /// The largest pocket cleared as a city block, in square metres. A way crosses it when both sides reach over `beside` metres
-    /// from what is cleared: a pavement along the edge or a cut corner does not.
-    static let block = 20_000.0, beside = 18.0
+    /// The largest pocket cleared as a city block, in square metres. A way within `beside` metres of what is cleared,
+    /// such as a pavement, is no way through it.
+    static let block = 20_000.0, beside = 12.0
 
     static func halfWidth(_ m: ModeStretch?) -> Double {
         guard let m, m.confidence >= TravelModes.confident else { return road }
@@ -56,7 +56,7 @@ public enum Fog {
     /// road between two cycle paths ridden on both sides, closed off where the trips cross it. Each pocket comes back as cell
     /// rectangles to clear. A pocket touching the edge of the box may not be closed, so it stays: callers pass a box well
     /// beyond the screen. A pocket up to a city block (2 hectares) is cleared too when its map is known (`mapped`) and no street,
-    /// path or track in `ways` crosses it from edge to edge (owner, 25 Dec); dead ends and courtyards do not count.
+    /// path or track in `ways` crosses it or loops inside it (owner, 25 Dec); dead ends do not count.
     /// Rasterised on a grid of 2.5 m or coarser over the box, at most about 2 million cells.
     public static func enclosedGaps(_ strokes: [FogStroke], minLat: Double, maxLat: Double, minLon: Double, maxLon: Double,
                                     ways: [[(lat: Double, lon: Double)]] = [], mapped: (_ lat: Double, _ lon: Double) -> Bool = { _, _ in false }) -> [FogFill] {
@@ -116,20 +116,33 @@ public enum Fog {
         }
         // Pockets: 4-connected fog cells; kept when closed (never touching the box edge) and under one band wide, or a block no way crosses.
         var seen = clear, out: [FogFill] = []
-        let limit = Float(onFoot / cell), most = Int(block / (cell * cell)), deep = Float(beside / cell)
-        /// Whether the ways cut a pocket into two parts or more.
+        let limit = Float(onFoot / cell), most = Int(block / (cell * cell)), deep = cell > 5 ? 0 : Float(beside / cell)   // zoomed out a cell hides small paths: any way counts
+        /// Whether a way inside a pocket has fog of two different parts on its sides: it crosses the pocket or makes a loop in it.
+        /// A dead end has the same part all around it; a way within `beside` of what is cleared runs along the edge.
         func crossed(_ cells: [Int]) -> Bool {
-            var left = Set(cells.filter { !way[$0] }), parts = 0
-            while let first = left.first {
-                var stack = [first], reach: Float = 0
-                left.remove(first)
+            var part: [Int: Int] = [:]
+            for i in cells where !way[i] { part[i] = -1 }
+            var parts = 0
+            for first in cells where part[first] == -1 {
+                var stack = [first]
+                part[first] = parts
                 while let i = stack.popLast() {
-                    reach = max(reach, d[i])
-                    for j in [i - 1, i + 1, i - nx, i + nx] where left.remove(j) != nil { stack.append(j) }   // a closed pocket never touches the box edge
+                    for j in [i - 1, i + 1, i - nx, i + nx] where part[j] == -1 { part[j] = parts; stack.append(j) }   // a closed pocket never touches the box edge
                 }
-                if reach > deep { parts += 1 }
+                parts += 1
             }
-            return parts > 1
+            guard parts > 1 else { return false }
+            return cells.contains { i in
+                guard way[i], d[i] > deep else { return false }
+                var side: Int?
+                for y in -2...2 { for x in -2...2 {   // two cells: ways side by side are drawn thicker
+                    let at = i + y * nx + x
+                    guard at >= 0, at < n, let p = part[at] else { continue }
+                    if let side, side != p { return true }
+                    side = p
+                } }
+                return false
+            }
         }
         for start in 0..<n where !seen[start] {
             var stack = [start], cells: [Int] = [], open = false, widest: Float = 0

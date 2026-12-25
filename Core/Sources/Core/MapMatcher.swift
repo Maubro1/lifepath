@@ -14,7 +14,7 @@ public struct MatchedStretch: Sendable, Equatable, Codable {
 
 /// Hidden Markov Model map matching with Viterbi decoding (Newson & Krumm 2009), in log space.
 public enum MapMatcher {
-    public static let version = 5   // 3: one candidate per way, bad fixes on rails skipped; 4: the line follows the route through every corner; 5: no street along a jump; re-matches history once
+    public static let version = 6   // 3: one candidate per way, bad fixes on rails skipped; 4: the line follows the route through every corner; 5: no street along a jump; 6: streets followed where GPS dropped out; re-matches history once
     public static let confident = 0.6
 
     /// A used point: its candidates, their log emissions, and the best log score of a path ending in each (forward Viterbi).
@@ -76,6 +76,54 @@ public enum MapMatcher {
             chain.append(step)
         }
         flush()
+        return bridged(out, points, modeAt, graph)
+    }
+
+    /// Where GPS dropped out (over 60 m and 20 s between two precise fixes, no street matched across), the shortest way along the
+    /// streets instead of a straight line through buildings (owner, 25 Dec), unless it is a real detour. Its pieces have no time of
+    /// their own, like the links in `stretches`: they are drawn, and never count as streets walked.
+    static func bridged(_ found: [MatchedStretch], _ points: [FilteredPoint], _ modeAt: [TravelMode?], _ graph: RoadGraph) -> [MatchedStretch] {
+        let sure = found.filter { $0.confidence >= confident }
+        // A fix that jumped away and back is an error the map leaves out: no streets to it.
+        let steady = Set(Simplify.dropSpikes(points.map { (lat: $0.lat, lon: $0.lon) }))
+        var links: [MatchedStretch] = []
+        for (i, j) in zip(points.indices, points.indices.dropFirst()) where points[i].kind == .moving && points[j].kind == .moving && steady.contains(i) && steady.contains(j) {
+            let a = points[i], b = points[j], straight = distance(a, b), dt = b.t.timeIntervalSince(a.t)
+            // Fixes this poor jump around on their own (indoors): no walk to draw.
+            guard dropout(a, b), max(a.hAcc, b.hAcc) <= 30, !sure.contains(where: { ($0.start <= a.t && $0.end >= b.t) || ($0.start == $0.end && $0.start == b.t) }) else { continue }
+            let kinds: Set<WayKind>, walking: Bool
+            switch modeAt[j] ?? modeAt[i] {
+            case .walk?, .run?, .bike?: kinds = [.foot, .cycle, .road]; walking = true
+            case .car?, .bus?: kinds = [.road]; walking = false
+            case nil: walking = straight / dt < 2.5; kinds = walking ? [.foot, .cycle, .road] : [.road]
+            default: continue   // rides on rails and water follow their own track
+            }
+            func ends(_ p: FilteredPoint, _ at: Date, _ time: KeyPath<MatchedStretch, Date>) -> [Candidate] {
+                let all = graph.candidates(lat: p.lat, lon: p.lon, radius: max(30, 2 * p.hAcc)).filter { kinds.contains(graph.ways[graph.index[$0.wayId]!].kind) }
+                let on = sure.first { $0[keyPath: time] == at }?.wayId   // already on a street: go on from there
+                let same = all.filter { $0.wayId == on }
+                return Array((same.isEmpty ? all : same).prefix(4))
+            }
+            var best: [(way: Int64, fromM: Double, toM: Double)]?, length = 1.6 * straight
+            for u in ends(a, a.t, \.end) {
+                for v in ends(b, b.t, \.start) {
+                    let off = u.distance + v.distance
+                    guard off < length, let r = graph.route(from: u, to: v, limit: length - off, oneway: !walking) else { continue }
+                    let l = off + r.reduce(0) { $0 + abs($1.toM - $1.fromM) }
+                    if l < length { best = r; length = l }
+                }
+            }
+            for w in best ?? [] { links.append(MatchedStretch(seq: 0, wayId: w.way, fromM: w.fromM, toM: w.toM, confidence: confident, start: b.t, end: b.t)) }
+        }
+        guard !links.isEmpty else { return found }
+        // In time order, a link before the stretch that starts at the same fix.
+        var out: [MatchedStretch] = [], rest = links[...]
+        for s in found {
+            while let l = rest.first, l.start <= s.start { out.append(l); rest.removeFirst() }
+            out.append(s)
+        }
+        out += rest
+        for k in out.indices { out[k].seq = k }
         return out
     }
 
@@ -129,6 +177,7 @@ public enum MapMatcher {
         var links = kept.indices.map { n -> [(way: Int64, fromM: Double, toM: Double)]? in
             guard n > 0, kept[n - 1].b == kept[n].a, min(conf[n - 1], conf[n]) >= confident else { return nil }
             let a = kept[n].a - 1, b = kept[n].a, u = picks[a].c, v = picks[b].c
+            guard !dropout(points[chain[a].i], points[chain[b].i]) else { return nil }   // `bridged` draws it, without counting it as walked
             let r = graph.route(from: u, to: v, limit: 1.5 * Geo.distance(u.lat, u.lon, v.lat, v.lon) + 5, oneway: !(chain[a].walking && chain[b].walking))
             return r.flatMap { $0.count > 1 && $0[0].way == u.wayId && $0[$0.count - 1].way == v.wayId ? $0 : nil }
         } + [nil]
@@ -153,6 +202,9 @@ public enum MapMatcher {
         let l = g.lens[g.index[c.wayId]!]
         return l[..<c.segment].reduce(0, +) + c.t * l[c.segment]
     }
+
+    /// GPS was out between these two fixes, and you moved on meanwhile.
+    static func dropout(_ a: FilteredPoint, _ b: FilteredPoint) -> Bool { b.t.timeIntervalSince(a.t) > 20 && distance(a, b) > 60 }
 
     static func distance(_ a: FilteredPoint, _ b: FilteredPoint) -> Double { Geo.distance(a.lat, a.lon, b.lat, b.lon) }
 

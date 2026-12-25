@@ -75,6 +75,9 @@ final class FogTests: XCTestCase {
         XCTAssertTrue(filled(100, [way((0, 0), (0, 100)), way((20, 0), (20, 100))]), "the walked street and its pavement")
         XCTAssertFalse(filled(100, [way((50, -50), (50, 150))]), "a street not taken")
         XCTAssertTrue(filled(100, [way((50, -50), (50, 60))]), "a dead end")
+        let garden = [way((30, -50), (30, 150)), way((70, -50), (70, 150)), way((-50, 30), (150, 30)), way((-50, 70), (150, 70)), way((-50, 50), (150, 50))]
+        XCTAssertFalse(filled(100, garden), "a garden full of paths, each part small")
+        XCTAssertFalse(filled(100, [way((40, 40), (40, 60)), way((40, 60), (60, 60)), way((60, 60), (60, 40)), way((60, 40), (40, 40))]), "a loop")
         XCTAssertFalse(filled(100, [], mapped: false))
         XCTAssertFalse(filled(300, []), "a park")
     }

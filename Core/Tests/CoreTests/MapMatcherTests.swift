@@ -174,6 +174,24 @@ final class MapMatcherTests: XCTestCase {
         XCTAssertTrue(line.dropFirst().dropLast().allSatisfy { g.candidates(lat: $0.lat, lon: $0.lon, radius: 1).count > 0 })
     }
 
+    /// GPS drops out for a minute and a half around a corner: the line follows the streets, and nothing in the gap counts as walked.
+    func testStreetsFollowedWhereGPSDroppedOut() {
+        let g = RoadGraph(ways: [way(1, .foot, [(1, 0, 0), (2, 200, 0)]), way(2, .foot, [(2, 200, 0), (3, 200, 200)])])
+        let all = ride(path: [(0, 0), (200, 0), (200, 200)], speed: 1.4, every: 5, noise: 0, seed: 1, start: t0)
+        let pts = all.filter { let s = $0.t.timeIntervalSince(t0); return s < 90 || s > 200 }
+        let trip = Trip(points: pts, start: pts[0].t, end: pts[pts.count - 1].t, distance: 400, movingTime: 300)
+        let modes = [whole(.walk, pts)], m = MapMatcher.match(pts, graph: g, modes: modes)
+        let ways = Dictionary(uniqueKeysWithValues: g.ways.map { ($0.id, $0) })
+        let line = TripLines.snapped(trip, smoothed: [:], matches: m, ways: ways).coords
+        let corner = Geo.offset(lat: 52.37, lon: 4.90, north: 200, east: 0)
+        XCTAssertLessThan(line.map { Geo.distance($0.lat, $0.lon, corner.lat, corner.lon) }.min()!, 1, "\(m.map { ($0.wayId, $0.fromM, $0.toM) })")
+        XCTAssertFalse(Coverage.hits(m, modes: modes, graph: g).contains { $0.wayId == 1 && $0.seg == 8 })
+        // No way round but a long one: the straight line stays.
+        let far = RoadGraph(ways: [way(1, .foot, [(1, 0, 0), (2, 200, 0)]), way(2, .foot, [(3, 200, 60), (4, 200, 200)]),
+                                   way(3, .foot, [(1, 0, 0), (5, -400, 0), (6, -400, 200), (4, 200, 200)])])
+        XCTAssertFalse(MapMatcher.match(pts, graph: far, modes: modes).contains { $0.wayId == 3 })
+    }
+
     /// GPS wakes 70 m off and jumps to the walk a second later: the walk is on its street, the jump along the cross street is not.
     func testJumpAfterGPSWakesIsNoStreet() {
         let w = walk(path: [(0, 0), (600, 0)], speed: 1.4, every: 1, noise: 3, seed: 7, start: t0, doppler: .foot).samples

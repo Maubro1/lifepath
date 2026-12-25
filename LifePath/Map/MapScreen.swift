@@ -334,7 +334,7 @@ struct MapOptions: Equatable {
             let b = Self.fogBox(q)
             // Past 50 km a city block is about a screen point: its streets are not worth reading.
             let ways = (b.maxLat - b.minLat) * 111_320 > 50_000 ? []
-                : try diary.ways(minLat: b.minLat, maxLat: b.maxLat, minLon: b.minLon, maxLon: b.maxLon).filter { $0.countable || $0.kind == .rail || $0.kind == .tram }
+                : try diary.ways(minLat: b.minLat, maxLat: b.maxLat, minLon: b.minLon, maxLon: b.maxLon).filter { $0.kind != .ferry }
             var stored: [Tile: Bool] = [:]
             out.fogFills = Fog.enclosedGaps(out.fog.map(\.stroke), minLat: b.minLat, maxLat: b.maxLat, minLon: b.minLon, maxLon: b.maxLon,
                                             ways: ways.map(\.coords)) { lat, lon in
@@ -350,22 +350,22 @@ struct MapOptions: Equatable {
     }
 
     private nonisolated static func bundled(_ lines: [MapLine], _ q: Query) -> [MapLine] {
-        let solid = lines.filter { !$0.rough && $0.coords.count > 1 }.sorted { $0.dateFraction > $1.dateFraction }   // the newest trip draws a shared street
-        // Lines that would touch on screen are one line: 5 screen points, at least 9 m so both sides of a small road stay one zoomed
-        // in. In half steps of the zoom, so small zooms keep the drawn lines.
+        let solid = lines.filter { !$0.rough && $0.coords.count > 1 }.sorted { $0.dateFraction > $1.dateFraction }   
+        // Only lines that touch on screen are one line: 2.5 screen points (5 merged both sides of a canal; owner, 25 Dec), at least 9 m
+        // so both sides of a small road stay one zoomed in. In half steps of the zoom, so small zooms keep the drawn lines.
         let halfSteps: Double = (log2(q.metresPerPoint) * 2).rounded()
-        let radius: Double = max(9, 5 * pow(2, halfSteps / 2))
+        let radius: Double = max(9, 2.5 * pow(2, halfSteps / 2))
         let dLat = (q.maxLat - q.minLat) / 2, dLon = (q.maxLon - q.minLon) / 2   // half a screen more on every side, for panning
-        let pieces = Bundles.pieces(solid.map(\.coords), radius: radius, box: (q.minLat - dLat, q.maxLat + dLat, q.minLon - dLon, q.maxLon + dLon))
+        let pieces = Bundles.pieces(solid.map(\.coords), radius: radius, half: 1.5 * pow(2, halfSteps / 2), box: (q.minLat - dLat, q.maxLat + dLat, q.minLon - dLon, q.maxLon + dLon))
         let rest: [MapLine] = lines.filter { $0.rough || $0.coords.count < 2 }
         return rest + pieces.reversed().map { (p: Bundles.Piece) -> MapLine in
-            let l = solid[p.line]
+            let l = solid[p.line], age = solid[p.newest].dateFraction
             var h = Hasher()
             for i in p.coords.indices { h.combine(p.coords[i].lat); h.combine(p.coords[i].lon); h.combine(p.levels[i]); h.combine(l.speeds[p.source[i]]) }
-            h.combine(Int(l.dateFraction * 64))
+            h.combine(Int(age * 64))
             let area = Simplify.visvalingam(p.coords)
             return MapLine(key: "b\(h.finalize())", rough: false, coords: p.coords, speeds: p.source.map { l.speeds[$0] }, modes: p.source.map { l.modes[$0] },
-                           locations: p.source.map { l.locations[$0] }, dateFraction: l.dateFraction, levels: p.levels,
+                           locations: p.source.map { l.locations[$0] }, dateFraction: age, levels: p.levels,
                            importance: area.indices.map { (i: Int) -> Double in p.fixed[i] ? .infinity : area[i] })
         }
     }
