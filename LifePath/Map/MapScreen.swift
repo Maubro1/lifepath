@@ -89,6 +89,7 @@ struct MapOptions: Equatable {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var lastLoad = Date.distantPast
     @ObservationIgnored private var liveTask: Task<Void, Never>?
+    @ObservationIgnored private var loading = false, again = false   // a load is running; new data came in meanwhile
 
     private struct Query: Sendable {
         var minLat, maxLat, minLon, maxLon: Double
@@ -109,8 +110,11 @@ struct MapOptions: Equatable {
 
     func setActive(_ on: Bool) {
         active = on
-        if on { reload() } else { task?.cancel(); task = nil; liveTask?.cancel(); liveTask = nil }
+        if on { reload() } else { task?.cancel(); task = nil; loading = false; liveTask?.cancel(); liveTask = nil }
     }
+
+    /// New data for the same view: a running load finishes first. Starting over each time kept a new view empty while trips were processed.
+    func dataChanged() { if loading { again = true } else { reload() } }
 
     /// New points were saved: redraw at most every 15 s, only while on screen.
     func pointsSaved() {
@@ -119,7 +123,7 @@ struct MapOptions: Equatable {
         liveTask = Task {
             do { try await Task.sleep(for: .seconds(wait)) } catch { return }
             liveTask = nil
-            reload()
+            dataChanged()
         }
     }
 
@@ -143,13 +147,16 @@ struct MapOptions: Equatable {
                       places: PlaceService.shared.places, slow: options.slowTrips, fast: options.fastTrips)   // half the cache's 15 m tolerance per screen point
         generation += 1
         let gen = generation
+        loading = true; again = false
         task = Task {
             if debounce { do { try await Task.sleep(for: .milliseconds(300)) } catch { return } }
-            guard let diary = Recorder.shared.readDiary else { return }   // locked before first unlock
+            guard let diary = Recorder.shared.readDiary else { loading = false; return }   // locked before first unlock
             let work = Task.detached(priority: .userInitiated) { try MapLoader.load(diary, q, generation: gen) }
             let result = await withTaskCancellationHandler { try? await work.value } onCancel: { work.cancel() }
-            guard !Task.isCancelled, let result else { return }
-            data = result
+            guard !Task.isCancelled else { return }   // the load that replaced this one is running
+            loading = false
+            if let result { data = result }
+            if again { reload() }
         }
     }
 
@@ -439,8 +446,8 @@ struct MapScreen: View {
             loader.options.slowTrips = v[0]; loader.options.fastTrips = v[1]
         }
         .onChange(of: countCycling) { loader.reload() }
-        .onReceive(NotificationCenter.default.publisher(for: SmoothingService.linesChanged)) { _ in loader.reload() }   // no-op unless visible
-        .onReceive(NotificationCenter.default.publisher(for: PlaceService.changed)) { _ in loader.reload() }
+        .onReceive(NotificationCenter.default.publisher(for: SmoothingService.linesChanged)) { _ in loader.dataChanged() }   // no-op unless visible
+        .onReceive(NotificationCenter.default.publisher(for: PlaceService.changed)) { _ in loader.dataChanged() }
         .onReceive(NotificationCenter.default.publisher(for: Recorder.pointsSaved)) { _ in loader.pointsSaved() }   // no-op unless visible
         .sheet(item: $openPlace, onDismiss: { loader.reload() }) { PlaceSheet(place: $0) }
         .sheet(item: $openCity) { ref in PlaceCard(cityId: ref.id) { rect in openCity = nil; target = rect } }
