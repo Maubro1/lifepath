@@ -50,7 +50,7 @@ public struct MotionEngine: Sendable {
     /// The settling fence (radius 20-100 m); while Still, wake fixes are judged against it.
     public private(set) var fence: Fence?
     private var deepSleep: Bool
-    private var fixes: [FilteredPoint] = []   // last 6 min plus the newest older fix, so a full window can be proven
+    private var fixes: [FilteredPoint] = []   // last 7 min plus the newest older fix, so a full window can be proven
     private var quietSince: Date?             // last accepted fix, or entry into Moving
     private var lastVehicle: Date?            // any vehicle activity or a fix faster than 7 m/s
     private var lastConfidentVehicle: Date?   // blocks the indoor fallback: a ride through a tunnel
@@ -111,7 +111,7 @@ public struct MotionEngine: Sendable {
         switch e {
         case .fix(let p):
             fixes.append(p)
-            while fixes.count > 1, fixes[1].t <= now.addingTimeInterval(-360) { fixes.removeFirst() }
+            while fixes.count > 1, fixes[1].t <= now.addingTimeInterval(-Self.awake) { fixes.removeFirst() }
             var out = endStruggle(now)
             if wanderFence != nil { out += leaveCheck(now) } else { wanderOutside(p.lat, p.lon, p.hAcc) }
             wanderFixed = wanderFixed || (wanderFence != nil && now.timeIntervalSince(wanderSince) <= 60)
@@ -251,9 +251,11 @@ public struct MotionEngine: Sendable {
 
     /// Back to Still after a steps/walking wake, no new still point, unless walking in the last 30 s (between buildings a resumed
     /// walk barely moves the fixes) or the drift lies outside: pottering (walked >= 40 m while the drift stays within its noise
-    /// + 10 m), or 60 s with fixes.
+    /// + 10 m), or 60 s with fixes. Away from your places only after `awake` (3 min once
+    /// the stop has lasted 15 min).
     private mutating func wanderReturn(_ now: Date) -> [Command]? {
         guard let w = wanderFence, !walking(now), !waitingForTrain else { return nil }
+        guard place != nil || now.timeIntervalSince(wanderSince) >= (fresh(now) ? Self.awake : 180) else { return nil }
         let d = drift(now)
         let potter = walked - walkedAtWake >= 40 && d.map { $0.d <= $0.n + 10 } == true
         guard potter || (wanderFixed && now.timeIntervalSince(wanderSince) >= 60 && d?.out != true) else { return nil }
@@ -286,9 +288,17 @@ public struct MotionEngine: Sendable {
         return [log("state", "settling", now)] + settleCheck(now)
     }
 
-    /// The fixes of the settling window (2 min, 6 min after a vehicle), from the newest one at or before its start.
+    /// Away from your places GPS stays on this long after the last movement. Most late starts were stops of under 7 min there, asleep
+    /// a minute after the last step while the car or bus was about to leave (owner data, 15 Nov-25 Dec 2026).
+    static let awake: TimeInterval = 420
+
+    private func settleWindow(_ now: Date) -> TimeInterval {
+        place == nil ? Self.awake : lastVehicle.map { now.timeIntervalSince($0) <= 600 } == true ? 360 : 120
+    }
+
+    /// The fixes of the settling window, from the newest one at or before its start.
     private func windowFixes(_ now: Date) -> ArraySlice<FilteredPoint> {
-        let window: TimeInterval = lastVehicle.map { now.timeIntervalSince($0) <= 600 } == true ? 360 : 120
+        let window = settleWindow(now)
         return fixes[(fixes.lastIndex(where: { $0.t <= now.addingTimeInterval(-window) }) ?? 0)...]
     }
 
@@ -307,7 +317,7 @@ public struct MotionEngine: Sendable {
         // Only fixes that go on prove a stop. One precise fix, then rough ones or none: 2 min later the train was 1.4 km on (27 Nov 2026).
         guard let newest = fixes.last?.t, now.timeIntervalSince(newest) <= 60, !(inVehicle && roughSince != nil) else { return [] }
         guard state == .settling, let f = fence, !(wanderFence != nil && walking(now)), !waitingForTrain else { return [] }   // a resumed walk is no stop
-        let window: TimeInterval = lastVehicle.map { now.timeIntervalSince($0) <= 600 } == true ? 360 : 120
+        let window = settleWindow(now)
         guard let oldest = windowFixes(now).first, oldest.t <= now.addingTimeInterval(-window),
               f.contains(oldest), tolerates(f, now) else { return [] }
         return goStill(f, now)
@@ -402,13 +412,14 @@ public struct MotionEngine: Sendable {
             // come every ~10 s, and a wrong or repeated Wi-Fi position would switch GPS on many times an hour.
             // A cell position claims 1414 m but is usually within 100 m: waiting for its whole circle to clear the platform noticed
             // trains 1.4 to 2.4 km late, so at most 250 m of the claim counts here.
-            if place == nil, s.hAcc >= 0, let f = fence {
+            // At a known place only precise readings count, outside its whole shape.
+            if place == nil || s.hAcc <= 100, s.hAcc >= 0, let f = fence {
                 // Only once until GPS or Wi-Fi confirms where you are: cell positions jumping around indoors would wake GPS all day.
                 var near = s; near.hAcc = min(s.hAcc, vagueWoke ? s.hAcc : 250)
                 if outside(near, f) {
                     let d = Geo.distance(s.lat, s.lon, f.lat, f.lon), first = strayed ?? d
                     strayed = first
-                    if d > first + 100 { vagueWoke = vagueWoke || s.hAcc > 250; return wake("keepalive", now, wander: true) }
+                    if d > first + (s.hAcc <= 100 ? 30 : 100) { vagueWoke = vagueWoke || s.hAcc > 250; return wake("keepalive", now, wander: true) }
                 } else if s.hAcc <= 100 { strayed = nil; vagueWoke = false }
             }
             return (confirm(s, now) ?? []) + stillPointIfDue(now)

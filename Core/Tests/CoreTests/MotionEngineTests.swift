@@ -38,10 +38,10 @@ final class MotionEngineTests: XCTestCase {
         }
         return (nil, [])
     }
-    /// Walks 168 m east in 2 min (arrival at 120 s), then stands there with 1 Hz fixes until 300 s.
+    /// Walks 168 m east in 2 min (arrival at 120 s), then stands there with 1 Hz fixes until 700 s.
     func walkThenStand(_ e: inout MotionEngine) -> (stillAt: TimeInterval?, commands: [Command]) {
         var rng = SeededRandom(seed: 11)
-        let stand = (121...300).map { standing(TimeInterval($0), east: 168, rng: &rng) }
+        let stand = (121...700).map { standing(TimeInterval($0), east: 168, rng: &rng) }
         return feed(&e, route(to: 168, speed: 1.4, seed: 1) + stand)
     }
     func stillEngine(deepSleep: Bool = false) throws -> (MotionEngine, TimeInterval, [Command]) {
@@ -63,11 +63,11 @@ final class MotionEngineTests: XCTestCase {
 
     // MARK: stopping
 
-    func testStopsAfterTwoMinutesWalking() throws {
+    func testStopsAfterSevenMinutesAwayFromYourPlaces() throws {
         var e = MotionEngine(deepSleep: false)
         let r = walkThenStand(&e)
         let s = try XCTUnwrap(r.stillAt, "never went Still")
-        XCTAssert((200.0...250.0).contains(s), "Still at \(s) s; arrived at 120 s")
+        XCTAssert((500.0...550.0).contains(s), "Still at \(s) s; arrived at 120 s")
         let f = try XCTUnwrap(e.fence)
         let stop = Geo.offset(lat: 52.37, lon: 4.90, north: 0, east: 168)
         XCTAssertLessThan(Geo.distance(f.lat, f.lon, stop.lat, stop.lon), 5)
@@ -87,7 +87,7 @@ final class MotionEngineTests: XCTestCase {
             var rng = SeededRandom(seed: 11)
             var e = MotionEngine(deepSleep: false)
             var logs: [Command] = []
-            for t in stride(from: 0, through: 300, by: 6) {
+            for t in stride(from: 0, through: 700, by: 6) {
                 let p = standing(TimeInterval(t), north: outlier && t == 96 ? 60 : 0, east: 0, rng: &rng)
                 logs += e.handle(.fix(p), at: p.t).filter { if case .log(let l) = $0 { l.kind == "state" } else { false } }
                 if e.state == .still { return (TimeInterval(t), logs) }
@@ -112,7 +112,7 @@ final class MotionEngineTests: XCTestCase {
         send(&hall, .nearStation(true), 0)
         XCTAssertNil(feed(&hall, route(to: 168, speed: 1.4, seed: 1)).stillAt)
         XCTAssertNil(tickUntilStill(&hall, from: 150, through: 2400).stillAt)
-        // Away from the station again: the usual 2 min.
+        // Away from the station again: the usual 7 min.
         var away = MotionEngine(deepSleep: false)
         send(&away, .nearStation(true), 0); send(&away, .nearStation(false), 60)
         XCTAssertNotNil(walkThenStand(&away).stillAt)
@@ -173,14 +173,14 @@ final class MotionEngineTests: XCTestCase {
         }
     }
 
-    /// Two minutes at a stop, then a fix still on the spot but moving at 5 m/s (a bus pulling away): no rest (18 Nov 2026).
+    /// Seven minutes at a stop, then a fix still on the spot but moving at 5 m/s (a bus pulling away): no rest (18 Nov 2026).
     func testNoRestOnAFixThatMoves() {
         func stop(_ speed: Double) -> MotionState {
             var e = MotionEngine(deepSleep: false)
             var rng = SeededRandom(seed: 31)
-            for t in 0...100 { let p = standing(Double(t), east: 168, rng: &rng); send(&e, .fix(p), Double(t)) }
-            var p = standing(125, east: 168, rng: &rng); p.speed = speed
-            send(&e, .fix(p), 125); send(&e, .tick, 130)
+            for t in 0...400 { let p = standing(Double(t), east: 168, rng: &rng); send(&e, .fix(p), Double(t)) }
+            var p = standing(425, east: 168, rng: &rng); p.speed = speed
+            send(&e, .fix(p), 425); send(&e, .tick, 430)
             return e.state
         }
         XCTAssertEqual(stop(0), .still)
@@ -271,13 +271,23 @@ final class MotionEngineTests: XCTestCase {
         XCTAssertEqual(e.state, .moving)
     }
 
-    func testStopAfterDriveNeedsSixMinutes() throws {
+    func testStopAfterDriveNeedsSevenMinutes() throws {
         var e = MotionEngine(deepSleep: false)
         var rng = SeededRandom(seed: 14)
         send(&e, .activity(.automotive, confident: true), 0)
-        let parked = (301...700).map { standing(TimeInterval($0), east: 4500, rng: &rng) }
+        let parked = (301...760).map { standing(TimeInterval($0), east: 4500, rng: &rng) }
         let s = try XCTUnwrap(feed(&e, route(to: 4500, speed: 15, seed: 4) + parked).stillAt, "never went Still")
-        XCTAssert((640.0...670.0).contains(s), "Still at \(s) s; parked at 300 s")
+        XCTAssert((700.0...730.0).contains(s), "Still at \(s) s; parked at 300 s")
+    }
+
+    /// Back at the parked car, a few steps, then 4 min of sitting before driving off: GPS is still on when it leaves (6 Dec 2026).
+    func testStaysAwakeUntilTheCarLeaves() throws {
+        var (e, s, _) = try stillEngine()
+        send(&e, .steps(15), s + 300)
+        XCTAssertEqual(e.state, .moving)
+        var rng = SeededRandom(seed: 41)
+        XCTAssertNil(feed(&e, (301...540).map { standing(s + Double($0), east: 168, rng: &rng) }).stillAt)
+        XCTAssertNil(feed(&e, route(to: 1168, speed: 8, from: s + 541, startEast: 168, seed: 42)).stillAt)
     }
 
     func testIndoorNoFixFallsToStill() throws {
@@ -467,7 +477,7 @@ final class MotionEngineTests: XCTestCase {
         // After the first 15 min of the stop, when the step backoff applies.
         var (e, s, _) = try stillEngine()
         var rng = SeededRandom(seed: 25)
-        _ = wander(&e, at: s + 930, steps: 15, rng: &rng)                      // threshold 50
+        _ = wander(&e, at: s + 930, steps: 15, atLeast: 180, rng: &rng)                      // threshold 50
         let t = s + 1200
         XCTAssertEqual(send(&e, .activity(.walking, confident: true), t), [])
         XCTAssertEqual(send(&e, .steps(10), t + 20), [])
@@ -510,18 +520,18 @@ final class MotionEngineTests: XCTestCase {
     // MARK: wandering
 
     /// Wakes with `n` steps at `t`, then stands inside the fence at 1 Hz; returns the commands of the fix that made it Still.
-    func wander(_ e: inout MotionEngine, at t: TimeInterval, steps n: Int, rng: inout SeededRandom) -> [Command] {
+    func wander(_ e: inout MotionEngine, at t: TimeInterval, steps n: Int, atLeast: Int = 420, rng: inout SeededRandom) -> [Command] {
         send(&e, .steps(n), t)
         XCTAssertEqual(e.state, .moving, "\(n) steps at \(t) did not wake")
-        for i in 1...120 {
+        for i in 1...(atLeast + 30) {
             let out = e.handle(.fix(standing(t + Double(i), east: 168, rng: &rng)), at: at(t + Double(i)))
-            if e.state == .still { XCTAssert(i >= 60, "back in Still after \(i) s"); return out }
+            if e.state == .still { XCTAssert(i >= atLeast, "back in Still after \(i) s"); return out }
         }
         XCTFail("never returned to Still")
         return []
     }
 
-    func testWanderInsideFenceReturnsToStillAfter60s() throws {
+    func testWanderInsideFenceReturnsToStillAfter7Min() throws {
         var (e, s, _) = try stillEngine()
         let fence = try XCTUnwrap(e.fence)
         var rng = SeededRandom(seed: 21)
@@ -530,21 +540,21 @@ final class MotionEngineTests: XCTestCase {
         XCTAssertFalse(out.contains { if case .writeStillPoint = $0 { true } else { false } }, "wander-return wrote a still point")
         XCTAssert(out.contains(.stopRecording))
         XCTAssert(out.contains(.armGeofence(Fence(lat: fence.lat, lon: fence.lon, radius: 200))))
-        XCTAssert(out.contains(log(s + 90, "state", "still")), "\(out)")
-        XCTAssert(out.contains(log(s + 90, "wake", "wander-return")), "\(out)")
+        XCTAssert(out.contains(log(s + 450, "state", "still")), "\(out)")
+        XCTAssert(out.contains(log(s + 450, "wake", "wander-return")), "\(out)")
     }
 
     func testWanderStepThresholdRises() throws {
         var (e, s, _) = try stillEngine()
         var rng = SeededRandom(seed: 22)
         var t = s + 930   // after the first 15 min of the stop
-        _ = wander(&e, at: t, steps: 15, rng: &rng); t += 100
+        _ = wander(&e, at: t, steps: 15, atLeast: 180, rng: &rng); t += 220
         XCTAssertEqual(send(&e, .steps(49), t), []); t += 10
-        _ = wander(&e, at: t, steps: 50, rng: &rng); t += 100
+        _ = wander(&e, at: t, steps: 50, atLeast: 180, rng: &rng); t += 220
         XCTAssertEqual(send(&e, .steps(149), t), []); t += 10
-        _ = wander(&e, at: t, steps: 150, rng: &rng); t += 100
+        _ = wander(&e, at: t, steps: 150, atLeast: 180, rng: &rng); t += 220
         XCTAssertEqual(send(&e, .steps(149), t), []); t += 10
-        _ = wander(&e, at: t, steps: 150, rng: &rng)
+        _ = wander(&e, at: t, steps: 150, atLeast: 180, rng: &rng)
     }
 
     func testShortStopWakesOn15Steps() throws {
@@ -553,7 +563,7 @@ final class MotionEngineTests: XCTestCase {
         var rng = SeededRandom(seed: 24)
         _ = wander(&e, at: s + 30, steps: 15, rng: &rng)
         XCTAssertEqual(e.state, .still)
-        send(&e, .steps(15), s + 200)
+        send(&e, .steps(15), s + 500)
         XCTAssertEqual(e.state, .moving)
     }
 
@@ -561,10 +571,10 @@ final class MotionEngineTests: XCTestCase {
         var (e, s, _) = try stillEngine()
         var rng = SeededRandom(seed: 23)
         _ = wander(&e, at: s + 30, steps: 15, rng: &rng)                      // threshold 50
-        send(&e, .steps(50), s + 130)
+        send(&e, .steps(50), s + 490)
         XCTAssertEqual(e.state, .moving)
         // Walks 300 m north and settles there: a new visit starts at 15 steps.
-        let far = (1...150).map { standing(s + 130 + Double($0), north: 300, east: 168, rng: &rng) }
+        let far = (1...500).map { standing(s + 490 + Double($0), north: 300, east: 168, rng: &rng) }
         let still = try XCTUnwrap(feed(&e, far).stillAt, "never settled at the new place")
         assertWoke(send(&e, .steps(15), still + 10), e, reason: "steps", stillAt: still, when: still + 10)
     }
@@ -573,22 +583,22 @@ final class MotionEngineTests: XCTestCase {
         var (e, s, _) = try stillEngine()
         var rng = SeededRandom(seed: 24)
         _ = wander(&e, at: s + 30, steps: 15, rng: &rng)
-        _ = wander(&e, at: s + 130, steps: 50, rng: &rng)
+        _ = wander(&e, at: s + 490, steps: 50, atLeast: 400, rng: &rng)
         let f = try XCTUnwrap(e.fence)
         let p = Geo.offset(lat: f.lat, lon: f.lon, north: 300, east: 0)
-        let out = send(&e, .wakeFix(Sample(t: at(s + 260), lat: p.lat, lon: p.lon, hAcc: 10, speed: -1, course: -1), reason: "spotcheck"), s + 260)
+        let out = send(&e, .wakeFix(Sample(t: at(s + 960), lat: p.lat, lon: p.lon, hAcc: 10, speed: -1, course: -1), reason: "spotcheck"), s + 960)
         XCTAssertEqual(e.state, .moving)
-        XCTAssert(out.contains(log(s + 260, "wake", "spotcheck")), "\(out)")
+        XCTAssert(out.contains(log(s + 960, "wake", "spotcheck")), "\(out)")
     }
 
     func testGeofenceWakeThenNewVisitResetsThreshold() throws {
         var (e, s, _) = try stillEngine()
         var rng = SeededRandom(seed: 25)
         _ = wander(&e, at: s + 30, steps: 15, rng: &rng)
-        _ = wander(&e, at: s + 130, steps: 50, rng: &rng)                     // threshold 150
-        send(&e, .geofenceExit, s + 200)
+        _ = wander(&e, at: s + 490, steps: 50, atLeast: 400, rng: &rng)                     // threshold 150
+        send(&e, .geofenceExit, s + 960)
         XCTAssertEqual(e.state, .moving)
-        let far = (1...150).map { standing(s + 200 + Double($0), north: 300, east: 168, rng: &rng) }
+        let far = (1...500).map { standing(s + 960 + Double($0), north: 300, east: 168, rng: &rng) }
         let still = try XCTUnwrap(feed(&e, far).stillAt, "never settled at the new place")
         assertWoke(send(&e, .steps(15), still + 10), e, reason: "steps", stillAt: still, when: still + 10)
     }
@@ -604,11 +614,11 @@ final class MotionEngineTests: XCTestCase {
             send(&e, .fix(standing(t, east: 168, rng: &rng)), t)
             XCTAssertNotEqual(e.state, .still, "wander-return while walking at \(t - s)")
         }
-        // The steps stop (a real browse): back to Still once 30 s pass without walking.
+        // The steps stop (a real browse): back to Still 7 min after the wake.
         var t = s + 181
-        while e.state != .still && t < s + 300 { send(&e, .fix(standing(t, east: 168, rng: &rng)), t); t += 1 }
+        while e.state != .still && t < s + 600 { send(&e, .fix(standing(t, east: 168, rng: &rng)), t); t += 1 }
         XCTAssertEqual(e.state, .still)
-        XCTAssertLessThanOrEqual(t - s, 181 + 31)
+        XCTAssertLessThanOrEqual(t - s, 30 + 420 + 31)
     }
 
     func testLateFirstFixIsNoWanderReturn() throws {
@@ -645,8 +655,8 @@ final class MotionEngineTests: XCTestCase {
     // MARK: pottering or leaving
 
     /// Spec fixture: 5 min of slow random-direction pottering (1 step/s, 0.7 m/step, reported every 5 s; the counter restarts
-    /// at each Still entry) with indoor fixes jumping up to 50 m (hAcc 30-50): back to Still each time, GPS on <= 2 min in total.
-    func testHomePotteringReturnsQuickly() throws {
+    /// at each Still entry) with indoor fixes jumping up to 50 m (hAcc 30-50), away from a known place: back to Still after 3 min each time.
+    func testPotteringReturnsAfter3Min() throws {
         var (e, s, _) = try stillEngine()
         let c = try XCTUnwrap(e.fence)
         var rng = SeededRandom(seed: 41)
@@ -665,7 +675,7 @@ final class MotionEngineTests: XCTestCase {
             }
             if before != .still && e.state == .still { steps = 0 }
         }
-        XCTAssertLessThanOrEqual(gpsOn, 120)
+        XCTAssertLessThanOrEqual(gpsOn, 250)
         XCTAssert(out.contains { if case .log(let l) = $0 { l.detail == "potter-return" } else { false } }, "\(out)")
     }
 
@@ -696,11 +706,11 @@ final class MotionEngineTests: XCTestCase {
         // After the first 15 min of the stop, when the step backoff applies.
         var (e, s, _) = try stillEngine()
         var rng = SeededRandom(seed: 43)
-        _ = wander(&e, at: s + 930, steps: 15, rng: &rng)
-        _ = wander(&e, at: s + 1030, steps: 50, rng: &rng)                     // threshold 150, Still again by s + 1150
-        XCTAssertEqual(send(&e, .steps(15), s + 1300), [])
-        for t in stride(from: s + 1330, through: s + 2950, by: 300) { send(&e, .tick, t) }
-        send(&e, .steps(30), s + 2960)
+        _ = wander(&e, at: s + 930, steps: 15, atLeast: 180, rng: &rng)
+        _ = wander(&e, at: s + 1150, steps: 50, atLeast: 180, rng: &rng)       // threshold 150, Still again by s + 1360
+        XCTAssertEqual(send(&e, .steps(15), s + 1400), [])
+        for t in stride(from: s + 1430, through: s + 3150, by: 300) { send(&e, .tick, t) }
+        send(&e, .steps(30), s + 3170)
         XCTAssertEqual(e.state, .moving)
     }
 
@@ -725,7 +735,7 @@ final class MotionEngineTests: XCTestCase {
 
         send(&e, .geofenceExit, t + 1)                                       // leave, stop somewhere else
         var rng = SeededRandom(seed: 15)
-        let stand = (2...140).map { standing(t + Double($0), north: 500, east: 168, rng: &rng) }
+        let stand = (2...500).map { standing(t + Double($0), north: 500, east: 168, rng: &rng) }
         let r = feed(&e, stand)
         XCTAssertNotNil(r.stillAt)
         XCTAssertEqual(scheduled(r.commands), [15])
