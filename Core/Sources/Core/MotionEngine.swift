@@ -164,7 +164,7 @@ public struct MotionEngine: Sendable {
         if struggle {
             guard now.timeIntervalSince(lastProbe) >= 300 else { return [] }
             lastProbe = now
-            return [.probe]
+            return [.probe, log("probe", "start", now)]
         }
         guard inVehicle, let r = roughSince, now.timeIntervalSince(r) >= 180 else { return [] }
         struggle = true; lastProbe = now
@@ -386,6 +386,11 @@ public struct MotionEngine: Sendable {
             stepsThreshold = 15
             return wake(reason, now)
         case .geofenceExit:
+            // Fixes just proved the rest: an exit in the same moment means the fence lies elsewhere, and waking on it loops all night.
+            // It moves to the rest itself, so leaving still counts.
+            if !stillByFallback, let s = stillSince, now.timeIntervalSince(s) < 10, let f = fence {
+                return [.armGeofence(Fence(lat: f.lat, lon: f.lon, radius: 200)), log("still", "fence misplaced", now)]
+            }
             return wake("geofence", now)
         case .spotCheckDue:
             guard !spotChecking else { return [] }

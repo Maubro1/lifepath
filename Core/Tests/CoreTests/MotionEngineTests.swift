@@ -517,6 +517,14 @@ final class MotionEngineTests: XCTestCase {
         assertWoke(send(&e, .geofenceExit, s + 30), e, reason: "geofence", stillAt: s, when: s + 30)
     }
 
+    func testExitAtTheMomentOfRestIsNoDeparture() throws {
+        var (e, s, _) = try stillEngine()
+        let f = try XCTUnwrap(e.fence)
+        XCTAssertEqual(send(&e, .geofenceExit, s + 0.03), [.armGeofence(Fence(lat: f.lat, lon: f.lon, radius: 200)), log(s + 0.03, "still", "fence misplaced")])
+        XCTAssertEqual(e.state, .still)
+        assertWoke(send(&e, .geofenceExit, s + 30), e, reason: "geofence", stillAt: s, when: s + 30)
+    }
+
     // MARK: wandering
 
     /// Wakes with `n` steps at `t`, then stands inside the fence at 1 Hz; returns the commands of the fix that made it Still.

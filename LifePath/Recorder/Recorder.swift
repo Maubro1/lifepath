@@ -53,6 +53,7 @@ import UIKit
     @ObservationIgnored private var probing = false          // a 20 s full-accuracy probe during struggle
     @ObservationIgnored private var lastStationCheck = Date.distantPast
     @ObservationIgnored private var nearStation = false
+    @ObservationIgnored private var silence = (since: Date.distantFuture, seen: 0, stale: 0, best: -1.0)   // keep-alive positions since the last recording fix
     @ObservationIgnored private lazy var stations = Stations(Bundle.main.url(forResource: "Stations", withExtension: "bin")
         .flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) } ?? Data())
 
@@ -201,6 +202,7 @@ import UIKit
         } else if recordingWanted {
             followClock()
             let now = time()
+            endSilence(now)
             var s = s; s.t -= clock.offset
             guard let p = filter.process(s, receivedAt: now, activity: lastActivity) else { return send(.tick) }
             buffer.add(p, at: now)
@@ -237,8 +239,20 @@ import UIKit
         return true
     }
 
+    /// Over a minute without a recording fix is logged with what the keep-alive received meanwhile: was iOS silent, or only our recorder?
+    private func endSilence(_ now: Date) {
+        let s = Int(now.timeIntervalSince(silence.since))
+        if s > 60 { log("silence", "\(s) s, keep-alive \(silence.seen), stale \(silence.stale), best \(Int(silence.best)) m") }
+        silence = (now, 0, 0, -1)
+    }
+
     /// Keep-alive positions confirm presence while Still; a stale one (> 10 s) is only a tick.
     func confirmFix(_ s: Sample) {
+        if recordingWanted {
+            silence.seen += 1
+            if Date().timeIntervalSince(s.t) > 10 { silence.stale += 1 }
+            else if s.hAcc >= 0 { silence.best = silence.best < 0 ? s.hAcc : min(silence.best, s.hAcc) }
+        }
         send(Date().timeIntervalSince(s.t) <= 10 ? .confirmFix(s) : .tick)
     }
 
@@ -261,8 +275,8 @@ import UIKit
 
     private func execute(_ c: Command, _ now: Date) {
         switch c {
-        case .startRecording: recordingWanted = true; filter.reset()
-        case .stopRecording: recordingWanted = false
+        case .startRecording: recordingWanted = true; filter.reset(); silence = (now, 0, 0, -1)
+        case .stopRecording: endSilence(now); recordingWanted = false
         case .startSpotCheck:
             spotChecking = true
             setSpotTimer(20) { self.endSpotCheck() }
@@ -360,6 +374,7 @@ import UIKit
         buffer.add(LoggedEvent(t: time(), kind: "pause", detail: on ? "on" : "off"))
         if on { spotTimer?.invalidate(); spotChecking = false; StoppedReminder.cancel() }
         location.setPaused(on)
+        silence = (time(), 0, 0, -1)
         applyGPS()
         flush()
     }
