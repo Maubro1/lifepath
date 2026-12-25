@@ -388,7 +388,7 @@ enum StreetService {
         return found.isEmpty ? nil : found
     }
 
-    /// Only a map rectangle leaves the phone: no cookies, no cache, nothing but the User-Agent.
+    /// Only a map rectangle, or the two rounded ends of a ride, leaves the phone: no cookies, no cache, nothing but the User-Agent.
     private static func makeSession(cellular: Bool) -> URLSession {
         let c = URLSessionConfiguration.ephemeral
         c.allowsCellularAccess = cellular

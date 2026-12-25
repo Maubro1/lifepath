@@ -171,12 +171,13 @@ public enum OSM {
         return (areas, missing)
     }
 
-    /// Public-transport routes (train, metro, tram, bus, ferry) passing within 300 m of both ends of one ride, with their shapes: a
+    /// Public-transport routes (train, metro, tram, bus, ferry) passing within 400 m of both ends of one ride, with their shapes: a
     /// handful of lines in one small request, instead of every route of every tile along the way (138 for one tile of central
-    /// Utrecht, which the public server kept refusing, 2026-11-24). Only the two places travel, never the track.
+    /// Utrecht, which the public server kept refusing, 2026-11-24). Only the two places travel, rounded to about 100 m, never the track.
     public static func rideRoutesQuery(from a: (lat: Double, lon: Double), to b: (lat: Double, lon: Double)) -> String {
         let f = "[\"type\"=\"route\"][\"route\"~\"^(train|subway|light_rail|monorail|tram|bus|trolleybus|ferry)$\"]"
-        return "[out:json][timeout:60];rel(around:300,\(a.lat),\(a.lon))\(f)->.a;rel(around:300,\(b.lat),\(b.lon))\(f)->.b;rel.a.b;out geom;"
+        func near(_ p: (lat: Double, lon: Double)) -> String { "around:400,\((p.lat * 1e3).rounded() / 1e3),\((p.lon * 1e3).rounded() / 1e3)" }
+        return "[out:json][timeout:60];rel(\(near(a)))\(f)->.a;rel(\(near(b)))\(f)->.b;rel.a.b;out geom;"
     }
 
 
