@@ -94,7 +94,7 @@ public enum Coverage {
     }
 
     /// Street of each countable way: an unnamed way alone, named ways of one name joined at shared nodes; returned as a root index per way.
-    static func groups(_ ways: [Way]) -> [Int] {
+    public static func groups(_ ways: [Way]) -> [Int] {
         var parent = Array(ways.indices), first: [String: [Int64: Int]] = [:]
         func root(_ i: Int) -> Int { var i = i; while parent[i] != i { parent[i] = parent[parent[i]]; i = parent[i] }; return i }
         for (i, w) in ways.enumerated() {
