@@ -173,4 +173,15 @@ final class MapMatcherTests: XCTestCase {
         // Nothing between the ends leaves the streets.
         XCTAssertTrue(line.dropFirst().dropLast().allSatisfy { g.candidates(lat: $0.lat, lon: $0.lon, radius: 1).count > 0 })
     }
+
+    /// GPS wakes 70 m off and jumps to the walk a second later: the walk is on its street, the jump along the cross street is not.
+    func testJumpAfterGPSWakesIsNoStreet() {
+        let w = walk(path: [(0, 0), (600, 0)], speed: 1.4, every: 1, noise: 3, seed: 7, start: t0, doppler: .foot).samples
+        let off = Geo.offset(lat: 52.37, lon: 4.90, north: 0, east: -58)
+        let wake = Sample(t: t0.addingTimeInterval(-1), lat: off.lat, lon: off.lon, hAcc: 8, speed: 0, course: -1)
+        let pts = ([wake] + w).map { (s: Sample) in FilteredPoint(t: s.t, lat: s.lat, lon: s.lon, rawLat: s.lat, rawLon: s.lon, hAcc: s.hAcc, speed: s.speed, kind: .moving, course: s.course) }
+        let m = MapMatcher.match(pts, graph: canyon, modes: [ModeStretch(seq: 0, mode: .walk, confidence: 1, start: pts[0].t, end: pts.last!.t)])
+        XCTAssertFalse(m.contains { $0.wayId == 3 }, "\(m.map { ($0.wayId, $0.fromM, $0.toM) })")
+        XCTAssertGreaterThanOrEqual(share(m, pts, on: 1), 0.95)
+    }
 }

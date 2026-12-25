@@ -162,4 +162,24 @@ final class TripSmootherTests: XCTestCase {
         XCTAssertEqual(ratio, 1, accuracy: 0.15, "path length / pedometer distance \(ratio)")
         XCTAssertLessThan(mean(withPace), mean(without))
     }
+
+    /// A walk to a hall, then 4 minutes there without speed while the fixes wander 90 m off and back. It really happened only
+    /// when the phone reported walking or a fix out there was precise.
+    func testDetourNothingProvesIsDrawnStraight() {
+        let w = walk(path: [(0, 0), (200, 0)], speed: 1.4, every: 1, noise: 4, seed: 37, start: t0, doppler: .foot)
+        let hall = w.samples.last!.t
+        func farthest(hAcc: Double, _ activity: Activity?) -> Double {
+            let there = stride(from: 3.0, through: 240, by: 3).map { s in
+                let p = Geo.offset(lat: 52.37, lon: 4.90, north: 200, east: s < 60 || s > 180 ? 0 : 90 * (1 - abs(s - 120) / 60))
+                return Sample(t: hall.addingTimeInterval(s), lat: p.lat, lon: p.lon, hAcc: hAcc, speed: -1, course: -1)
+            }
+            let o = Geo.offset(lat: 52.37, lon: 4.90, north: 200, east: 0)
+            return TripSmoother.smooth(w.samples + there, activities: activity.map { [(t0, .walking), (hall, $0)] } ?? []).filter { $0.t > hall }
+                .map { Geo.distance($0.lat, $0.lon, o.lat, o.lon) }.max()!
+        }
+        XCTAssertLessThan(farthest(hAcc: 30, .unknown), 40, "nothing proves the detour")
+        XCTAssertGreaterThan(farthest(hAcc: 30, .walking), 60, "the phone reported walking")
+        XCTAssertGreaterThan(farthest(hAcc: 8, .unknown), 60, "a precise fix out there")
+        XCTAssertGreaterThan(farthest(hAcc: 30, nil), 60, "no activity readings at all")
+    }
 }

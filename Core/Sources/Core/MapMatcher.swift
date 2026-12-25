@@ -14,7 +14,7 @@ public struct MatchedStretch: Sendable, Equatable, Codable {
 
 /// Hidden Markov Model map matching with Viterbi decoding (Newson & Krumm 2009), in log space.
 public enum MapMatcher {
-    public static let version = 4   // 3: one candidate per way, bad fixes on rails skipped; 4: the line follows the route through every corner; re-matches history once
+    public static let version = 5   // 3: one candidate per way, bad fixes on rails skipped; 4: the line follows the route through every corner; 5: no street along a jump; re-matches history once
     public static let confident = 0.6
 
     /// A used point: its candidates, their log emissions, and the best log score of a path ending in each (forward Viterbi).
@@ -37,6 +37,8 @@ public enum MapMatcher {
             let sigma = rough ? min(p.hAcc, 300) : max(4, p.hAcc)
             if let prev = chain.last, distance(points[prev.i], p) < 2 * sigma { continue }
             let walking = mode.map { [.walk, .run, .bike].contains($0) } ?? (!rough && isWalking(points, i))   // walking ignores one-way
+            // Faster than any walk or bike ride: a wrong first fix after GPS woke, never a way along a street.
+            if let prev = chain.last, !rough, walking, prev.walking, distance(points[prev.i], p) > 15 * p.t.timeIntervalSince(points[prev.i].t) { flush() }
             let kinds: Set<WayKind> = switch mode {
             case .walk?, .run?, .bike?: [.foot, .cycle, .road]
             case .car?, .bus?: [.road]

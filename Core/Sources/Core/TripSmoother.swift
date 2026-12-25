@@ -9,7 +9,7 @@ public enum TripSmoother {
     private static let metresPerDegree = 6_371_008.8 * Double.pi / 180
 
     /// Bump to re-smooth every stored trip once (SmoothingService compares it with the diary's `meta`).
-    public static let version = 2
+    public static let version = 3   // 3: detours nothing proves are drawn straight
 
     /// Time-weighted median speed: valid Doppler, and each rough stretch at its end-to-end speed (a train ride of rough
     /// fixes is not a walk). Below 2.5 m/s the trip counts as walking.
@@ -33,8 +33,9 @@ public enum TripSmoother {
         return 0
     }
 
-    /// `rough`: indices of `.rough` fixes; `pace`: step-counter speed per 30 s bucket (by bucket start), used on walking trips only.
-    public static func smooth(_ fixes: [Sample], rough: Set<Int> = [], pace: [(t: Date, speed: Double)] = []) -> [(t: Date, lat: Double, lon: Double)] {
+    /// `rough`: indices of `.rough` fixes; `pace`: step-counter speed per 30 s bucket (by bucket start), used on walking trips only;
+    /// `activities`: the phone's activity changes in time order, from the last one before the trip on.
+    public static func smooth(_ fixes: [Sample], rough: Set<Int> = [], pace: [(t: Date, speed: Double)] = [], activities: [(t: Date, activity: Activity)] = []) -> [(t: Date, lat: Double, lon: Double)] {
         guard let o = fixes.first else { return [] }
         let median = medianSpeed(fixes, rough: rough), walking = median < 2.5
         let qa = median < 2.5 ? 1.0 : median < 7 ? 2.0 : 4.0
@@ -152,6 +153,38 @@ public enum TripSmoother {
             let dx = n.x - p.x, dvx = n.vx - p.vx, dy = n.y - p.y, dvy = n.vy - p.vy
             sm[k].x = f.x + c00 * dx + c01 * dvx; sm[k].vx = f.vx + c10 * dx + c11 * dvx
             sm[k].y = f.y + c00 * dy + c01 * dvy; sm[k].vy = f.vy + c10 * dy + c11 * dvy
+        }
+        // Indoors and under station roofs iOS gives no speed and its fixes wander up to 150 m and come back. A detour of over 40 m
+        // that returns to within 30 m inside 10 min is drawn straight unless something proves it: a precise fix out there, or
+        // movement (speed, else steps, else the phone reporting walking) for at least 60% of its length. Without activity readings
+        // during the trip a missing proof means nothing, so every detour stays.
+        var moved = [0.0], step = 0, act = 0   // proven metres up to each fix
+        for k in fixes.indices.dropFirst() {
+            while step + 1 < pace.count, pace[step + 1].t <= fixes[k].t { step += 1 }
+            while act + 1 < activities.count, activities[act + 1].t <= fixes[k].t { act += 1 }
+            let v: Double
+            if max(fixes[k - 1].speed, fixes[k].speed) >= 0 { v = (max(fixes[k - 1].speed, 0) + max(fixes[k].speed, 0)) / 2 }
+            else if step < pace.count, (0..<30).contains(fixes[k].t.timeIntervalSince(pace[step].t)) { v = pace[step].speed }
+            else { v = act < activities.count && activities[act].t <= fixes[k].t && [.walking, .running].contains(activities[act].activity) ? 1.5 : 0 }
+            moved.append(moved[k - 1] + v * min(max(gap(k - 1, k), 0), 30))
+        }
+        var a = activities.contains { $0.t >= fixes[0].t && $0.t <= fixes[n - 1].t } ? 0 : n
+        while a < n - 2 {
+            var far = 0.0, proven = false, b = a + 1, back = Double.infinity
+            while b < n, gap(a, b) <= 600 {
+                back = hypot(sm[b].x - sm[a].x, sm[b].y - sm[a].y)
+                far = max(far, back)
+                proven = proven || (0...10).contains(fixes[b].hAcc) && hypot(z[b].x - sm[a].x, z[b].y - sm[a].y) > 40
+                if proven || far > 40 && back < 30 { break }
+                b += 1
+            }
+            if !proven, far > 40, back < 30, moved[b] - moved[a] < 0.6 * (2 * far - back) {
+                for k in a + 1..<b {
+                    let w = gap(a, k) / max(gap(a, b), 0.001)
+                    sm[k].x = sm[a].x + w * (sm[b].x - sm[a].x); sm[k].y = sm[a].y + w * (sm[b].y - sm[a].y)
+                }
+                a = b
+            } else { a += 1 }
         }
         return zip(fixes, sm).map { f, s in
             let p = Geo.offset(lat: o.lat, lon: o.lon, north: s.y, east: s.x)

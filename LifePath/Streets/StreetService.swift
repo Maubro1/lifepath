@@ -33,14 +33,8 @@ enum StreetService {
 
     private static let version = "\(MapMatcher.version).\(TravelModes.version).\(Coverage.version)"
 
-    /// Every trip keeps its own state (`Diary.setMatched`), so no trip ever waits for another one. First all trips this version never
-    /// saw, newest first, with the streets already stored: a new trip is on its streets seconds after opening the app. Then downloads
-    /// for the trips still missing something, each saved piece by piece, so a run cut short loses nothing and the next one goes on.
-    private static func work(_ diary: Diary) async throws -> String {
-        let defaults = UserDefaults.standard
-        let download = defaults.object(forKey: "downloadStreets") as? Bool ?? true
-        let cellular = defaults.object(forKey: "streetsOnCellular") as? Bool ?? true
-        // CoreMotion keeps activity for 7 days only, so each run copies what is new into the diary for good, downloads or not.
+    static func copyActivity(_ diary: Diary) async throws {
+        // CoreMotion keeps activity for 7 days only, so each run copies what is new into the diary for good, before any trip is smoothed: the line needs it.
         let now = Date()
         let since = try diary.meta("activityUntil").flatMap(TimeInterval.init).map { Date(timeIntervalSince1970: $0) } ?? .distantPast
         // An hour back, because CoreMotion can date an activity before it is reported; saving replaces by time, so repeats are harmless.
@@ -49,6 +43,16 @@ enum StreetService {
             try diary.saveActivities(copied)
             try diary.setMeta("activityUntil", String(now.timeIntervalSince1970))
         }
+    }
+
+    /// Every trip keeps its own state (`Diary.setMatched`), so no trip ever waits for another one. First all trips this version never
+    /// saw, newest first, with the streets already stored: a new trip is on its streets seconds after opening the app. Then downloads
+    /// for the trips still missing something, each saved piece by piece, so a run cut short loses nothing and the next one goes on.
+    private static func work(_ diary: Diary) async throws -> String {
+        let defaults = UserDefaults.standard
+        let download = defaults.object(forKey: "downloadStreets") as? Bool ?? true
+        let cellular = defaults.object(forKey: "streetsOnCellular") as? Bool ?? true
+        let now = Date()
         // A new matcher or classifier version re-matches all history once.
         if try diary.meta("matcherVersion") != version { try diary.clearSegmentHits(); try diary.setMeta("matcherVersion", version) }
         var count = Count()

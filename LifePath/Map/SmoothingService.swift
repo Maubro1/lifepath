@@ -52,7 +52,7 @@ enum SmoothingService {
                     let pace = TripSmoother.medianSpeed(fixes, rough: rough) < 2.5 && trip.start > Date().addingTimeInterval(-7 * 86_400)
                         ? await MotionService.pace(from: trip.start, to: trip.end) : []
                     // The whole trip each time: saving only the newest part left steps of up to 81 m where two runs met.
-                    let smooth = TripSmoother.smooth(fixes, rough: rough, pace: pace)
+                    let smooth = try TripSmoother.smooth(fixes, rough: rough, pace: pace, activities: diary.activities(from: trip.start, to: trip.end))
                     try diary.saveSmoothed(smooth)
                     points += smooth.count
                     // Smoothed where smoothed, snapped where matched (as the map draws it).
@@ -99,7 +99,7 @@ enum SmoothingService {
         // Places first after a correction, also when an earlier run was cut off: the recorder needs them, and smoothing all trips takes longer.
         if (try? diary.meta("placesProcessedUntil")) == nil || (try? diary.meta("placeNames")) != nil { await PlaceService.execute(diary) }
         let detail: String, wroteLines: Bool
-        do { let r = try await run(diary); detail = "trips=\(r.trips) points=\(r.points) lines=\(r.lines)"; wroteLines = r.lines > 0 }
+        do { try await StreetService.copyActivity(diary); let r = try await run(diary); detail = "trips=\(r.trips) points=\(r.points) lines=\(r.lines)"; wroteLines = r.lines > 0 }
         catch is CancellationError { await Processing.show(nil); return }
         catch { detail = "failed"; wroteLines = false }
         await Processing.show(nil)
