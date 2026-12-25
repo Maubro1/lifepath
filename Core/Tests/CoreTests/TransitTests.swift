@@ -76,6 +76,23 @@ final class TransitTests: XCTestCase {
         XCTAssertTrue(Transit.link([piece(2400, 7600, after: 60)], routes: [line(1)]).isEmpty)   // without anchors: no station near either end
     }
 
+    /// The first precise fix after the platform came from the train, already 400 m past the station.
+    func testRideStartsWhereYouLastStood() throws {
+        let fix = { (e: Double, t: Double) -> FilteredPoint in
+            let c = self.at(e, 5); return FilteredPoint(t: self.t0 + t, lat: c.lat, lon: c.lon, rawLat: c.lat, rawLon: c.lon, hAcc: 10, speed: -1, kind: .moving)
+        }
+        let before = [fix(2000, -400), fix(2010, -330), fix(2015, -300), fix(2300, -10), fix(2400, 0)]
+        XCTAssertEqual(Transit.stood(before)?.t, before[2].t)
+        XCTAssertNil(Transit.stood(Array(before[3...])))
+        var p = piece(2650, 7600, after: 10, walkAfter: true)
+        p.lead = before.last; p.tail = fix(8000, 400)
+        XCTAssertTrue(Transit.link([p], routes: [line(1)]).isEmpty)
+        p.stoodBefore = Transit.stood(before)
+        let out = Transit.link([p], routes: [line(1)])
+        XCTAssertEqual(try XCTUnwrap(out.first).stretch.fromM, 2000, accuracy: 1)
+        XCTAssertEqual(out[0].stretch.toM, 8000, accuracy: 1)
+    }
+
     func testImpossibleGapOrStayIsNotLinked() {
         // 1.5 km further only 1 s later is no train; a stay between pieces (joins false) ends the chain.
         XCTAssertTrue(Transit.link([piece(2000, 4500, after: 0, walkBefore: true), piece(7000, 8000, after: 101, walkAfter: true)],

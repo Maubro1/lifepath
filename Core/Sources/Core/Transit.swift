@@ -107,13 +107,30 @@ public enum Transit {
     /// A ride stretch: its fixes, whether a walk touches it on each side, whether it may join the piece before it (no stay,
     /// no long walk and under 3 h between them), and the last precise fix before it and the first after it (`lead`, `tail`:
     /// where you stood on the platform; a ride's own first and last fixes are often rough and hundreds of metres off).
+    /// `stoodBefore`, `stoodAfter`: the same, but where you last (or first) stood still (`stood`), for when GPS woke in a train already moving.
     public struct Piece: Sendable {
         public var points: [FilteredPoint]
         public var walkBefore, walkAfter, joins: Bool
-        public var lead, tail: FilteredPoint?
-        public init(points: [FilteredPoint], walkBefore: Bool, walkAfter: Bool, joins: Bool, lead: FilteredPoint? = nil, tail: FilteredPoint? = nil) {
+        public var lead, tail, stoodBefore, stoodAfter: FilteredPoint?
+        public init(points: [FilteredPoint], walkBefore: Bool, walkAfter: Bool, joins: Bool, lead: FilteredPoint? = nil, tail: FilteredPoint? = nil,
+                    stoodBefore: FilteredPoint? = nil, stoodAfter: FilteredPoint? = nil) {
             self.points = points; self.walkBefore = walkBefore; self.walkAfter = walkAfter; self.joins = joins; self.lead = lead; self.tail = tail
+            self.stoodBefore = stoodBefore; self.stoodAfter = stoodAfter
         }
+    }
+
+    /// The last of these precise fixes (time order) where you stood: a rest, or a minute within 60 m. Reversed points give the first one.
+    public static func stood(_ points: [FilteredPoint]) -> FilteredPoint? {
+        points.indices.reversed().first { i in
+            let p = points[i]
+            guard p.kind != .still else { return true }
+            var j = i
+            while j > 0, Geo.distance(points[j - 1].lat, points[j - 1].lon, p.lat, p.lon) <= 60 {
+                j -= 1
+                if abs(p.t.timeIntervalSince(points[j].t)) >= 60 { return true }
+            }
+            return false
+        }.map { points[$0] }
     }
 
     /// Rides cut into pieces by signal gaps or long station stops, linked back together: consecutive pieces that joined
@@ -129,10 +146,20 @@ public enum Transit {
                 defer { if !found { j += 1 } }
                 let plain = pieces[i...j].flatMap(\.points)
                 // A platform on the far side of a joined piece belongs to that piece, or one piece would claim the whole ride.
-                let lead = pieces[i].lead.flatMap { i > 0 && pieces[i].joins && $0.t <= pieces[i - 1].points.last!.t ? nil : $0 }
-                let tail = pieces[j].tail.flatMap { j + 1 < pieces.count && pieces[j + 1].joins && $0.t >= pieces[j + 1].points[0].t ? nil : $0 }
-                let anchored = (lead.map { [$0] } ?? []) + plain + (tail.map { [$0] } ?? [])
-                guard let m = match(anchored, routes: routes) ?? (anchored.count > plain.count ? match(plain, routes: routes) : nil) else { continue }
+                func own(before p: FilteredPoint?) -> FilteredPoint? { p.flatMap { i > 0 && pieces[i].joins && $0.t <= pieces[i - 1].points.last!.t ? nil : $0 } }
+                func own(after p: FilteredPoint?) -> FilteredPoint? { p.flatMap { j + 1 < pieces.count && pieces[j + 1].joins && $0.t >= pieces[j + 1].points[0].t ? nil : $0 } }
+                var lead = own(before: pieces[i].lead), tail = own(after: pieces[j].tail)
+                func anchored() -> [FilteredPoint] { (lead.map { [$0] } ?? []) + plain + (tail.map { [$0] } ?? []) }
+                var ride = match(anchored(), routes: routes) ?? (lead != nil || tail != nil ? match(plain, routes: routes) : nil)
+                if ride == nil {
+                    // GPS woke past the platform, in the moving train: the ride starts (or ends) where you last stood.
+                    let a = own(before: pieces[i].stoodBefore), z = own(after: pieces[j].stoodAfter), near = (lead, tail)
+                    for ends in [(a ?? near.0, near.1), (near.0, z ?? near.1), (a ?? near.0, z ?? near.1)] where ride == nil {
+                        (lead, tail) = ends
+                        ride = match(anchored(), routes: routes)
+                    }
+                }
+                guard let m = ride else { continue }
                 let r = m.route, rad = radius(r.mode)
                 // A station passed at speed is a blip: an end counts when a walk touches it or the fixes stay there 30 s.
                 func dwell(_ ps: [FilteredPoint], _ s: Route.Stop) -> Bool {

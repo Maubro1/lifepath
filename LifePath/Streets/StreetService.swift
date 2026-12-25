@@ -56,6 +56,11 @@ enum StreetService {
         // A new matcher or classifier version re-matches all history once.
         if try diary.meta("matcherVersion") != version { try diary.clearSegmentHits(); try diary.setMeta("matcherVersion", version) }
         var count = Count()
+        // A better `Transit.link` links the rides of all history again, once, with what is stored.
+        if try diary.meta("linkVersion") != "2" {
+            try diary.setMeta("linkFrom", "0"); try diary.setMeta("linkVersion", "2")
+            count.matched += 1   // the map redraws, also when no trip is new
+        }
 
         let fresh = try diary.unmatched(version: version).filter(\.fresh)
         for (i, line) in fresh.enumerated() {
@@ -229,7 +234,7 @@ enum StreetService {
         // Rides cut into pieces by signal gaps or long station stops, linked across trips (looks back 3 h, so a ride still going links later).
         if let from {
             // Rides still off the rails are asked for by `askRides`, once downloads run.
-            let open = try linkRides(diary, from: from).filter { try diary.meta(asked($0.from, $0.to)) == nil }.map(\.start.timeIntervalSince1970)
+            let open = try linkRides(diary, from: from).filter { try $0.ends.contains { try diary.meta(asked($0.0, $0.1)) == nil } }.map(\.start.timeIntervalSince1970)
             let earlier = try diary.meta("askFrom").flatMap(TimeInterval.init)
             if let first = (open + [earlier].compactMap { $0 }).min() { try diary.setMeta("askFrom", String(first)) }
             try diary.setMeta("linkFrom", "")
@@ -258,9 +263,10 @@ enum StreetService {
 
     /// Train, tram and metro pieces that no trip could snap alone, from 3 h before `from` on, linked into rides (`Transit.link`);
     /// each trip keeps its share of the ride's track, so its line follows the rails across the gap too. Returns the rides that stay
-    /// off the rails, with their first and last platform: a piece's own ends often lie between two stations.
-    @discardableResult private static func linkRides(_ diary: Diary, from: Date) throws -> [(start: Date, from: FilteredPoint, to: FilteredPoint)] {
-        var open: [(start: Date, from: FilteredPoint, to: FilteredPoint)] = []
+    /// off the rails, with their first and last platform: a piece's own ends often lie between two stations. Two pairs of ends when you
+    /// last stood somewhere else than the last precise fix.
+    @discardableResult private static func linkRides(_ diary: Diary, from: Date) throws -> [(start: Date, ends: [(FilteredPoint, FilteredPoint)])] {
+        var open: [(start: Date, ends: [(FilteredPoint, FilteredPoint)])] = []
         var run: [Transit.Piece] = [], owner: [(trip: Trip, seq: Int)] = []
         var previous: Date?   // end of the last piece that may still be joined; nil after a real walk
         var hits: [(hit: SegmentHit, tripStart: Date)]?
@@ -279,7 +285,12 @@ enum StreetService {
                 let a = run[k].points[0].t, z = run[k].points.last!.t
                 return try !diary.matches(tripStart: owner[k].trip.start).contains { $0.wayId < 0 && $0.start <= z && $0.end >= a }
             }
-            if missing { open.append((run[0].points[0].t, run[0].lead ?? run[0].points[0], run.last!.tail ?? run.last!.points.last!)) }
+            if missing {
+                let p = run[0].lead ?? run[0].points[0], q = run.last!.tail ?? run.last!.points.last!
+                let a = run[0].stoodBefore ?? p, z = run.last!.stoodAfter ?? q
+                let same = Geo.distance(p.lat, p.lon, a.lat, a.lon) <= 150 && Geo.distance(q.lat, q.lon, z.lat, z.lon) <= 150
+                open.append((run[0].points[0].t, same ? [(p, q)] : [(p, q), (a, z)]))
+            }
             guard !linked.isEmpty else { return }
             if hits == nil { hits = try diary.segmentHitsDated() }
             for (start, shares) in Dictionary(grouping: linked, by: { owner[$0.piece].trip.start }) {
@@ -319,9 +330,10 @@ enum StreetService {
                 let last = points.last!
                 let since = max(first.t.addingTimeInterval(-5400), k > 0 && !foot(k - 1) ? modes[k - 1].end : .distantPast)
                 let until = min(last.t.addingTimeInterval(5400), k + 1 < modes.count && !foot(k + 1) ? modes[k + 1].start : .distantFuture)
-                let lead = try diary.points(from: since, to: first.t).last { $0.t < first.t && $0.hAcc <= 50 }
-                let tail = try diary.points(from: last.t, to: until).first { $0.t > last.t && $0.hAcc <= 50 }
-                run.append(Transit.Piece(points: points, walkBefore: before, walkAfter: after, joins: joins, lead: lead, tail: tail))
+                let lead = try diary.points(from: since, to: first.t).filter { $0.t < first.t && $0.hAcc <= 50 }
+                let tail = try diary.points(from: last.t, to: until).filter { $0.t > last.t && $0.hAcc <= 50 }
+                run.append(Transit.Piece(points: points, walkBefore: before, walkAfter: after, joins: joins, lead: lead.last, tail: tail.first,
+                                         stoodBefore: Transit.stood(lead), stoodAfter: Transit.stood(tail.reversed())))
                 owner.append((trip, m.seq))
                 previous = points.last!.t
             }
@@ -334,10 +346,12 @@ enum StreetService {
     private static func askRides(_ diary: Diary, _ net: Downloads) async throws -> Bool {
         guard let from = try diary.meta("askFrom").flatMap(TimeInterval.init).map({ Date(timeIntervalSince1970: $0) }) else { return false }
         var waiting: Date?, found = false
-        for ride in try linkRides(diary, from: from) where try diary.meta(asked(ride.from, ride.to)) == nil {
-            guard !net.offline, net.failures < 3 else { waiting = min(waiting ?? ride.start, ride.start); continue }
-            do { found = try await askRoutes(ride.from, ride.to, diary, net) != nil || found }
-            catch { try net.failed(error); waiting = min(waiting ?? ride.start, ride.start) }
+        for ride in try linkRides(diary, from: from) {
+            for (p, q) in ride.ends where try diary.meta(asked(p, q)) == nil {
+                guard !net.offline, net.failures < 3 else { waiting = min(waiting ?? ride.start, ride.start); continue }
+                do { found = try await askRoutes(p, q, diary, net) != nil || found }
+                catch { try net.failed(error); waiting = min(waiting ?? ride.start, ride.start) }
+            }
         }
         if found { try linkRides(diary, from: from) }
         try diary.setMeta("askFrom", waiting.map { String($0.timeIntervalSince1970) } ?? "")
