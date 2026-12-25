@@ -324,4 +324,41 @@ final class PlacesTests: XCTestCase {
         XCTAssertEqual(Places.daysVisited(visits, placeId: 1, calendar: cal), 4)
         XCTAssertEqual(Places.daysVisited(visits, placeId: 9, calendar: cal), 0)
     }
+
+    func testAPlaceNeverReachesAnotherTown() throws {
+        var p = try XCTUnwrap(fold([], homeDays(week)).first)
+        let far = try XCTUnwrap(fold([], homeDays([0, 1], east: 45_000)).first)
+        let there = try XCTUnwrap(far.pin)
+        p.cells.merge(far.cells) { a, _ in a }
+        XCTAssertFalse(p.region().isEmpty)
+        XCTAssertFalse(p.region().contains(PlaceGrid.cell(lat: there.lat, lon: there.lon)))
+    }
+
+    func check(_ points: [FilteredPoint]) -> RestCheck {
+        var c = RestCheck()
+        for (i, p) in points.enumerated() { c.add(p, key: Double(i)) }
+        return c
+    }
+
+    func testRestsElsewhereMoveToWhereThePhoneWas() {
+        // Real rests every 5 min, 45 km away; false ones at Home in between.
+        let c = check([pt(day0, north: 0, east: 45_000, kind: .moving)] + (1...20).map {
+            pt(day0 + Double($0) * 150, north: 0, east: $0 % 2 == 0 ? 45_000 : 0)
+        })
+        XCTAssertEqual(c.moved.map(\.key), stride(from: 1.0, through: 19, by: 2).map { $0 })
+        XCTAssertTrue(c.removed.isEmpty)
+        let there = pt(day0, north: 0, east: 45_000)
+        for m in c.moved { XCTAssertLessThan(Geo.distance(m.lat, m.lon, there.lat, there.lon), 1) }
+    }
+
+    func testAFalseRestDuringARideIsRemoved() {
+        let c = check([pt(day0, north: 0, east: 20_000, kind: .moving), pt(day0 + 60, north: 0, east: 0), pt(day0 + 120, north: 0, east: 22_000, kind: .moving)])
+        XCTAssertEqual(c.removed, [1]); XCTAssertTrue(c.moved.isEmpty)
+    }
+
+    func testHonestRestsStay() {
+        // Resting, a silent trip of half an hour, resting elsewhere.
+        let c = check((0...3).map { pt(day0 + Double($0) * 300, north: 0, east: 0) } + (0...3).map { pt(day0 + 2700 + Double($0) * 300, north: 0, east: 20_000) })
+        XCTAssertTrue(c.moved.isEmpty); XCTAssertTrue(c.removed.isEmpty)
+    }
 }

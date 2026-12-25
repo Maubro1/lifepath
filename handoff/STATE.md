@@ -2,6 +2,13 @@
 
 Last updated: 2026-12-25 (update this line and the sections below whenever the handoff is refreshed).
 
+## In progress: branch places-fix (not released)
+- v0.9.29 was tagged but its GitHub build job was cancelled after 15 minutes: no download exists. Release 0.9.30 from this branch instead.
+- Bug, also in 0.9.29: a place could learn a second spot in another town; resting there armed the departure circle around the wrong pin, so GPS woke at once, over and over.
+- Fix here: `Places.region` stays within 1 km of the pin; `RestCheck` + `Diary.repairRests` correct stored false rests once and relearn places (names kept). Core: 331 tests pass. Diary and app code: syntax only.
+- To do: a Diary test for `repairRests`/`returnNames` (it changes stored points, so before release), CI, compare train rides and street lines on the December backup, bump to 0.9.30 / 46, release, send the link.
+- Unknown: what wrote the two 24-hour fills of false rests. Their row order suggests they were stored before some of the moments they describe.
+
 ## Released (installable from GitHub Releases, all pre-releases)
 
 | Version | What it adds |

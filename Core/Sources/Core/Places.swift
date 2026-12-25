@@ -59,8 +59,12 @@ public struct Place: Sendable, Equatable, Codable, Identifiable {
         return best.map { PlaceGrid.center(of: $0.0) }
     }
 
-    /// Smallest cell set holding `share` of the weight, with one-cell holes filled.
+    /// Smallest cell set holding `share` of the weight within 1 km of the pin, with one-cell holes filled. Further than that is another
+    /// place, whatever was learned: one that reached another town pulled every rest there to its own pin.
     public func region(share: Double = 0.9) -> Set<PlaceCell> {
+        guard let pin else { return [] }
+        let c = PlaceGrid.cell(lat: pin.lat, lon: pin.lon), reach = Int(1000 / PlaceGrid.cellSize)
+        let cells = cells.filter { abs($0.key.x - c.x) <= reach && abs($0.key.y - c.y) <= reach }
         let sorted = cells.sorted { ($0.value, $0.key.y, $0.key.x) > ($1.value, $1.key.y, $1.key.x) }
         let goal = share * cells.values.reduce(0, +)
         var set = Set<PlaceCell>(), sum = 0.0

@@ -56,6 +56,7 @@ final class PlaceService: @unchecked Sendable {
             if isLast || settled.next <= cursor { break }
             cursor = settled.next
         }
+        if try diary.meta("placeNames") != nil { try diary.returnNames(); places = try diary.places() }
         let ids = Set(places.map(\.id))
         return (learned, ids.subtracting(initial).count, initial.subtracting(ids).count, places)
     }

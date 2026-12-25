@@ -879,6 +879,53 @@ public final class Diary: Sendable {
         }
     }
 
+    /// Corrects the stored rests GPS contradicts (`RestCheck`), once, and again after a restore. If there were any, every place and visit
+    /// is learned again from the corrected points; names wait in `placeNames` for `PlaceService`. The raw position of a moved rest stays.
+    public func repairRests() throws -> (moved: Int, removed: Int)? {
+        guard try meta("restsChecked") != "1" else { return nil }
+        let check = try pool.read { db in
+            var c = RestCheck()
+            let rows = try Row.fetchCursor(db, sql: "SELECT * FROM point ORDER BY t")
+            while let r = try rows.next() { c.add(Self.point(r), key: r["t"]) }
+            return c
+        }
+        try pool.write { db in
+            for m in check.moved { try db.execute(sql: "UPDATE point SET lat = ?, lon = ? WHERE t = ?", arguments: [m.lat, m.lon, m.key]) }
+            for t in check.removed { try db.execute(sql: "DELETE FROM point WHERE t = ? AND kind = 'still'", arguments: [t]) }
+            if !check.moved.isEmpty || !check.removed.isEmpty {
+                let names = try Row.fetchAll(db, sql: "SELECT name, pinLat, pinLon FROM place WHERE name IS NOT NULL AND pinLat IS NOT NULL")
+                    .map { PlaceName(name: $0["name"], lat: $0["pinLat"], lon: $0["pinLon"]) }
+                if !names.isEmpty { try Self.writeNames(db, names) }
+                for table in ["placeCell", "place", "visit"] { try db.execute(sql: "DELETE FROM \(table)") }
+                try db.execute(sql: "DELETE FROM meta WHERE key IN ('placesProcessedUntil', 'smoothingVersion', 'daysVersion')")
+            }
+            try db.execute(sql: "INSERT OR REPLACE INTO meta(key, value) VALUES ('restsChecked', '1')")
+        }
+        return (check.moved.count, check.removed.count)
+    }
+
+    /// A name given by hand, waiting for its place to be learned again.
+    private struct PlaceName: Codable { var name: String, lat: Double, lon: Double }
+
+    private static func writeNames(_ db: Database, _ names: [PlaceName]) throws {
+        try db.execute(sql: "INSERT OR REPLACE INTO meta(key, value) VALUES ('placeNames', ?)",
+                       arguments: [String(decoding: JSONEncoder().encode(names), as: UTF8.self)])
+    }
+
+    /// Gives waiting names to the nameless place within 100 m of where they were; a name without such a place keeps waiting.
+    public func returnNames() throws {
+        guard let text = try meta("placeNames"), let names = try? JSONDecoder().decode([PlaceName].self, from: Data(text.utf8)) else { return }
+        try pool.write { db in
+            var waiting: [PlaceName] = []
+            for n in names {
+                let near = try Row.fetchAll(db, sql: "SELECT id, pinLat, pinLon FROM place WHERE name IS NULL AND pinLat IS NOT NULL")
+                    .map { (id: $0["id"] as Int64, d: Geo.distance($0["pinLat"], $0["pinLon"], n.lat, n.lon)) }.min { $0.d < $1.d }
+                if let near, near.d <= 100 { try db.execute(sql: "UPDATE place SET name = ? WHERE id = ?", arguments: [n.name, near.id]) } else { waiting.append(n) }
+            }
+            if waiting.isEmpty { try db.execute(sql: "DELETE FROM meta WHERE key = 'placeNames'") } else { try Self.writeNames(db, waiting) }
+        }
+    }
+
     public func renamePlace(_ id: Int64, to name: String?) throws {
         try pool.write { db in try db.execute(sql: "UPDATE place SET name = ? WHERE id = ?", arguments: [name, id]) }
     }
@@ -958,7 +1005,7 @@ public final class Diary: Sendable {
                     for t in ["smoothedPoint", "tripLine", "matchedStretch", "modeStretch", "segmentHit", "coveredWay", "day"] { try copy(t) }
                     try db.execute(sql: "INSERT OR REPLACE INTO main.meta(key, value) SELECT key, value FROM b.meta WHERE key NOT LIKE 'ride %'")   // routes don't travel along, so rides ask again
                 } else if result.addedPoints > 0 {
-                    try db.execute(sql: "DELETE FROM main.meta WHERE key IN ('smoothingVersion', 'matcherVersion', 'daysVersion')")
+                    try db.execute(sql: "DELETE FROM main.meta WHERE key IN ('smoothingVersion', 'matcherVersion', 'daysVersion', 'restsChecked')")
                     // Visits already stored are skipped by Places.settle, so the rewind cannot count a visit twice.
                     let cursor = try placeless
                         ? Double.fetchOne(db, sql: "SELECT CAST(value AS REAL) FROM b.meta WHERE key = 'placesProcessedUntil'") : nil

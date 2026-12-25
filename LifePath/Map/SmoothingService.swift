@@ -89,6 +89,11 @@ enum SmoothingService {
     private static func execute() async {
         // Locked before first unlock; during a restore's merge nothing starts (the restore runs the chain after it).
         guard let diary = await MainActor.run(body: { ImportService.shared.merging ? nil : Recorder.shared.readDiary }) else { return }
+        // Places first after a correction: the recorder needs them right away, and smoothing all trips takes longer.
+        if let fixed = try? diary.repairRests() {
+            await MainActor.run { Recorder.shared.log("rests", "moved=\(fixed.moved) removed=\(fixed.removed)") }
+            if fixed.moved + fixed.removed > 0 { await PlaceService.execute(diary) }
+        }
         let detail: String, wroteLines: Bool
         do { let r = try await run(diary); detail = "trips=\(r.trips) points=\(r.points) lines=\(r.lines)"; wroteLines = r.lines > 0 }
         catch is CancellationError { await Processing.show(nil); return }
