@@ -495,7 +495,8 @@ struct MapScreen: View {
     @AppStorage("mapMode") private var mode = MapMode.streets
     @AppStorage("satellite") private var satellite = false
     @AppStorage("mapLabels") private var labels = MapLabels.few
-    @AppStorage("lineWidth") private var lineWidth = LineLook.usualWidth
+    @AppStorage("lineWidth") private var lineWidth = LineLook.once
+    @AppStorage("lineWidthOften") private var lineOften = LineLook.often
     @AppStorage("showSlowTrips") private var showSlow = true
     @AppStorage("showFastTrips") private var showFast = true
     @State private var onScreen = false
@@ -516,7 +517,7 @@ struct MapScreen: View {
 
     var body: some View {
         ZStack {   // the map alone runs full screen; the controls on this stack keep to the safe area
-        TrackMapView(data: loader.data, mode: mode, colour: colour, lineWidth: lineWidth, dark: scheme == .dark, satellite: satellite, labels: labels,
+        TrackMapView(data: loader.data, mode: mode, colour: colour, lineWidth: lineWidth, lineOften: lineOften, dark: scheme == .dark, satellite: satellite, labels: labels,
                      visible: visible, onRegion: { region, width, still in loader.regionChanged(region, width: width, still: still) },
                      onPlace: { id in openPlace = loader.data?.places.first { $0.id == id } },
                      target: target, onLayers: { choosingLayers = true }, bottomInset: panelHeight)

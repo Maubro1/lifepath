@@ -237,15 +237,15 @@ struct FogContent: LayerContent {
 struct LinesContent: LayerContent {
     var lines: [(rect: MKMapRect, line: MapLine)]
     var colour: LineColour
-    var width: Double   // thickness, from Settings (`LineLook.widths`)
+    var width: Double, often: Double   // thickness of streets taken once and taken often, from Settings
     var shadow: Double   // opacity of the soft drop shadow that lifts the lines off the map (owner, 30 Nov: no hard outline)
     var dark: Bool
 
-    var style: String { "lines\(colour)\(width)\(shadow)\(dark)" }
+    var style: String { "lines\(colour)\(width)\(often)\(shadow)\(dark)" }
     var items: [String: MKMapRect] { Dictionary(lines.map { ($0.line.key, $0.rect) }, uniquingKeysWith: { a, _ in a }) }
 
-    init(_ lines: [MapLine], colour: LineColour, width: Double, shadow: Double, dark: Bool) {
-        self.colour = colour; self.width = width; self.shadow = shadow; self.dark = dark
+    init(_ lines: [MapLine], colour: LineColour, width: Double, often: Double, shadow: Double, dark: Bool) {
+        self.colour = colour; self.width = width; self.often = often; self.shadow = shadow; self.dark = dark
         self.lines = lines.map { ($0.rect, $0) }
     }
 
@@ -365,13 +365,13 @@ struct LinesContent: LayerContent {
     /// The lines as one soft shape: `cut` (of 255) is where their edge comes.
     private struct Field { var data: [UInt8]; var width, height: Int; var fine, point, thin, sigma, metres: Double }
 
-    /// `latitude`: for the thickness. `grid`: pixels per map point, `fine` times as many on each side in the field, at most `most`.
+    /// `latitude`: for the thickness. `grid`: pixels per map point, `fine` times as many on each side in the field.
     private func field(_ lines: [(rect: MKMapRect, line: MapLine)], _ near: MKMapRect, latitude: Double, scale: MKZoomScale, grid: CGFloat,
-                       fine most: Int? = nil, renderer: MKOverlayRenderer) -> Field? {
+                       renderer: MKOverlayRenderer) -> Field? {
         let like = Double(shape(scale)), metres: Double = 1 / (like * pointsPerMetre(latitude)), point: Double = Double(grid) / like   // pixels in a screen point
         // The blur is only a pixel or two, which left slits between lines half see-through: drawn up to three times finer.
         let k = thin(metres), blur: Double = 1.5 * k * point
-        let fine: Double = most.map(Double.init) ?? Swift.max(1, Swift.min(3, (4 / blur).rounded(.up))), times = Int(fine)
+        let fine: Double = Swift.max(1, Swift.min(3, (4 / blur).rounded(.up))), times = Int(fine)
         let r = renderer.rect(for: near), w = Int((r.width * grid).rounded()) * times, h = Int((r.height * grid).rounded()) * times, sigma: Double = blur * fine
         func soft(by share: Double) -> [UInt8]? {
             guard let mask = renderer.canvas(near, width: w, height: h), let data = mask.data else { return nil }
@@ -405,42 +405,43 @@ struct LinesContent: LayerContent {
         for i in field.indices { field[i] = Swift.max(field[i], UInt8(Swift.min(255, 2 * cut * Double(soft[i])))) }
     }
 
-    /// The same shape as `outline`, as outlines the map itself draws: pictures come at a third of the screen's sharpness, however fine they
-    /// are made (owner, 27 Dec). For one zoom step; in blocks, next to each other on all cores. nil: too much to trace, or stopped.
+    /// The lines as outlines the map itself draws, for one zoom step: pictures come at a third of the screen's sharpness, however fine they
+    /// are made (owner, 27 Dec). One line per street, as thick as it was taken often. nil: too much to trace, or stopped.
     func traced(_ box: MKMapRect, step: Int) async -> [Contours.Shape]? {
-        let scale = CGFloat(pow(2, -Double(step))), times = 2, side = 256, pixel = Double(1 / scale) / Double(times)   // a pixel in map points
-        let latitude = MKMapPoint(x: box.midX, y: box.midY).coordinate.latitude
-        let solid = lines.filter { !$0.line.rough && $0.line.coords.count > 1 && $0.rect.intersects(box) }
-        let w = Int((box.width * Double(scale)).rounded()) * times, h = Int((box.height * Double(scale)).rounded()) * times
-        guard w > 1, h > 1, w * h < 64_000_000 else { return nil }
-        guard !solid.isEmpty else { return [] }
-        let block = side * times, halo = 12 * times
-        var whole = [UInt8](repeating: 0, count: w * h)
-        await withTaskGroup(of: (x: Int, y: Int, data: [UInt8]).self) { group in
-            for y in stride(from: 0, to: h, by: block) {
-                for x in stride(from: 0, to: w, by: block) {
-                    let near = MKMapRect(x: box.minX + Double(x - halo) * pixel, y: box.minY + Double(y - halo) * pixel,
-                                         width: Double(block + 2 * halo) * pixel, height: Double(block + 2 * halo) * pixel)
-                    let here = solid.filter { $0.rect.intersects(near) }
-                    if here.isEmpty { continue }
-                    group.addTask {
-                        guard !Task.isCancelled, let f = self.field(here, near, latitude: latitude, scale: scale, grid: scale, fine: times,
-                                                                    renderer: MKOverlayRenderer(overlay: LayerOverlay())) else { return (x, y, []) }
-                        var data = f.data, solid = self.filled(f)
-                        Self.join(&solid, into: &data, f.width, f.height)
-                        return (x, y, data)
-                    }
-                }
-            }
-            for await b in group where b.data.count == (block + 2 * halo) * (block + 2 * halo) {
-                for row in 0..<Swift.min(block, h - b.y) {
-                    let from = (row + halo) * (block + 2 * halo) + halo, n = Swift.min(block, w - b.x), to = (b.y + row) * w + b.x
-                    whole.replaceSubrange(to..<to + n, with: b.data[from..<from + n])
-                }
+        let map = pow(2, Double(step)), pixel = map / 2   // map points in a screen point, and in a pixel
+        let w = Int((box.width / pixel).rounded()), h = Int((box.height / pixel).rounded())
+        guard w > 8, h > 8, w * h < 64_000_000 else { return nil }
+        let metres = map / pointsPerMetre(MKMapPoint(x: box.midX, y: box.midY).coordinate.latitude), cut = metres * metres
+        var trips: [[CentreLines.Point]] = []
+        for (rect, l) in lines where !l.rough && l.coords.count > 1 && rect.intersects(box) {
+            trips.append(l.coords.indices.filter { l.importance.count != l.coords.count || l.importance[$0] >= cut }.map { i in
+                let p = MKMapPoint(CLLocationCoordinate2D(latitude: l.coords[i].lat, longitude: l.coords[i].lon))
+                return ((p.x - box.minX) / pixel, (p.y - box.minY) / pixel)
+            })
+        }
+        guard !trips.isEmpty else { return [] }
+        // Trips within 14 m are one street, or within 3.5 points up close; holes of a small courtyard close.
+        let streets = CentreLines.of(trips, width: w, height: h, reach: 2 * Swift.min(3.5, 14 / metres), hole: 2 * Swift.min(6, 22 / metres),
+                                     beside: Swift.max(2, 2 * Swift.min(2, 7 / metres)))
+        guard !Task.isCancelled, let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
+                                                  bitmapInfo: CGImageAlphaInfo.none.rawValue), let data = c.data else { return nil }
+        c.clear(CGRect(x: 0, y: 0, width: w, height: h))
+        c.translateBy(x: 0, y: CGFloat(h)); c.scaleBy(x: 1, y: -1)
+        c.setLineCap(.round); c.setLineJoin(.round); c.setStrokeColor(gray: 1, alpha: 1)
+        let k = thin(metres)
+        for s in streets {   // stretches of about one thickness as one stroke
+            let wide = s.passes.map { (6 * Self.held(k * LineLook.width($0, once: width, often: often)) * 8).rounded() / 8 }   // in pixels: 3 points are 6
+            var a = 0
+            for b in 1..<s.points.count where b == s.points.count - 1 || wide[b] != wide[a] {
+                c.setLineWidth(wide[a])
+                c.addLines(between: s.points[a...b].map { CGPoint(x: $0.x, y: $0.y) }); c.strokePath()
+                a = b
             }
         }
+        // Softened a little and cut halfway: corners where streets meet get round, a line keeps its thickness.
+        let soft = withExtendedLifetime(c) { Self.softened(data.assumingMemoryBound(to: UInt8.self), w, h, by: 0.27 * 6 * Self.held(k * Swift.min(width, often))) }
         guard !Task.isCancelled else { return nil }
-        let shapes = whole.withUnsafeBufferPointer { Contours.shapes($0, width: w, height: h, cut: 255 * Self.cut, within: 0.03, least: 2) }
+        let shapes = soft.withUnsafeBufferPointer { Contours.shapes($0, width: w, height: h, cut: 127.5, within: 0.03, least: 2) }
         func place(_ r: [Contours.Point]) -> [Contours.Point] { r.map { (box.minX + ($0.x + 0.5) * pixel, box.minY + ($0.y + 0.5) * pixel) } }
         return shapes.map { (place($0.outer), $0.holes.map(place)) }
     }

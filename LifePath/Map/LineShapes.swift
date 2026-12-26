@@ -32,8 +32,7 @@ import MapKit
     private let below: MKOverlay   // the picture layer: shapes lie right above it
     private var near: (lines: LinesContent, box: MKMapRect)?, far: (lines: LinesContent, whole: Bool)?
     private var levels: [Level] = [], making: Task<Void, Never>?, link: CADisplayLink?, before: CFTimeInterval = 0, round = 0
-    private(set) var ready = false { didSet { if ready != oldValue { onReady(ready) } } }
-    var onReady: @MainActor (Bool) -> Void = { _ in }   // the shapes show: the picture is no longer needed
+    var onFailed: @MainActor () -> Void = {}   // too much to trace: the picture has to do it
 
     init(below: MKOverlay) { self.below = below }
 
@@ -53,7 +52,6 @@ import MapKit
         making?.cancel(); making = nil; near = nil; far = nil; round += 1
         link?.invalidate(); link = nil
         map?.removeOverlays(levels.flatMap(\.overlays)); levels = []
-        ready = false
     }
 
     /// Where the zoom lies between the steps: a whole number shows that step's shape alone, the rest is the share of the next one.
@@ -102,7 +100,7 @@ import MapKit
                 let found = await w.lines.traced(w.box, step: step)
                 guard !Task.isCancelled, mine == round, let map = self.map else { return }
                 making = nil
-                guard let found else { clear(); return }   // too much to trace: the picture does it
+                guard let found else { clear(); onFailed(); return }
                 let new = Level(step: step, box: w.box, coarse: w.coarse, shapes: found, dark: w.lines.dark, shadow: w.lines.shadow)
                 levels.append(new)
                 if let shade = new.overlays.first, let line = new.overlays.last {
@@ -143,7 +141,6 @@ import MapKit
             if main.alpha == 1 { move(l, to: 0) } else if l.alpha > 0 { settled = false }
         }
         if main.alpha == 1 {
-            ready = true
             let gone = levels.filter { l in
                 l !== main && l !== next && l.alpha == 0 && (l.stale || abs(l.step - low) > 2 || levels.contains { $0 !== l && $0.step == l.step && !$0.stale && $0.box.contains(view) && !l.box.contains(view) })
             }

@@ -42,7 +42,7 @@ public enum SmallGaps {
     }
 
     /// Fills holes at most `most` pixels wide and high. Each is found from the first pixel of its top row, which has line above and to the left.
-    private static func holes(_ mask: UnsafeMutablePointer<UInt8>, _ w: Int, _ h: Int, most: Int) {
+    static func holes(_ mask: UnsafeMutablePointer<UInt8>, _ w: Int, _ h: Int, most: Int) {
         for y in 1..<(h - 1) {
             for start in (y * w + 1)..<(y * w + w - 1) where mask[start] < 128 && mask[start - 1] >= 128 && mask[start - w] >= 128 {
                 var hole = [start], seen: Set<Int> = [start], x0 = start % w, x1 = x0, at = 0, small = true
@@ -59,7 +59,7 @@ public enum SmallGaps {
     }
 
     /// Distance to the nearest 0, two passes over the image, at most 250. The outermost pixels are only read.
-    private static func spread(_ d: UnsafeMutablePointer<UInt8>, _ w: Int, _ h: Int) {
+    static func spread(_ d: UnsafeMutablePointer<UInt8>, _ w: Int, _ h: Int) {
         func pass(_ i: Int, _ row: Int, _ side: Int) {
             let v = d[i]
             if v == 0 { return }
