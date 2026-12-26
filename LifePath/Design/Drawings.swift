@@ -100,9 +100,9 @@ struct BlueBarDrawing: View {
     }
 }
 
-/// Line thickness: a few streets with your lines on them, as thick as on the map when a few blocks fill the screen.
+/// Line thickness: a street taken often and one taken once, as thick as on the map when a few blocks fill the screen.
 struct LinesDrawing: View {
-    let width: Double
+    let once: Double, often: Double
 
     var body: some View {
         Canvas { g, size in
@@ -125,18 +125,17 @@ struct LinesDrawing: View {
                           street([(-0.05, 0.86), (0.1, 0.84), (0.3, 0.8)]), street([(0.1, 0.4), (0.12, 0.2), (0.1, -0.1)])] {
                 draw(other, .inset, 10)
             }
-            let once = 6 * CGFloat(width)
             g.addFilter(.shadow(color: .black.opacity(0.3), radius: 2, y: 1.5))
             g.drawLayer { l in   // one shadow under both
                 let style = { (line: CGFloat) in StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round) }
-                l.stroke(side, with: .color(.tripLine), style: style(once))
-                l.stroke(main, with: .color(.tripLine), style: style(once))
+                l.stroke(side, with: .color(.tripLine), style: style(6 * CGFloat(once)))
+                l.stroke(main, with: .color(.tripLine), style: style(6 * CGFloat(often)))
             }
         }
         .frame(height: 130)
         .background(Color.page)
         .clipShape(.rect(cornerRadius: 14, style: .continuous))
-        .accessibilityHidden(true)   // the slider says how thick
+        .accessibilityHidden(true)   // the sliders say how thick
     }
 }
 

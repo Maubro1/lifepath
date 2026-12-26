@@ -49,16 +49,16 @@ struct SettingsView: View {
             ScrollViewReader { proxy in
             List { Group {
                 statusSection(s)
-                recordingSections
-                dataSection
-                mapSections
-                Section("Your lines") { LineWidthRows() }
-                Section("Appearance") {
-                    Picker("Appearance", selection: $appearance) {
+                Section("Light or dark") {
+                    Picker("Light or dark", selection: $appearance) {
                         ForEach(Appearance.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.segmented)
                 }
+                Section { LineWidthRows() } header: { Text("Your lines on the map") } footer: { Text("In between, a street slowly gets thicker the more often you take it.") }
+                recordingSections
+                mapSections
+                dataSection
                 moreSections
                 }
                 .listRowBackground(Color.card)   // paper cards, as everywhere in LifePath
@@ -95,7 +95,7 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: sections, what matters most first
+    // MARK: sections: how it is going, how it looks, recording, maps, your data, help
 
     @ViewBuilder private func statusSection(_ s: TrackingStatus) -> some View {
         let colour: Color = s.level == .problem ? Color(UIColor(Palette.cherry)) : s.level == .resting ? Color.muted : Color(UIColor(Palette.mode(.bike)))   // as the You pill
@@ -120,6 +120,7 @@ struct SettingsView: View {
                 }
             }
             Toggle("Pause recording", isOn: settings.$paused)
+            InfoRow("Refresh in SideStore before", value: expiry.map { time($0) } ?? "unknown")
         }
     }
 
@@ -210,8 +211,7 @@ struct SettingsView: View {
             Text("The report is a text file about the last 3 days that helps find the cause.")
         }
         Section {
-            InfoRow("Version", value: version)
-            InfoRow("Refresh in SideStore before", value: expiry.map { time($0) } ?? "unknown").id("end")
+            InfoRow("Version", value: version).id("end")
         } header: { Text("About") } footer: {
             Text("To update, install the new version over this one. Your diary stays.")
         }
@@ -235,29 +235,32 @@ struct SettingsView: View {
     }
 }
 
-/// How thick the lines on the map are, shown on a small piece of map while you slide.
+/// How thick the lines on the map are, shown on a small piece of map while you slide. A street taken often is never thinner than
+/// one taken once: the slider you hold takes the other along.
 private struct LineWidthRows: View {
-    @AppStorage("lineWidth") private var width = LineLook.usualWidth
-    private var usual: Bool { abs(width - LineLook.usualWidth) < 0.01 }
+    @AppStorage("lineWidth") private var once = LineLook.once
+    @AppStorage("lineWidthOften") private var often = LineLook.often
+    private var usual: Bool { abs(once - LineLook.once) < 0.01 && abs(often - LineLook.often) < 0.01 }
 
     var body: some View {
-        LinesDrawing(width: width)
+        LinesDrawing(once: once, often: often)
             .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 8, trailing: 12)).listRowSeparator(.hidden).id("lines")
-        VStack(spacing: 6) {
-            HStack {
-                Text("Thickness").foregroundStyle(Color.ink)
-                Spacer()
-                Button("Reset") { withAnimation { width = LineLook.usualWidth } }
-                    .buttonStyle(.borderless).opacity(usual ? 0 : 1).disabled(usual).accessibilityHidden(usual)
-            }
-            Slider(value: $width, in: LineLook.widths, step: 0.05) { Text("Line thickness") } minimumValueLabel: { mark(2) } maximumValueLabel: { mark(9) }
+        row("Streets you took once", Binding { once } set: { once = $0; often = max(often, $0) }, LineLook.onceRange).listRowSeparator(.hidden)
+        row("Streets you take a lot", Binding { often } set: { often = $0; once = min(once, $0) }, LineLook.oftenRange)
+        if !usual { Button("Back to standard") { withAnimation { once = LineLook.once; often = LineLook.often } } }
+    }
+
+    private func row(_ name: String, _ value: Binding<Double>, _ range: ClosedRange<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(name).foregroundStyle(Color.ink)
+            Slider(value: value, in: range, step: 0.1) { Text(name) } minimumValueLabel: { mark(6 * range.lowerBound) } maximumValueLabel: { mark(6 * range.upperBound) }
                 .tint(Color.satsuma)
-                .accessibilityValue(usual ? "Standard" : width < LineLook.usualWidth ? "Thinner than standard" : "Thicker than standard")
+                .accessibilityValue("\(Int((value.wrappedValue / LineLook.once * 100).rounded())) percent")
         }
     }
 
     private func mark(_ height: CGFloat) -> some View {
-        Capsule().fill(Color.tripLine).frame(width: 20, height: height).accessibilityHidden(true)
+        Capsule().fill(Color.tripLine).frame(width: 22, height: height).accessibilityHidden(true)
     }
 }
 

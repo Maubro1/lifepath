@@ -12,7 +12,7 @@ struct TrackMapView: UIViewRepresentable {
     let data: MapData?
     let mode: MapMode
     let colour: LineColour
-    let lineWidth: Double
+    let lineWidth: Double, lineOften: Double   // see `LineLook`
     let dark: Bool
     let satellite: Bool
     let labels: MapLabels
@@ -102,17 +102,18 @@ struct TrackMapView: UIViewRepresentable {
         let ground: NameLook.Ground = satellite ? .photo : dark ? .night : .paper
         if ground != c.ground || mode != c.shownMode { c.ground = ground; c.shownMode = mode; c.repaint(map) }
         c.findNames(map, still: true)
-        guard let data, data.generation != c.shownGeneration || colour != c.shownColour || lineWidth != c.shownWidth || dark != c.shownDark || satellite != c.shownSatellite else { return }
-        let restyled = lineWidth != c.shownWidth || dark != c.shownDark || satellite != c.shownSatellite
+        guard let data, data.generation != c.shownGeneration || colour != c.shownColour || lineWidth != c.shownWidth || lineOften != c.shownOften || dark != c.shownDark || satellite != c.shownSatellite else { return }
+        let restyled = lineWidth != c.shownWidth || lineOften != c.shownOften || dark != c.shownDark || satellite != c.shownSatellite
         c.shownGeneration = data.generation
         c.shownColour = colour
         c.shownWidth = lineWidth
+        c.shownOften = lineOften
         c.shownDark = dark
         c.shownSatellite = satellite
         c.fogRenderer.set(mode == .fog ? FogContent(data.fog, fills: data.fogFills, dark: dark) : nil, area: data.rect, changed: data.changed)
         c.heatRenderer.set(mode == .heat ? HeatContent(data.heatLines, places: data.heatPlaces, max: data.heatMax, dark: dark) : nil, area: data.rect, changed: data.changed)
         // A dark map or a photo hides a light shadow.
-        c.showLines(mode == .streets ? LinesContent(data.lines, colour: colour, width: lineWidth, shadow: dark || satellite ? 0.7 : 0.45, dark: dark) : nil, data, restyled: restyled, on: map)
+        c.showLines(mode == .streets ? LinesContent(data.lines, colour: colour, width: lineWidth, often: lineOften, shadow: dark || satellite ? 0.7 : 0.45, dark: dark) : nil, data, restyled: restyled, on: map)
         // Overlays are keyed: unchanged ones stay on the map, new ones are added before stale ones go, so nothing blinks.
         var wanted: [(key: String, level: MKOverlayLevel, make: () -> MKOverlay)] = []
         for (id, cells) in data.outlines {
@@ -161,7 +162,7 @@ struct TrackMapView: UIViewRepresentable {
         var parent: TrackMapView
         var shownGeneration = -1
         var shownColour = LineColour.plain
-        var shownWidth = 0.0
+        var shownWidth = 0.0, shownOften = 0.0
         var shownDark = false
         var shownSatellite = false
         var style: (satellite: Bool, names: Bool)?   // the map style last set
@@ -182,11 +183,10 @@ struct TrackMapView: UIViewRepresentable {
 
         init(_ parent: TrackMapView) { self.parent = parent }
 
-        /// The lines as a picture at once, and as shapes as soon as those are made; from then on the picture only has the dashed rough
-        /// stretches. One colour only: a shape can't change colour along the way.
+        /// The lines as shapes; the picture only has the dashed rough stretches, or all of them when shapes can't be made.
+        /// One colour only: a shape can't change colour along the way.
         func showLines(_ lines: LinesContent?, _ data: MapData, restyled: Bool, on map: MKMapView) {
             guard let lines, lines.colour == .plain else {
-                shapes.onReady = { _ in }
                 shapes.clear()
                 linesRenderer.set(lines, area: data.rect, changed: data.changed)
                 return
@@ -194,9 +194,9 @@ struct TrackMapView: UIViewRepresentable {
             var rough = lines
             rough.lines.removeAll { !$0.line.rough }
             let area = data.rect
-            shapes.onReady = { [weak self] on in self?.linesRenderer.set(on ? rough : lines, area: area, changed: false) }
-            linesRenderer.set(shapes.ready ? rough : lines, area: area, changed: data.changed)
-            let far = data.far.map { f in (lines: LinesContent(f.lines, colour: .plain, width: lines.width, shadow: lines.shadow, dark: lines.dark), whole: f.whole) }
+            shapes.onFailed = { [weak self] in self?.linesRenderer.set(lines, area: area, changed: false) }
+            linesRenderer.set(rough, area: area, changed: data.changed)
+            let far = data.far.map { f in (lines: LinesContent(f.lines, colour: .plain, width: lines.width, often: lines.often, shadow: lines.shadow, dark: lines.dark), whole: f.whole) }
             shapes.set(near: lines, box: area, far: far, changed: data.changed || restyled, on: map)
         }
 
