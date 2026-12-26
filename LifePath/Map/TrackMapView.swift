@@ -111,7 +111,7 @@ struct TrackMapView: UIViewRepresentable {
         c.fogRenderer.set(mode == .fog ? FogContent(data.fog, fills: data.fogFills, dark: dark) : nil, area: data.rect, changed: data.changed)
         c.heatRenderer.set(mode == .heat ? HeatContent(data.heatLines, places: data.heatPlaces, max: data.heatMax, dark: dark) : nil, area: data.rect, changed: data.changed)
         // A dark map or a photo hides a light shadow.
-        c.linesRenderer.set(mode == .streets ? LinesContent(data.lines, colour: colour, width: lineWidth, shadow: dark || satellite ? 0.7 : 0.45, dark: dark) : nil, area: data.rect, changed: data.changed)
+        c.showLines(mode == .streets ? LinesContent(data.lines, colour: colour, width: lineWidth, shadow: dark || satellite ? 0.7 : 0.45, dark: dark) : nil, data, on: map)
         // Overlays are keyed: unchanged ones stay on the map, new ones are added before stale ones go, so nothing blinks.
         var wanted: [(key: String, level: MKOverlayLevel, make: () -> MKOverlay)] = []
         for (id, cells) in data.outlines {
@@ -176,9 +176,58 @@ struct TrackMapView: UIViewRepresentable {
         lazy var fogRenderer = LayerRenderer(overlay: fog)
         lazy var linesRenderer = LayerRenderer(overlay: lines)
         var shown: [String: MKOverlay] = [:]   // overlays on the map by key
+        private final class LineShape: MKMultiPolygon { var dark = false }
+        private var sharp: (shape: LineShape, rect: MKMapRect, step: Int)?   // the lines as a sharp shape, on top of their picture
+        private var under: (rect: MKMapRect, step: Int)?   // what the picture was last drawn a little slimmer for
+        private var tracing: Task<Void, Never>?
         private var centered = false
 
         init(_ parent: TrackMapView) { self.parent = parent }
+
+        /// The lines as a picture at once, with their shadow, and a moment later as a shape on top that stays sharp however far you zoom in.
+        /// The old shape stays until the new one is there. One colour only: a shape can't change colour along the way.
+        func showLines(_ lines: LinesContent?, _ data: MapData, on map: MKMapView) {
+            tracing?.cancel()
+            guard var lines, lines.colour == .plain else {
+                if let old = sharp { sharp = nil; under = nil; map.removeOverlay(old.shape) }
+                linesRenderer.set(lines, area: data.rect, changed: data.changed)
+                return
+            }
+            lines.sharp = sharp.map { ($0.rect, $0.step) }
+            linesRenderer.set(lines, area: data.rect, changed: data.changed)
+            let box = data.rect, step = data.area.step, content = lines
+            tracing = Task {
+                let found = await content.traced(box, step: step)
+                guard !Task.isCancelled else { return }
+                if found.isEmpty {   // nothing here, or too much to trace: the picture alone, at its full width
+                    if let old = sharp { sharp = nil; under = nil; map.removeOverlay(old.shape) }
+                    var full = content
+                    full.sharp = nil
+                    linesRenderer.set(full, area: box, changed: true)
+                    linesRenderer.setNeedsDisplay(box)
+                    return
+                }
+                let new = LineShape(found.map { s in
+                    func ring(_ r: [Contours.Point], _ holes: [MKPolygon]? = nil) -> MKPolygon {
+                        let p = r.map { MKMapPoint(x: $0.x, y: $0.y) }
+                        return MKPolygon(points: p, count: p.count, interiorPolygons: holes)
+                    }
+                    return ring(s.outer, s.holes.map { ring($0) })
+                })
+                new.dark = content.dark
+                let old = sharp
+                sharp = (new, box, step)
+                map.insertOverlay(new, above: self.lines)
+                do { try await Task.sleep(for: .milliseconds(300)) } catch {}   // until the map has drawn it
+                if let old { map.removeOverlay(old.shape) }
+                guard !Task.isCancelled, under.map({ $0.step != step || !MKMapRectEqualToRect($0.rect, box) }) ?? true else { return }
+                under = (box, step)
+                var slim = content
+                slim.sharp = (box, step)
+                linesRenderer.set(slim, area: box, changed: false)
+                linesRenderer.setNeedsDisplay(box)
+            }
+        }
 
         func mapView(_ map: MKMapView, regionDidChangeAnimated animated: Bool) {
             let named = map.region.span.latitudeDelta < 0.15   // names from city zoom inward
@@ -277,6 +326,11 @@ struct TrackMapView: UIViewRepresentable {
         func mapView(_ map: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             if overlay === fog { return fogRenderer }
             if overlay === lines { return linesRenderer }
+            if let shape = overlay as? LineShape {
+                let r = MKMultiPolygonRenderer(multiPolygon: shape)
+                r.fillColor = UIColor(cgColor: cgColor(Palette.line, dark: shape.dark))
+                return r
+            }
             if let shape = overlay as? MKMultiPolygon {
                 let r = MKMultiPolygonRenderer(multiPolygon: shape)
                 r.fillColor = UIColor(Palette.text).withAlphaComponent(0.12)
