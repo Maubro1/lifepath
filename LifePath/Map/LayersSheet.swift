@@ -4,7 +4,6 @@ import SwiftUI
 /// The map's less frequent options: how your lines are coloured, and the map style.
 struct LayersSheet: View {
     @Binding var colour: LineColour
-    @Binding var thicker: Bool
     @Binding var satellite: Bool
     @Binding var labels: MapLabels
     @Binding var period: TimeFilter
@@ -24,8 +23,6 @@ struct LayersSheet: View {
                         ForEach(LineColour.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                     legend
-                    Toggle("Thicker where you go often", isOn: $thicker).listRowSeparator(.hidden, edges: .bottom)
-                    ThickerDrawing(on: thicker)
                     // Always shown: the choice holds for lines, Fog and Heat alike. Switching off the last side switches the other on,
                     // so the map never goes blank and no toggle looks greyed out.
                     Toggle(isOn: Binding(get: { showSlow }, set: { showSlow = $0; if !$0 { showFast = true } })) {

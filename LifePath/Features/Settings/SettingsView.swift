@@ -237,23 +237,22 @@ struct SettingsView: View {
 
 /// How thick the lines on the map are, shown on a small piece of map while you slide.
 private struct LineWidthRows: View {
-    @AppStorage("lineWidth") private var width = Bundles.usualWidth
-    @AppStorage("thickerLines") private var thicker = true
-    private var usual: Bool { abs(width - Bundles.usualWidth) < 0.01 }
+    @AppStorage("lineWidth") private var width = LineLook.usualWidth
+    private var usual: Bool { abs(width - LineLook.usualWidth) < 0.01 }
 
     var body: some View {
-        LinesDrawing(width: width, thicker: thicker)
+        LinesDrawing(width: width)
             .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 8, trailing: 12)).listRowSeparator(.hidden).id("lines")
         VStack(spacing: 6) {
             HStack {
                 Text("Thickness").foregroundStyle(Color.ink)
                 Spacer()
-                Button("Reset") { withAnimation { width = Bundles.usualWidth } }
+                Button("Reset") { withAnimation { width = LineLook.usualWidth } }
                     .buttonStyle(.borderless).opacity(usual ? 0 : 1).disabled(usual).accessibilityHidden(usual)
             }
-            Slider(value: $width, in: Bundles.widths, step: 0.05) { Text("Line thickness") } minimumValueLabel: { mark(2) } maximumValueLabel: { mark(9) }
+            Slider(value: $width, in: LineLook.widths, step: 0.05) { Text("Line thickness") } minimumValueLabel: { mark(2) } maximumValueLabel: { mark(9) }
                 .tint(Color.satsuma)
-                .accessibilityValue(usual ? "Standard" : width < Bundles.usualWidth ? "Thinner than standard" : "Thicker than standard")
+                .accessibilityValue(usual ? "Standard" : width < LineLook.usualWidth ? "Thinner than standard" : "Thicker than standard")
         }
     }
 

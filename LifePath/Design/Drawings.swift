@@ -100,29 +100,9 @@ struct BlueBarDrawing: View {
     }
 }
 
-/// Thicker where you go often: a street taken once, 10 and 40 times, as the map draws it.
-struct ThickerDrawing: View {
-    let on: Bool
-
-    var body: some View {
-        HStack(spacing: 16) {
-            ForEach([1, 10, 40], id: \.self) { times in
-                VStack(spacing: 4) {
-                    Capsule().fill(Color.tripLine).frame(height: 4 * (on ? CGFloat(Bundles.width(level: Bundles.level(times))) : 1)).frame(height: 12)
-                    Text(times == 40 ? "40+ times" : times == 1 ? "Once" : "\(times) times").font(.footnote).foregroundStyle(Color.muted)
-                }
-            }
-        }
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .accessibilityElement()
-        .accessibilityLabel(on ? "A street gets thicker the more often you take it, up to 40 times." : "Every street is equally thick.")
-    }
-}
-
 /// Line thickness: a few streets with your lines on them, as thick as on the map when a few blocks fill the screen.
 struct LinesDrawing: View {
     let width: Double
-    let thicker: Bool
 
     var body: some View {
         Canvas { g, size in
@@ -150,7 +130,7 @@ struct LinesDrawing: View {
             g.drawLayer { l in   // one shadow under both
                 let style = { (line: CGFloat) in StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round) }
                 l.stroke(side, with: .color(.tripLine), style: style(once))
-                l.stroke(main, with: .color(.tripLine), style: style(once * CGFloat(thicker ? Bundles.thickest : 1)))
+                l.stroke(main, with: .color(.tripLine), style: style(once))
             }
         }
         .frame(height: 130)
