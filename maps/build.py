@@ -187,16 +187,19 @@ def compare(pack, raw, shown):
         json.dump({"directory": d, "extracts": [{"output": f"{i}.osm.pbf", "bbox": box(s)} for i, s in enumerate(shown)]}, open(f"{d}/c.json", "w"))
         subprocess.run(["osmium", "extract", "--no-progress", "-s", "complete_ways", "-c", f"{d}/c.json", raw], check=True)
         for i, s in enumerate(shown):
-            ways, stops, b = set(), set(), box(s)
+            ways, stops, inner, edge, b = set(), set(), set(), set(), box(s)   # edge: ways that only touch the tile's edge, which belong to the tile next to it
             for line in lines_of(["osmium", "cat", "--no-progress", "-f", "opl", f"{d}/{i}.osm.pbf"]):
                 f = {w[0]: w[1:] for w in line.split(" ")[1:]}
                 kind, id = {"n": "node", "w": "way", "r": "rel"}[line[0]], int(line[1:].split(" ")[0])
+                if kind == "node" and b[0] + 1e-7 < float(f["x"]) < b[2] - 1e-7 and b[1] + 1e-7 < float(f["y"]) < b[3] - 1e-7: inner.add(f"n{id}")
                 text = lambda t: re.sub(r"%([0-9a-f]+)%", lambda m: chr(int(m[1], 16)), t)
                 tags = {text(k): text(v) for k, v in (t.split("=", 1) for t in f.get("T", "").split(",") if t)}
                 if not any(k == kind and all(key in tags and re.search(p, tags[key]) for key, p in t) for k, t in rules): continue
-                if kind == "way" and f.get("N", "").count(",") > 0: ways.add(id)
+                if kind == "way" and f.get("N", "").count(",") > 0:
+                    ways.add(id)
+                    if inner.isdisjoint(f["N"].split(",")): edge.add(id)   # nodes come before ways
                 if kind == "node" and b[0] < float(f["x"]) < b[2] and b[1] < float(f["y"]) < b[3]: stops.add(id)
-            lost, extra = ways - set(s["ways"]), set(s["within"]) - ways
+            lost, extra = ways - edge - set(s["ways"]), set(s["within"]) - ways
             print(f"tile {i + 1}: {len(s['ways'])} ways here, {len(ways)} from osmium, {len(s['stops'])} stops here, {len(stops)} from osmium")
             if lost or extra or stops ^ set(s["stops"]): wrong.append(f"tile {s['x']},{s['y']}: lost {sorted(lost)[:5]}, extra {sorted(extra)[:5]}, stops {sorted(stops ^ set(s['stops']))[:5]}")
     if not shown: wrong.append("no tile to compare")
