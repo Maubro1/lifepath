@@ -240,7 +240,6 @@ struct LinesContent: LayerContent {
     var width: Double   // thickness, from Settings (`LineLook.widths`)
     var shadow: Double   // opacity of the soft drop shadow that lifts the lines off the map (owner, 30 Nov: no hard outline)
     var dark: Bool
-    var sharp: (rect: MKMapRect, step: Int)?   // where the lines also lie on top as a sharp shape (`traced`)
 
     var style: String { "lines\(colour)\(width)\(shadow)\(dark)" }
     var items: [String: MKMapRect] { Dictionary(lines.map { ($0.line.key, $0.rect) }, uniquingKeysWith: { a, _ in a }) }
@@ -320,10 +319,8 @@ struct LinesContent: LayerContent {
         let point = f.point, fine = f.fine, times = Int(fine), w = f.width, h = f.height, across = w / times, down = h / times
         // The edge of a full line is one pixel soft, of thinner ones less. The map draws at 1 pixel per point and enlarges it up to three times
         // (measured, 26 Dec: a mask any finer than its pixels is only sampled), so a harder edge shows as steps and a softer one makes thin lines pale.
-        // Under the sharp shape it lies a pixel further in, so nothing blurred shows beside that.
-        let under = sharp.map { Double(scale) * Double(1 << $0.step) > 0.99 && $0.rect.contains(rect) } ?? false
-        func edge(_ slope: Double, in shift: Double = 0) -> [UInt8] {
-            (0..<256).map { (i: Int) -> UInt8 in UInt8(255 * Swift.max(0, Swift.min(1, (Double(i) / 255 - Self.cut) * slope + 0.5 - shift))) }
+        func edge(_ slope: Double) -> [UInt8] {
+            (0..<256).map { (i: Int) -> UInt8 in UInt8(255 * Swift.max(0, Swift.min(1, (Double(i) / 255 - Self.cut) * slope + 0.5))) }
         }
         var solid = filled(f)
         // The shadow: 1.2 pt down, 1.3 pt soft, less under the thin lines of a zoomed out map.
@@ -333,7 +330,6 @@ struct LinesContent: LayerContent {
         for i in drop..<(w * h) { shade[i] = spread[i - drop] }
         let larger = Double(device / grid)
         guard larger > 1.5 else {
-            if under { let less = edge(3.75 * point, in: 1); solid = field.map { less[Int($0)] } }
             // Back to the screen's pixels as averages: Core Graphics would pick one of the finer pixels and leave steps (owner, 26 Dec).
             SmallGaps.shrink(&solid, width: w, height: h, by: times)
             SmallGaps.shrink(&shade, width: w, height: h, by: times)
@@ -359,7 +355,7 @@ struct LinesContent: LayerContent {
             return done ? out : nil
         }
         guard let shape = enlarged(&field), let dim = enlarged(&shade) else { return nil }
-        let last = edge(3.75 * point * larger, in: under ? 1 : 0)
+        let last = edge(3.75 * point * larger)
         guard let a = Self.image(shape.map { last[Int($0)] }, to.w, to.h), let b = Self.image(dim, to.w, to.h) else { return nil }
         return (a, b, part)
     }
@@ -410,13 +406,14 @@ struct LinesContent: LayerContent {
     }
 
     /// The same shape as `outline`, as outlines the map itself draws: pictures come at a third of the screen's sharpness, however fine they
-    /// are made (owner, 27 Dec). For the whole loaded area at its own zoom step; in blocks, next to each other on all cores.
-    func traced(_ box: MKMapRect, step: Int) async -> [Contours.Shape] {
+    /// are made (owner, 27 Dec). For one zoom step; in blocks, next to each other on all cores. nil: too much to trace, or stopped.
+    func traced(_ box: MKMapRect, step: Int) async -> [Contours.Shape]? {
         let scale = CGFloat(pow(2, -Double(step))), times = 2, side = 256, pixel = Double(1 / scale) / Double(times)   // a pixel in map points
         let latitude = MKMapPoint(x: box.midX, y: box.midY).coordinate.latitude
         let solid = lines.filter { !$0.line.rough && $0.line.coords.count > 1 && $0.rect.intersects(box) }
         let w = Int((box.width * Double(scale)).rounded()) * times, h = Int((box.height * Double(scale)).rounded()) * times
-        guard !solid.isEmpty, w > 1, h > 1, w * h < 64_000_000 else { return [] }
+        guard w > 1, h > 1, w * h < 64_000_000 else { return nil }
+        guard !solid.isEmpty else { return [] }
         let block = side * times, halo = 12 * times
         var whole = [UInt8](repeating: 0, count: w * h)
         await withTaskGroup(of: (x: Int, y: Int, data: [UInt8]).self) { group in
@@ -442,7 +439,7 @@ struct LinesContent: LayerContent {
                 }
             }
         }
-        guard !Task.isCancelled else { return [] }
+        guard !Task.isCancelled else { return nil }
         let shapes = whole.withUnsafeBufferPointer { Contours.shapes($0, width: w, height: h, cut: 255 * Self.cut, within: 0.03, least: 2) }
         func place(_ r: [Contours.Point]) -> [Contours.Point] { r.map { (box.minX + ($0.x + 0.5) * pixel, box.minY + ($0.y + 0.5) * pixel) } }
         return shapes.map { (place($0.outer), $0.holes.map(place)) }

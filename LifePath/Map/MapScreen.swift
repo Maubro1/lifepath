@@ -37,6 +37,7 @@ struct MapData: Sendable {
     var changed = true              // false: only the area moved, the diary and the options stayed the same
     var rect: MKMapRect { MKMapRect(x: area.box.minX, y: area.box.minY, width: area.box.maxX - area.box.minX, height: area.box.maxY - area.box.minY) }
     var lines: [MapLine] = []
+    var far: (lines: [MapLine], whole: Bool)?   // every line there is, so none pops in when you move away; whole: in full detail
     var heatLines: [(key: String, coords: [(lat: Double, lon: Double)])] = []   // every cached trip in the region, in Heat mode
     var heatPlaces: [(lat: Double, lon: Double, count: Double)] = []   // visits plus hours in the period
     var heatMax = 0.0                                                           // the hottest spot: a place anywhere, or the busiest cell at this zoom
@@ -106,6 +107,8 @@ struct MapOptions: Equatable {
     @ObservationIgnored private var changed = true                    // the diary or the options changed since the last load shown
     @ObservationIgnored private var shownOptions: MapOptions?
     @ObservationIgnored private var settling: Task<Void, Never>?
+    @ObservationIgnored private var far: (lines: [MapLine], whole: Bool, options: MapOptions, at: Date)?
+    @ObservationIgnored private var farTask: Task<Void, Never>?
 
     private struct Query: Sendable {
         var minLat, maxLat, minLon, maxLon: Double
@@ -126,7 +129,7 @@ struct MapOptions: Equatable {
 
     func setActive(_ on: Bool) {
         active = on
-        if on { reload() } else { task?.cancel(); task = nil; loading = false; liveTask?.cancel(); liveTask = nil; settling?.cancel() }
+        if on { reload() } else { task?.cancel(); task = nil; loading = false; liveTask?.cancel(); liveTask = nil; settling?.cancel(); farTask?.cancel(); farTask = nil }
     }
 
     /// New data for the same view: a running load finishes first. Starting over each time kept a new view empty while trips were processed.
@@ -213,6 +216,7 @@ struct MapOptions: Equatable {
             show(out)
             settle()
             if again { reload() } else { follow() }
+            loadFar()
         }
     }
 
@@ -220,6 +224,29 @@ struct MapOptions: Equatable {
         generation += 1
         data = d
         data?.generation = generation
+        data?.far = far.flatMap { $0.options == shownOptions ? ($0.lines, $0.whole) : nil }
+    }
+
+    /// Every line in the period, once per choice of options and at most every five minutes: the newest trip is in the screen's own load.
+    private func loadFar() {
+        guard active, options.mode == .streets, farTask == nil, let r = region, let diary = Recorder.shared.readDiary else { return }
+        if let far, far.options == options, Date().timeIntervalSince(far.at) < 300 { return }
+        let wanted = options, w = MapArea.world
+        var q = query(r)
+        q.area = MapArea(around: MapArea.Box(minX: 0, minY: 0, maxX: w, maxY: w), width: width)
+        q.minLat = -85; q.maxLat = 85; q.minLon = -180; q.maxLon = 180; q.street = false
+        let all = q
+        farTask = Task {
+            let work = Task.detached(priority: .utility) { try MapLoader.load(diary, all) }
+            let found = await withTaskCancellationHandler { try? await work.value } onCancel: { work.cancel() }
+            farTask = nil
+            guard !Task.isCancelled, let found else { return }
+            guard wanted == options else { loadFar(); return }
+            far = (found.lines, found.lines.reduce(0) { $0 + $1.coords.count } < Self.budget * 9 / 10, wanted, Date())
+            guard var d = data, shownOptions == wanted else { return }
+            d.changed = false
+            show(d)
+        }
     }
 
     /// Once the map stands still: the name for the chip, and in Fog the closed pockets around the screen. Those need a fine grid,
