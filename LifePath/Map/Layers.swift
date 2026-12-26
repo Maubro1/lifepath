@@ -133,10 +133,6 @@ extension MKOverlayRenderer {
 func pointsPerMetre(_ lat: Double) -> Double { MKMapPointsPerMeterAtLatitude(lat) }
 
 extension MKOverlayRenderer {
-    /// The screen's own pixels per unit: the map's context tells its size in points and keeps the screen's scale to itself.
-    /// Masks made at one pixel per point were stretched up to three times, which showed as large steps or a blur (owner, 26 Dec).
-    func pixels(_ ctx: CGContext) -> CGFloat { abs(ctx.ctm.a) * contentScaleFactor }
-
     /// An empty bitmap of `rect`, `width` x `height` pixels, drawn on in the renderer's own coordinates.
     func canvas(_ rect: MKMapRect, width w: Int, height h: Int, colour: Bool = false) -> CGContext? {
         guard w > 0, h > 0, w * h < 16_000_000,
@@ -198,7 +194,7 @@ struct FogContent: LayerContent {
     func draw(_ rect: MKMapRect, scale: MKZoomScale, in ctx: CGContext, renderer: MKOverlayRenderer) {
         let near = rect.insetBy(dx: -8 / scale, dy: -8 / scale)   // strokes wider than an item's padding when zoomed out
         let minimum = 2 / scale   // a cleared band never drawn under 2 pt on screen
-        let paper = cgColor(Palette.fog, dark: dark, alpha: Self.opacity), all = renderer.rect(for: near), pixels = renderer.pixels(ctx)
+        let paper = cgColor(Palette.fog, dark: dark, alpha: Self.opacity), all = renderer.rect(for: near), pixels = abs(ctx.ctm.a)
         // How much fog is left, white to black, worked out first and painted in one go.
         guard let left = renderer.canvas(near, width: Int((all.width * pixels).rounded(.up)), height: Int((all.height * pixels).rounded(.up))),
               let data = left.data else { ctx.setFillColor(paper); ctx.fill(renderer.rect(for: rect)); return }
@@ -281,7 +277,7 @@ struct LinesContent: LayerContent {
         for (r, l) in lines where l.rough && r.intersects(near) && l.coords.count > 1 { stroke(l, scale: scale, in: ctx, renderer: renderer) }
         if lines.contains(where: { !$0.line.rough && $0.rect.intersects(near) && $0.line.coords.count > 1 }) {
             let smooth = lines.filter { !$0.line.rough && $0.line.coords.count > 1 }
-            if let shape = outline(lines, near, scale: scale, pixels: renderer.pixels(ctx), renderer: renderer) {
+            if let shape = outline(lines, near, scale: scale, pixels: abs(ctx.ctm.a), renderer: renderer) {
                 if colour == .plain {
                     renderer.paint(near, through: shape, colour: cgColor(Palette.line, dark: dark), in: ctx)
                 } else if let paint = renderer.canvas(near, width: shape.width, height: shape.height, colour: true) {
@@ -307,9 +303,9 @@ struct LinesContent: LayerContent {
     private func outline(_ lines: [(rect: MKMapRect, line: MapLine)], _ rect: MKMapRect, scale: MKZoomScale, pixels device: CGFloat, renderer: MKOverlayRenderer) -> CGImage? {
         let middle = MKMapPoint(x: rect.midX, y: rect.midY).coordinate.latitude
         let metres: Double = 1 / (Double(scale) * pointsPerMetre(middle))
-        // At least three pixels per point: with fewer the blur is only a pixel or two, which left slits between lines half see-through.
-        let real: Double = Double(device) / Double(scale), blur: Double = 1.5 * thin(metres) * real
-        let fine: Double = Swift.max(1, Swift.min(3, (3 / real).rounded(.up))), times = Int(fine)
+        // Zoomed out the blur is only a pixel or two, which left slits between lines half see-through: drawn up to three times finer there.
+        let blur: Double = 1.5 * thin(metres) * Double(device) / Double(scale)
+        let fine: Double = Swift.max(1, Swift.min(3, (4 / blur).rounded(.up))), times = Int(fine)
         let r = renderer.rect(for: rect), across = Int((r.width * device).rounded(.up)), down = Int((r.height * device).rounded(.up))
         let w = across * times, h = down * times
         guard let mask = renderer.canvas(rect, width: w, height: h) else { return nil }
@@ -320,7 +316,9 @@ struct LinesContent: LayerContent {
         guard reach > 0 else { return mask.makeImage() }
         var src = vImage_Buffer(data: data, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: w)
         var soft = [UInt8](repeating: 0, count: w * h)
-        let cut: Double = 0.5 * erf(2.0.squareRoot()), slope: Double = 2.5 * sigma   // half of 3 pt over 1.5 pt of blur; the edge stays one pixel soft
+        let cut: Double = 0.5 * erf(2.0.squareRoot()), slope: Double = 3.75 * Double(device) / Double(scale)   // half of 3 pt over 1.5 pt of blur
+        // The edge of a full line is one pixel soft, of thinner ones less. The map draws at 1 pixel per point and enlarges it up to three times
+        // (measured, 26 Dec: a mask any finer than its pixels is only sampled), so a harder edge shows as steps and a softer one makes thin lines pale.
         let table = (0..<256).map { (i: Int) -> UInt8 in
             let v: Double = (Double(i) / 255 - cut) * slope + 0.5
             return UInt8(255 * Swift.max(0, Swift.min(1, v)))
