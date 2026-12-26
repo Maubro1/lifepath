@@ -48,9 +48,9 @@ enum DemoData {
             Area(id: id, level: level, name: name, rings: [[at(s, w), at(s, e), at(n, e), at(n, w), at(s, w)]], holes: [])
         }
         try diary.saveAreas([square(1, 8, "Utrecht", -600, -3200, 1500, 4200), square(2, 10, "Science Park", -100, -100, 1300, 650),
-                             square(3, 10, "Rijnsweerd", -100, 650, 1300, 1300)], tile: Tile(lat: origin.lat, lon: origin.lon))
+                             square(3, 10, "Rijnsweerd", -100, 650, 1300, 1300), square(4, 8, "Zeist", -600, 4200, 1500, 9000), square(5, 8, "Houten", -6000, -3200, -600, 4200), square(6, 8, "De Bilt", 1500, -3200, 6000, 4200)], tile: Tile(lat: origin.lat, lon: origin.lon))
         try diary.saveProgress([AreaProgress(areaId: 1, covered: 8, total: 18), AreaProgress(areaId: 2, covered: 7, total: 11),
-                                AreaProgress(areaId: 3, covered: 1, total: 7)], covered: Dictionary(uniqueKeysWithValues: walked.map {
+                                AreaProgress(areaId: 3, covered: 1, total: 7), AreaProgress(areaId: 4, covered: 1, total: 90), AreaProgress(areaId: 5, covered: 20, total: 400), AreaProgress(areaId: 6, covered: 1, total: 900)], covered: Dictionary(uniqueKeysWithValues: walked.map {
                                     (String($0.id), today.addingTimeInterval(9 * 3600)) }), bike: false)
 
         // Seven days: a morning walk along the walked streets, stays at home and at work, some days a train ride, then an afternoon
