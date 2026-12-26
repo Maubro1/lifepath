@@ -5,9 +5,13 @@ on:
     branches: ["**"]
     tags: ["v*"]
 
+# A tag ending in -mac15 builds on GitHub's older Macs, which have their own queue: for when no macos-26 one is free.
+env:
+  DEVELOPER_DIR: ${{ endsWith(github.ref_name, '-mac15') && '/Applications/Xcode_26.3.app/Contents/Developer' || '/Applications/Xcode.app/Contents/Developer' }}
+
 jobs:
   test:
-    runs-on: macos-26
+    runs-on: ${{ endsWith(github.ref_name, '-mac15') && 'macos-15' || 'macos-26' }}
     steps:
       - uses: actions/checkout@v4
       - name: Assert Xcode version
@@ -30,7 +34,7 @@ jobs:
 
   build:
     needs: test
-    runs-on: macos-26
+    runs-on: ${{ endsWith(github.ref_name, '-mac15') && 'macos-15' || 'macos-26' }}
     permissions:
       contents: write
     steps:
@@ -79,7 +83,7 @@ jobs:
   screens:
     needs: test
     if: contains(github.event.head_commit.message, '[screens]')
-    runs-on: macos-26
+    runs-on: ${{ endsWith(github.ref_name, '-mac15') && 'macos-15' || 'macos-26' }}
     permissions:
       contents: write
     steps:
