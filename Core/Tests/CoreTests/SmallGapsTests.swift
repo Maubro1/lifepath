@@ -23,4 +23,17 @@ final class SmallGapsTests: XCTestCase {
         let slanted = run { x, y in UInt8(max(0, min(255, (6 - abs(Double(x) - 0.4 * Double(y) - 20)) * 200 + 128))) }
         XCTAssertEqual(slanted.before, slanted.after)
     }
+
+    /// Shrinking averages: a slanted edge keeps in-between shades instead of steps, and full and empty stay so.
+    func testShrinkingKeepsEdgesSoft() {
+        let w = 60, h = 60
+        var m = (0..<w * h).map { i -> UInt8 in Double(i % w) < 20 + 0.3 * Double(i / w) ? 255 : 0 }
+        m.withUnsafeMutableBufferPointer { SmallGaps.shrink($0.baseAddress!, width: w, height: h, by: 3) }
+        for y in 0..<20 {
+            let row = (0..<20).map { Double(m[y * 20 + $0]) }, edge = (20 + 0.3 * (3 * Double(y) + 1)) / 3
+            XCTAssertEqual(row.reduce(0, +) / 255, edge, accuracy: 0.2)
+            XCTAssertEqual(row[2], 255); XCTAssertEqual(row[17], 0)
+        }
+        XCTAssertGreaterThan(Set(m[0..<400]).count, 4)
+    }
 }

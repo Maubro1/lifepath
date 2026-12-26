@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-26 (update this line and the sections below whenever the handoff is refreshed).
 
-## Open after v0.9.40
+## Open after v0.9.41
 
 - **Map of the Netherlands: publish it once.** The app downloads from the release `maps`, which does not exist until the Maps workflow has run from `main` (Actions > Maps > Run workflow, by the owner; no `gh` here).
 - To check on the phone: panning, a fast fling, a pinch out to Europe, switching period or mode; heat glows of places. Fog pockets still appear only once the map stops.
@@ -23,6 +23,7 @@ Last updated: 2026-12-26 (update this line and the sections below whenever the h
 | v0.1.0-preview.1 / .2 | Stage 1: the recorder. IMM Kalman filter with Doppler, motion engine (moving/settling/still, wander backoff, fidget-proof wakes, tunnels, indoor fallback), deep-sleep automatic mix (thermal fair only counts off the charger), diary, status box, health report, onboarding, SideStore reminder. |
 | v0.2.0-preview.1 | Stage 2a: map tab (lines by date or speed, time filters, satellite, heat map, rest dots, locate-me), offline RTS trip smoothing (open or charging only). |
 | v0.2.1-preview.1 | Life-long map: per-trip level-of-detail line cache; every trip shown at every zoom; chunked reads instead of any cap; heat and rest dots from all points. |
+| v0.9.41-preview.1-intel | **Soft edges:** lines and fog are worked out as one grey mask per tile and painted through it once. Painting every trip through the soft edge added up to hard steps in busy streets, and the finer mask used when zoomed out is now averaged down (`SmallGaps.shrink`) instead of sampled. Also for lines coloured by date or speed. |
 | v0.9.40-preview.5-intel (previews 1 to 4 got no Mac at GitHub; a tag ending in `-intel` uses the Intel Macs, which have their own queue) | All of v0.9.39 (never released: GitHub had no Mac free). **Slip roads:** where GPS was poor, a car or bus follows a road up to 1.6 times the straight line (was 1.45); matcher version 8 redoes the old trips once. |
 | v0.9.39-preview.1 | **Smoother map:** `MapArea` loads about one long screen side beyond the view on a fixed grid, starts the next load while the map moves and redraws only what changed. **Heat:** a place counts 1 per visit plus 1 per hour in the chosen period; the hottest spot sets the scale (`HeatRamp.level`, slower rise, one pass keeps a fixed faint trace); places are soft glows of one size. |
 | v0.9.38-preview.1 | **Downloadable map of the Netherlands**, lines that follow the streets past poor fixes and leave out impossible jumps, trains on their rails from station to station, small gaps filled, one orange in light and dark; points closer together on foot and bike between many streets; notification when recording stopped; clearer Settings and day page; switch for thicker lines, choice of map labels. |

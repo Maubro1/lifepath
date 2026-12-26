@@ -28,6 +28,19 @@ public enum SmallGaps {
         holes(mask, w, h, most: Int(4.5 * min(10, radius)))
     }
 
+    /// Shrinks a mask `times` in both directions, in place: every new pixel is the average of the old ones it covers, so edges stay soft.
+    public static func shrink(_ mask: UnsafeMutablePointer<UInt8>, width w: Int, height h: Int, by times: Int) {
+        guard times > 1 else { return }
+        let across = w / times, all = times * times
+        for y in 0..<(h / times) {
+            for x in 0..<across {
+                var sum = all / 2
+                for row in 0..<times { for i in 0..<times { sum += Int(mask[(y * times + row) * w + x * times + i]) } }
+                mask[y * across + x] = UInt8(sum / all)   // never past what is still to be read
+            }
+        }
+    }
+
     /// Fills holes at most `most` pixels wide and high. Each is found from the first pixel of its top row, which has line above and to the left.
     private static func holes(_ mask: UnsafeMutablePointer<UInt8>, _ w: Int, _ h: Int, most: Int) {
         for y in 1..<(h - 1) {

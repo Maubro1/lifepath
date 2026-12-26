@@ -132,6 +132,33 @@ extension MKOverlayRenderer {
 /// Map points per metre at a latitude (Web Mercator).
 func pointsPerMetre(_ lat: Double) -> Double { MKMapPointsPerMeterAtLatitude(lat) }
 
+extension MKOverlayRenderer {
+    /// An empty bitmap of `rect`, `width` x `height` pixels, drawn on in the renderer's own coordinates.
+    func canvas(_ rect: MKMapRect, width w: Int, height h: Int, colour: Bool = false) -> CGContext? {
+        guard w > 0, h > 0, w * h < 16_000_000,
+              let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: colour ? w * 4 : w,
+                                space: colour ? CGColorSpaceCreateDeviceRGB() : CGColorSpaceCreateDeviceGray(),
+                                bitmapInfo: colour ? CGImageAlphaInfo.premultipliedLast.rawValue : CGImageAlphaInfo.none.rawValue) else { return nil }
+        let r = self.rect(for: rect)
+        c.clear(CGRect(x: 0, y: 0, width: w, height: h))   // a new bitmap's memory is not guaranteed empty
+        c.translateBy(x: 0, y: CGFloat(h)); c.scaleBy(x: CGFloat(w) / r.width, y: -CGFloat(h) / r.height); c.translateBy(x: -r.minX, y: -r.minY)
+        c.setLineCap(.round); c.setLineJoin(.round)
+        return c
+    }
+
+    /// Paints `rect` once through a grey mask (white paints fully), with one colour or an image. Once, because what is painted twice
+    /// through a soft edge makes that edge harder: with many trips in one street it turned into steps (owner, 26 Dec).
+    func paint(_ rect: MKMapRect, through mask: CGImage, colour: CGColor? = nil, image: CGImage? = nil, in ctx: CGContext) {
+        let r = self.rect(for: rect)
+        ctx.saveGState()
+        ctx.concatenate(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 2 * r.midY))   // images draw upwards, the map runs down
+        ctx.clip(to: r, mask: mask)
+        if let colour { ctx.setFillColor(colour); ctx.fill(r) }
+        if let image { ctx.draw(image, in: r) }
+        ctx.restoreGState()
+    }
+}
+
 // MARK: - fog
 
 /// The paper over the map, cleared along trips and at places.
@@ -165,31 +192,39 @@ struct FogContent: LayerContent {
     }
 
     func draw(_ rect: MKMapRect, scale: MKZoomScale, in ctx: CGContext, renderer: MKOverlayRenderer) {
-        ctx.setFillColor(cgColor(Palette.fog, dark: dark, alpha: Self.opacity))
-        ctx.fill(renderer.rect(for: rect))
-        ctx.setLineCap(.round); ctx.setLineJoin(.round)
         let near = rect.insetBy(dx: -8 / scale, dy: -8 / scale)   // strokes wider than an item's padding when zoomed out
         let minimum = 2 / scale   // a cleared band never drawn under 2 pt on screen
+        let paper = cgColor(Palette.fog, dark: dark, alpha: Self.opacity), all = renderer.rect(for: near), pixels = abs(ctx.ctm.a)
+        // How much fog is left, white to black, worked out first and painted in one go.
+        guard let left = renderer.canvas(near, width: Int((all.width * pixels).rounded(.up)), height: Int((all.height * pixels).rounded(.up))),
+              let data = left.data else { ctx.setFillColor(paper); ctx.fill(renderer.rect(for: rect)); return }
+        left.setFillColor(gray: 1, alpha: 1); left.fill(all)
         // Soft edge first (half cleared, wider), then the band itself fully cleared.
-        for (blend, extra, alpha) in [(CGBlendMode.destinationOut, Self.feather, 0.5), (.clear, 0, 1)] {
-            ctx.setBlendMode(blend)
-            ctx.setStrokeColor(UIColor(white: 0, alpha: alpha).cgColor); ctx.setFillColor(UIColor(white: 0, alpha: alpha).cgColor)
+        for (extra, grey) in [(Self.feather, 0.5), (0, 0)] as [(Double, CGFloat)] {
+            left.setStrokeColor(gray: grey, alpha: 1); left.setFillColor(gray: grey, alpha: 1)
             for i in grid.items(in: near) where strokes[i].rect.intersects(near) {
                 let s = strokes[i]
                 let w = max(2 * (s.stroke.halfWidth + extra) * pointsPerMetre(s.stroke.coords[0].lat), minimum)
                 if points[i].count == 1 {
                     let c = renderer.point(for: points[i][0])
-                    ctx.fillEllipse(in: CGRect(x: c.x - w / 2, y: c.y - w / 2, width: w, height: w))
+                    left.fillEllipse(in: CGRect(x: c.x - w / 2, y: c.y - w / 2, width: w, height: w))
                 } else {
-                    ctx.setLineWidth(w); ctx.addPath(renderer.path(points[i])); ctx.strokePath()
+                    left.setLineWidth(w); left.addPath(renderer.path(points[i])); left.strokePath()
                 }
             }
         }
-        ctx.setBlendMode(.clear)   // closed pockets between nearby trips, cleared whole
-        for f in fills where f.rect.intersects(near) {
-            for r in f.rects where r.intersects(near) { ctx.fill(renderer.rect(for: r)) }
+        for f in fills where f.rect.intersects(near) {   // closed pockets between nearby trips, cleared whole
+            for r in f.rects where r.intersects(near) { left.fill(renderer.rect(for: r)) }
         }
-        ctx.setBlendMode(.normal)
+        // Many trips over each other leave stepped edges: softened by one pixel.
+        var src = vImage_Buffer(data: data, height: vImagePixelCount(left.height), width: vImagePixelCount(left.width), rowBytes: left.bytesPerRow)
+        var soft = [UInt8](repeating: 0, count: left.width * left.height)
+        soft.withUnsafeMutableBytes { t in
+            var dst = vImage_Buffer(data: t.baseAddress, height: src.height, width: src.width, rowBytes: left.width)
+            _ = vImageTentConvolve_Planar8(&src, &dst, nil, 0, 0, 3, 3, 0, vImage_Flags(kvImageEdgeExtend))
+            _ = vImageCopyBuffer(&dst, &src, 1, vImage_Flags(kvImageNoFlags))
+        }
+        if let mask = left.makeImage() { renderer.paint(near, through: mask, colour: paper, in: ctx) }
     }
 }
 
@@ -241,19 +276,19 @@ struct LinesContent: LayerContent {
         }
         for (r, l) in lines where l.rough && r.intersects(near) && l.coords.count > 1 { stroke(l, scale: scale, in: ctx, renderer: renderer) }
         if lines.contains(where: { !$0.line.rough && $0.rect.intersects(near) && $0.line.coords.count > 1 }) {
-            // The colours fill the smoothed outline, a little wider so they reach all of it.
-            let flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 2 * renderer.rect(for: near).midY)   // images draw upwards, the map runs down
-            ctx.saveGState()
-            ctx.interpolationQuality = .high
+            let smooth = lines.filter { !$0.line.rough && $0.line.coords.count > 1 }
             if let shape = outline(lines, near, scale: scale, pixels: abs(ctx.ctm.a), renderer: renderer) {
-                ctx.concatenate(flip); ctx.clip(to: renderer.rect(for: near), mask: shape); ctx.concatenate(flip)
+                if colour == .plain {
+                    renderer.paint(near, through: shape, colour: cgColor(Palette.line, dark: dark), in: ctx)
+                } else if let paint = renderer.canvas(near, width: shape.width, height: shape.height, colour: true) {
+                    // The colours a little wider than the outline so they reach all of it: 7 reaches the middle of a filled hole;
+                    // then drawn again just over their own line, so none covers its neighbour.
+                    for extra in [7.0, 3.0] { for (_, l) in smooth { stroke(l, scale: scale, extra: extra, in: paint, renderer: renderer) } }
+                    renderer.paint(near, through: shape, image: paint.makeImage(), in: ctx)
+                }
+            } else {
+                for (_, l) in smooth { stroke(l, scale: scale, in: ctx, renderer: renderer) }
             }
-            // 7 reaches the middle of a filled hole; more colours are then drawn again just over their own line, so none covers its neighbour.
-            let extras: [Double] = colour == .plain ? [7] : [7, 3]
-            for extra in extras {
-                for (r, l) in lines where !l.rough && r.intersects(near) && l.coords.count > 1 { stroke(l, scale: scale, extra: extra, in: ctx, renderer: renderer) }
-            }
-            ctx.restoreGState()
         }
         if shadowed { ctx.endTransparencyLayer() }
         ctx.setLineDash(phase: 0, lengths: [])
@@ -270,15 +305,10 @@ struct LinesContent: LayerContent {
         let metres: Double = 1 / (Double(scale) * pointsPerMetre(middle))
         // Zoomed out the blur is only a pixel or two, which left slits between lines half see-through: drawn up to three times finer there.
         let blur: Double = 1.5 * thin(metres) * Double(device) / Double(scale)
-        let fine: Double = Swift.max(1, Swift.min(3, (4 / blur).rounded(.up)))
-        let pixels: CGFloat = device * CGFloat(fine)
-        let r = renderer.rect(for: rect), w = Int((r.width * pixels).rounded(.up)), h = Int((r.height * pixels).rounded(.up))
-        guard w > 0, h > 0, w * h < 16_000_000,
-              let mask = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
-                                   bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
-        mask.clear(CGRect(x: 0, y: 0, width: w, height: h))
-        mask.translateBy(x: 0, y: CGFloat(h)); mask.scaleBy(x: CGFloat(w) / r.width, y: -CGFloat(h) / r.height); mask.translateBy(x: -r.minX, y: -r.minY)
-        mask.setLineCap(.round); mask.setLineJoin(.round)
+        let fine: Double = Swift.max(1, Swift.min(3, (4 / blur).rounded(.up))), times = Int(fine)
+        let r = renderer.rect(for: rect), across = Int((r.width * device).rounded(.up)), down = Int((r.height * device).rounded(.up))
+        let w = across * times, h = down * times
+        guard let mask = renderer.canvas(rect, width: w, height: h) else { return nil }
         for (box, l) in lines where !l.rough && box.intersects(rect) && l.coords.count > 1 { stroke(l, scale: scale, white: true, in: mask, renderer: renderer) }
         guard let data = mask.data else { return nil }
         let sigma: Double = blur * fine   // pixels
@@ -300,7 +330,12 @@ struct LinesContent: LayerContent {
         // the two sides of a street, or walks up and down it.
         let out: Double = Swift.max(0, Swift.min(1, (metres - 2) / 3))
         SmallGaps.fill(data.assumingMemoryBound(to: UInt8.self), width: w, height: h, radius: sigma * out)
-        return mask.makeImage()
+        // Back to the screen's pixels as averages: Core Graphics would pick one of the finer pixels and leave steps (owner, 26 Dec).
+        SmallGaps.shrink(data.assumingMemoryBound(to: UInt8.self), width: w, height: h, by: times)
+        return withExtendedLifetime(mask) {   // it owns the memory of `data`
+            CGContext(data: data, width: across, height: down, bitsPerComponent: 8, bytesPerRow: across, space: CGColorSpaceCreateDeviceGray(),
+                      bitmapInfo: CGImageAlphaInfo.none.rawValue)?.makeImage()
+        }
     }
 
     private func stroke(_ l: MapLine, scale: MKZoomScale, extra: Double = 0, white: Bool = false, in ctx: CGContext, renderer: MKOverlayRenderer) {
