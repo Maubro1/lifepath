@@ -1,0 +1,254 @@
+import Core
+import Diary
+import MapKit
+
+/// A name LifePath puts on the map itself, above your lines (owner, 26 Dec: Apple's coloured labels lie under them and shout).
+struct MapName: Sendable {
+    enum Kind: Sendable { case area, street, sight }
+    var id: String
+    var text: String
+    var kind: Kind
+    var x, y: Double       // map points: the middle of a street or area name, the dot of a sight
+    var angle: Double      // radians clockwise from east, on a map with north up; streets only
+    var left: Bool         // a sight's name stands left of its dot
+}
+
+/// What the screen shows, also when the map is turned.
+struct NameView: Sendable {
+    var x, y: Double       // map points of the middle
+    var scale: Double      // map points in a screen point
+    var heading: Double    // radians
+    var width, height: Double
+
+    /// Screen points from the middle.
+    func screen(_ px: Double, _ py: Double) -> MapNames.Point {
+        let dx = (px - x) / scale, dy = (py - y) / scale
+        return (dx * cos(heading) + dy * sin(heading), dy * cos(heading) - dx * sin(heading))
+    }
+    func map(_ s: MapNames.Point) -> (x: Double, y: Double) {
+        (x + (s.x * cos(heading) - s.y * sin(heading)) * scale, y + (s.x * sin(heading) + s.y * cos(heading)) * scale)
+    }
+    var metresPerPoint: Double { scale / pointsPerMetre(MKMapPoint(x: x, y: y).coordinate.latitude) }
+    var reach: Double { max(width, height) }   // names are ready this far from the middle: half a screen past the edge and more
+}
+
+struct Sight: Sendable {
+    var name: String, x, y: Double
+    var rank: Int          // 0: a station, 1: what people come to see, 2: the rest
+}
+
+/// Finds the names for what the map shows and where they fit, off the main thread.
+@MainActor final class MapNamer {
+    private struct Asked: Equatable { var labels: MapLabels, satellite: Bool, pins: Int }
+
+    var show: ([MapName], Bool) -> Void = { _, _ in }   // the names, and whether Apple's own are needed on a satellite photo
+    private var view: NameView?
+    private var asked: Asked?
+    private var pins: [Place] = []
+    private var done: (view: NameView, asked: Asked)?
+    private var names: [MapName] = []
+    private var task: Task<Void, Never>?
+    private var again = false
+    private let source = NameSource()
+    private var sights: [String: Sight] = [:]
+    private var searched = Set<String>()
+    private var search: Task<Void, Never>?
+
+    /// Called for every step of a moving map: works only when names could run out or into each other.
+    func update(_ v: NameView, labels: MapLabels, satellite: Bool, places: [Place], still: Bool) {
+        var h = Hasher()
+        for p in places { h.combine(p.id); h.combine(p.name); h.combine(p.pin?.lat); h.combine(p.pin?.lon) }
+        view = v; asked = Asked(labels: labels, satellite: satellite, pins: h.finalize()); pins = places
+        if let d = done, d.asked == asked {
+            let zoom = v.scale / d.view.scale, moved = hypot(v.x - d.view.x, v.y - d.view.y) / d.view.scale
+            let turned = abs(remainder(v.heading - d.view.heading, 2 * .pi))
+            let fine = moved < d.view.reach * 0.25 && (still ? abs(zoom - 1) < 0.02 && turned < 0.02 : zoom > 0.7 && zoom < 1.25)
+            if fine { if still { look() }; return }
+        }
+        start()
+        if still { look() }
+    }
+
+    private func start() {
+        guard task == nil else { again = true; return }
+        guard let v = view, let a = asked, let diary = Recorder.shared.readDiary else { return }
+        let old = names, known = Array(sights.values), pins = pins, source = source
+        task = Task {
+            let found = await source.names(v, labels: a.labels, satellite: a.satellite, sights: known, pins: pins, old: old, diary: diary)
+            names = found.names; done = (v, a); task = nil
+            show(found.names, found.apple)
+            if again { again = false; start() }
+        }
+    }
+
+    /// Sights come from Apple, a square of the map at a time, each asked for once; one question at once, as it allows about 50 a minute.
+    private func look() {
+        guard search == nil, let v = view, let a = asked, a.labels != .few, v.metresPerPoint <= NameSource.sightsUpTo else { return }
+        let side = pow(2, (log2(v.scale)).rounded(.up) + 10), half = v.reach / 2 * v.scale
+        var cells: [(key: String, rect: MKMapRect, far: Double)] = []
+        for i in Int((v.x - half) / side)...Int((v.x + half) / side) {
+            for j in Int((v.y - half) / side)...Int((v.y + half) / side) {
+                let r = MKMapRect(x: Double(i) * side, y: Double(j) * side, width: side, height: side), key = "\(side) \(i) \(j)"
+                if !searched.contains(key) { cells.append((key, r, hypot(r.midX - v.x, r.midY - v.y))) }
+            }
+        }
+        guard let next = cells.min(by: { $0.far < $1.far }) else { return }
+        search = Task {
+            let request = MKLocalPointsOfInterestRequest(coordinateRegion: MKCoordinateRegion(next.rect))
+            request.pointOfInterestFilter = MKPointOfInterestFilter(including: Array(Self.ranks.keys))
+            var ok = false
+            do {
+                for item in try await MKLocalSearch(request: request).start().mapItems {
+                    guard let name = item.name, let c = item.pointOfInterestCategory, let rank = Self.ranks[c] else { continue }
+                    let p = MKMapPoint(item.location.coordinate)
+                    sights["\(name) \(Int(p.x / 64)) \(Int(p.y / 64))"] = Sight(name: name, x: p.x, y: p.y, rank: rank)
+                }
+                ok = true
+            } catch let e as MKError where e.code == .placemarkNotFound {
+                ok = true   // nothing there
+            } catch {}      // offline or too many questions: asked again when the map next stops
+            search = nil
+            guard ok else { return }
+            searched.insert(next.key)
+            done = nil; start(); look()
+        }
+    }
+
+    private static let ranks: [MKPointOfInterestCategory: Int] = [
+        .publicTransport: 0, .airport: 0, .castle: 1, .fortress: 1, .landmark: 1, .nationalMonument: 1, .museum: 1, .theater: 1, .stadium: 1, .zoo: 1, .amusementPark: 1,
+        .aquarium: 1, .nationalPark: 1, .musicVenue: 1, .park: 2, .beach: 2, .marina: 2, .university: 2, .library: 2, .hospital: 2,
+    ]
+}
+
+/// Reads names from the downloaded map and the diary, and keeps the streets of the last tiles.
+actor NameSource {
+    static let sightsUpTo = 9.0, cityUpTo = 40.0   // metres in a screen point
+    private struct Street: Sendable { var id: Int64, name: String, first, last: Int64, line: [(x: Double, y: Double)] }
+    private struct Part { var streets: [Street], stations: [(x: Double, y: Double)] }
+    private var parts: [Tile: Part] = [:]
+    private var files: [MapFile]?, looked = Date.distantPast
+
+    func names(_ v: NameView, labels: MapLabels, satellite: Bool, sights: [Sight], pins: [Place], old: [MapName], diary: Diary) -> (names: [MapName], apple: Bool) {
+        if files == nil || Date().timeIntervalSince(looked) > 60 { files = MapStore.files(); looked = Date() }   // a map can come or go
+        let metres = v.metresPerPoint, half = v.reach * v.scale
+        let a = MKMapPoint(x: v.x - half, y: v.y + half).coordinate, b = MKMapPoint(x: v.x + half, y: v.y - half).coordinate
+        let streetsUpTo = labels == .few ? 0 : labels == .some ? 4.0 : 6.0
+        var streets: [Int64: Street] = [:], stations: [(x: Double, y: Double)] = [], known = false
+        if metres <= max(streetsUpTo, NameSource.sightsUpTo) {
+            let low = Tile(lat: a.latitude, lon: a.longitude), high = Tile(lat: b.latitude, lon: b.longitude)
+            if parts.count > 150 { parts = parts.filter { (low.x...high.x).contains($0.key.x) && (low.y...high.y).contains($0.key.y) } }
+            for x in low.x...high.x {
+                for y in low.y...high.y {
+                    guard let p = part(Tile(x: x, y: y), diary) else { continue }
+                    if metres <= streetsUpTo { for s in p.streets { streets[s.id] = s } }
+                    stations += p.stations
+                }
+            }
+        }
+        var areas: [Int64: AreaName] = [:]
+        if satellite, metres <= NameSource.cityUpTo {
+            for f in files ?? [] { for n in (try? f.areaNames(minLat: a.latitude, maxLat: b.latitude, minLon: a.longitude, maxLon: b.longitude)) ?? [] { areas[n.id] = n } }
+            for n in (try? diary.areaNames(minLat: a.latitude, maxLat: b.latitude, minLon: a.longitude, maxLon: b.longitude)) ?? [] { areas[n.id] = n }
+            let c = MKMapPoint(x: v.x, y: v.y).coordinate
+            known = areas.values.contains { $0.minLat <= c.latitude && $0.maxLat >= c.latitude && $0.minLon <= c.longitude && $0.maxLon >= c.longitude }
+        }
+        // Far out, and where no streets of ours are stored: Apple's own names, or a photo would have none.
+        let apple = satellite && !known
+
+        var wanted: [MapName] = [], boxes: [MapNames.Name] = []
+        func add(_ n: MapName, _ size: CGSize, gap: Double, spots: [MapNames.Spot], again: Double = .infinity) {
+            guard !spots.isEmpty else { return }
+            wanted.append(n); boxes.append(MapNames.Name(width: size.width, height: size.height, gap: gap, spots: spots, again: again))
+        }
+        let near = { (p: MapNames.Point) in abs(p.x) < v.reach && abs(p.y) < v.reach }
+
+        if metres <= NameSource.sightsUpTo, labels != .few {
+            // Of all the stops Apple knows only the one at each railway station.
+            var stops: [Int: Double] = [:]
+            for s in stations {
+                let best = sights.indices.filter { sights[$0].rank == 0 }.map { ($0, hypot(sights[$0].x - s.x, sights[$0].y - s.y)) }.min { $0.1 < $1.1 }
+                if let best, best.1 < 250 * v.scale / metres { stops[best.0] = min(best.1, stops[best.0] ?? .infinity) }
+            }
+            let shown = sights.indices.filter { sights[$0].rank == 0 ? stops[$0] != nil : sights[$0].rank == 1 || labels == .all }
+            for s in shown.map({ sights[$0] }).sorted(by: { ($0.rank, $0.name.count, $0.name) < ($1.rank, $1.name.count, $1.name) }) {
+                let p = v.screen(s.x, s.y)
+                guard near(p) else { continue }
+                let size = NameLook.size(s.name, .sight), side = size.width / 2 - NameLook.dot
+                add(MapName(id: "p\(s.name)\(Int(s.x / 64))", text: s.name, kind: .sight, x: s.x, y: s.y, angle: 0, left: false), size, gap: labels == .all ? 5 : 14,
+                    spots: [.init(x: p.x + side, y: p.y), .init(x: p.x - side, y: p.y, variant: 1)])
+            }
+        }
+        if !apple {
+            let sized = areas.values.map { n -> (n: AreaName, x: Double, y: Double, across: Double) in
+                let p = MKMapPoint(CLLocationCoordinate2D(latitude: (n.minLat + n.maxLat) / 2, longitude: (n.minLon + n.maxLon) / 2))
+                return (n, p.x, p.y, (n.maxLon - n.minLon) * 111_320 * cos(n.minLat * .pi / 180) / metres)
+            }
+            // Those that fill a fair part of the screen; a city once its neighbourhoods get too small to name.
+            for z in sized.filter({ $0.n.level == 8 ? metres > 9 : $0.across < v.width * 2 }).sorted(by: { ($0.across, $0.n.id) > ($1.across, $1.n.id) }) {
+                let p = v.screen(z.x, z.y), size = NameLook.size(z.n.name, .area)
+                guard near(p), size.width < z.across * 1.2 else { continue }
+                add(MapName(id: "a\(z.n.id)", text: z.n.name, kind: .area, x: z.x, y: z.y, angle: 0, left: false), size, gap: 10,
+                    spots: [(0, 0), (0, -24), (0, 24), (-40, 0), (40, 0), (0, -48), (0, 48)].map { .init(x: p.x + $0.0, y: p.y + $0.1) })
+            }
+            if satellite {
+                let before = Dictionary(grouping: old.filter { $0.kind == .street }, by: \.text)
+                var lines: [(name: String, line: [MapNames.Point], length: Double)] = []
+                for (name, all) in Dictionary(grouping: streets.values, by: \.name) {
+                    for l in MapNames.joined(all.sorted { $0.id < $1.id }.map { ($0.first, $0.last, $0.line.map { v.screen($0.x, $0.y) }) }) where l.contains(where: near) {
+                        lines.append((name, l, zip(l, l.dropFirst()).reduce(0) { $0 + hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y) }))
+                    }
+                }
+                for l in lines.sorted(by: { ($0.length, $0.name) > ($1.length, $1.name) }) {   // long streets are the ones you steer by
+                    if Task.isCancelled { break }
+                    let size = NameLook.size(l.name, .street)
+                    guard l.length >= size.width * (labels == .all ? 1 : 1.5) else { continue }
+                    let kept = (before[l.name] ?? []).map { v.screen($0.x, $0.y) }
+                    add(MapName(id: "s\(l.name)", text: l.name, kind: .street, x: 0, y: 0, angle: 0, left: false), size, gap: labels == .all ? 5 : 14,
+                        spots: MapNames.along(l.line, width: size.width, kept: kept).filter { near(($0.x, $0.y)) }, again: 450)
+                }
+            }
+        }
+        // Your own places come first: theirs is the only name there.
+        let taken = pins.compactMap { p -> MapNames.Name? in
+            guard let pin = p.pin else { return nil }
+            let m = MKMapPoint(CLLocationCoordinate2D(latitude: pin.lat, longitude: pin.lon)), s = v.screen(m.x, m.y)
+            return MapNames.Name(width: max(16, Double(p.name?.count ?? 0) * 6.5), height: 32, gap: 0, spots: [.init(x: s.x, y: s.y + 9)])
+        }
+        let out = MapNames.placed(boxes, taken: taken).map { r -> MapName in
+            var n = wanted[r.name]
+            switch n.kind {
+            case .sight: n.left = r.spot.variant == 1
+            case .area, .street:
+                let m = v.map((r.spot.x, r.spot.y))
+                n.x = m.x; n.y = m.y
+                n.angle = r.spot.angle + v.heading
+            }
+            return n
+        }
+        return (out, apple)
+    }
+
+    /// The named streets and railway stations of a tile; nil when it is not stored on this phone.
+    private func part(_ t: Tile, _ diary: Diary) -> Part? {
+        if let p = parts[t] { return p }
+        let b = t.bounds
+        var ways: [Way] = [], stops: [Stop] = []
+        if (try? diary.hasTile(t, version: OSM.version)) == true, let w = try? diary.ways(minLat: b.minLat, maxLat: b.maxLat, minLon: b.minLon, maxLon: b.maxLon) {
+            ways = w
+            stops = (try? diary.stops(minLat: b.minLat, maxLat: b.maxLat, minLon: b.minLon, maxLon: b.maxLon)) ?? []
+        } else {
+            var found = false
+            for f in files ?? [] { if let p = try? f.tile(t) { ways = p.ways; stops = p.stops; found = true; break } }
+            guard found else { return nil }
+        }
+        func point(_ c: (lat: Double, lon: Double)) -> (x: Double, y: Double) {
+            let p = MKMapPoint(CLLocationCoordinate2D(latitude: c.lat, longitude: c.lon)); return (p.x, p.y)
+        }
+        let p = Part(streets: ways.compactMap { w in
+            guard [.road, .foot, .cycle].contains(w.kind), let name = w.name, !name.isEmpty, let first = w.nodes.first, let last = w.nodes.last, w.coords.count > 1 else { return nil }
+            return Street(id: w.id, name: name, first: first, last: last, line: w.coords.map { point(($0.lat, $0.lon)) })
+        }, stations: stops.filter { $0.kind == .rail }.map { point(($0.lat, $0.lon)) })
+        parts[t] = p
+        return p
+    }
+}

@@ -705,6 +705,7 @@ final class DiaryTests: XCTestCase {
         try diary.saveAreas([a], tile: tile)
         XCTAssertTrue(try diary.tilesWithoutAreas().isEmpty)
         XCTAssertEqual(try diary.areas(minLat: 52.04, maxLat: 52.06, minLon: 5.04, maxLon: 5.06), [a])
+        XCTAssertEqual(try diary.areaNames(minLat: 52.04, maxLat: 52.06, minLon: 5.04, maxLon: 5.06).map(\.maxLat), [a.bounds.maxLat])
         XCTAssertTrue(try diary.areas(minLat: 53, maxLat: 54, minLon: 5, maxLon: 6).isEmpty)
         XCTAssertEqual(try diary.storedAreaIds([10, 11]), [10])
     }

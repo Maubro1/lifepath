@@ -1,0 +1,142 @@
+import Foundation
+
+/// Where LifePath's own names go on the map: never over each other, streets along their street. In screen points, y down.
+public enum MapNames {
+    public typealias Point = (x: Double, y: Double)
+
+    public struct Spot: Sendable, Equatable {
+        public var x, y: Double          // the middle of the name
+        public var angle: Double         // radians, clockwise on screen, never upside down
+        public var variant: Int          // which way round the name is drawn there, up to the caller
+        public init(x: Double, y: Double, angle: Double = 0, variant: Int = 0) { self.x = x; self.y = y; self.angle = angle; self.variant = variant }
+    }
+
+    public struct Name: Sendable {
+        public var width, height, gap: Double   // gap: kept free around it
+        public var spots: [Spot]                // best first
+        public var again: Double                // how far apart the same name may stand twice; infinity: once
+        public init(width: Double, height: Double, gap: Double, spots: [Spot], again: Double = .infinity) {
+            self.width = width; self.height = height; self.gap = gap; self.spots = spots; self.again = again
+        }
+    }
+
+    /// The names that fit, the most important first in `names`; `taken`: what already stands on the map. At most `most` in all.
+    public static func placed(_ names: [Name], taken: [Name] = [], most: Int = 150) -> [(name: Int, spot: Spot)] {
+        var boxes = taken.flatMap { n in n.spots.map { Box($0, n.width, n.height) } }, out: [(name: Int, spot: Spot)] = []
+        for (i, n) in names.enumerated() {
+            var own: [Spot] = []
+            for s in n.spots {
+                if out.count >= most { return out }
+                if own.contains(where: { hypot($0.x - s.x, $0.y - s.y) < n.again }) { continue }
+                let grown = Box(s, n.width + 2 * n.gap, n.height + 2 * n.gap)
+                if boxes.contains(where: { $0.touches(grown) }) { continue }
+                boxes.append(Box(s, n.width, n.height)); own.append(s); out.append((i, s))
+                if n.again == .infinity { break }
+            }
+        }
+        return out
+    }
+
+    /// Spots for a name `width` long where the line is straight enough to carry it: near `kept` first (where it stood before), then from the middle out.
+    public static func along(_ line: [Point], width: Double, kept: [Point] = [], bend: Double = 3) -> [Spot] {
+        guard line.count > 1, width > 0 else { return [] }
+        var at = [0.0]
+        for (a, b) in zip(line, line.dropFirst()) { at.append(at[at.count - 1] + hypot(b.x - a.x, b.y - a.y)) }
+        let length = at[at.count - 1], room = length - width
+        guard room >= 0 else { return [] }
+        func point(_ s: Double) -> Point {
+            let i = min(max(1, at.firstIndex { $0 >= s } ?? line.count - 1), line.count - 1), d = at[i] - at[i - 1]
+            let f = d > 0 ? (s - at[i - 1]) / d : 0
+            return (line[i - 1].x + (line[i].x - line[i - 1].x) * f, line[i - 1].y + (line[i].y - line[i - 1].y) * f)
+        }
+        func spot(_ s: Double) -> Spot? {
+            let a = point(s), b = point(s + width), chord = hypot(b.x - a.x, b.y - a.y)
+            guard chord > width * 0.95 else { return nil }
+            for i in line.indices where at[i] > s && at[i] < s + width {
+                if abs((b.x - a.x) * (line[i].y - a.y) - (b.y - a.y) * (line[i].x - a.x)) / chord > bend { return nil }
+            }
+            return Spot(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, angle: upright(atan2(b.y - a.y, b.x - a.x)))
+        }
+        var starts: [Double] = []
+        for k in kept {
+            var best = (d: 30.0, s: -1.0)   // farther than 30 points off it is another street of the same name
+            for i in 1..<line.count {
+                let a = line[i - 1], b = line[i], dx = b.x - a.x, dy = b.y - a.y, l = dx * dx + dy * dy
+                let f = l > 0 ? max(0, min(1, ((k.x - a.x) * dx + (k.y - a.y) * dy) / l)) : 0
+                let d = hypot(a.x + dx * f - k.x, a.y + dy * f - k.y)
+                if d < best.d { best = (d, at[i - 1] + (at[i] - at[i - 1]) * f) }
+            }
+            if best.s >= 0 { starts.append(max(0, min(room, best.s - width / 2))) }
+        }
+        let step = max(20, width / 2), middle = room / 2, n = min(100, Int(middle / step))   // 100: a motorway through the whole view
+        starts.append(middle)
+        if n > 0 { for i in 1...n { starts += [middle - Double(i) * step, middle + Double(i) * step] } }
+        return starts.compactMap(spot)
+    }
+
+    /// The same direction, readable from left to right.
+    public static func upright(_ angle: Double) -> Double {
+        var a = angle.truncatingRemainder(dividingBy: .pi)
+        if a > .pi / 2 { a -= .pi } else if a <= -.pi / 2 { a += .pi }
+        return a
+    }
+
+    /// Pieces of one street joined where they share an end, so a name fits on more than one block.
+    public static func joined(_ pieces: [(first: Int64, last: Int64, line: [Point])]) -> [[Point]] {
+        var ends: [Int64: [Int]] = [:]
+        for (i, p) in pieces.enumerated() { ends[p.first, default: []].append(i); ends[p.last, default: []].append(i) }
+        var used = Set<Int>(), out: [[Point]] = []
+        for i in pieces.indices where used.insert(i).inserted {
+            var line = pieces[i].line, tail = pieces[i].last
+            func grow() {
+                while let j = ends[tail]?.first(where: { !used.contains($0) }) {
+                    used.insert(j)
+                    let p = pieces[j], forward = p.first == tail
+                    line += (forward ? p.line : p.line.reversed()).dropFirst()
+                    tail = forward ? p.last : p.first
+                }
+            }
+            grow()
+            line.reverse(); tail = pieces[i].first
+            grow()
+            out.append(line)
+        }
+        return out
+    }
+
+    /// Lines of at most `most` letters where the words allow.
+    public static func wrapped(_ text: String, most: Int) -> [String] {
+        var out: [String] = []
+        for w in text.split(separator: " ") {
+            if let l = out.last, l.count + 1 + w.count <= most { out[out.count - 1] = l + " " + w } else { out.append(String(w)) }
+        }
+        return out
+    }
+
+    private struct Box {
+        let x, y, c, s, w, h, reach: Double
+        init(_ p: Spot, _ width: Double, _ height: Double) {
+            x = p.x; y = p.y; c = cos(p.angle); s = sin(p.angle); w = width / 2; h = height / 2; reach = hypot(w, h)
+        }
+
+        /// Turned boxes overlap unless one of their four directions separates them.
+        func touches(_ b: Box) -> Bool {
+            let dx = b.x - x, dy = b.y - y
+            if hypot(dx, dy) >= reach + b.reach { return false }
+            for (ux, uy) in [(c, s), (-s, c), (b.c, b.s), (-b.s, b.c)] {
+                func half(_ q: Box) -> Double { q.w * abs(q.c * ux + q.s * uy) + q.h * abs(q.c * uy - q.s * ux) }
+                if abs(dx * ux + dy * uy) >= half(self) + half(b) { return false }
+            }
+            return true
+        }
+    }
+}
+
+/// A named area without its shape.
+public struct AreaName: Sendable {
+    public var id: Int64, level: Int, name: String
+    public var minLat, maxLat, minLon, maxLon: Double
+    public init(id: Int64, level: Int, name: String, minLat: Double, maxLat: Double, minLon: Double, maxLon: Double) {
+        self.id = id; self.level = level; self.name = name; self.minLat = minLat; self.maxLat = maxLat; self.minLon = minLon; self.maxLon = maxLon
+    }
+}

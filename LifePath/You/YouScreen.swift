@@ -6,6 +6,7 @@ import SwiftUI
 struct YouScreen: View {
     @State private var data: YouData?
     @State private var onScreen = false
+    @State private var showLittle = DemoData.argument("-little") != nil   // open in a screenshot
     @State private var path = NavigationPath()
     @AppStorage("countCycling") private var countCycling = false
     @Environment(\.scenePhase) private var scenePhase
@@ -101,21 +102,40 @@ struct YouScreen: View {
             if d.cities.isEmpty {
                 Text("Progress per city appears once street maps and borders are downloaded.").font(.subheadline).foregroundStyle(Color.muted)
             }
-            ForEach(d.cities, id: \.name) { c in
-                VStack(alignment: .leading, spacing: 6) {
+            // Just passed through: folded away, unless there is nothing else yet.
+            let little = d.cities.filter { $0.share < 0.015 }, all = little.count == d.cities.count
+            ForEach(all ? d.cities : d.cities.filter { $0.share >= 0.015 }, id: \.name) { city($0) }
+            if !all, !little.isEmpty {
+                DisclosureGroup(isExpanded: $showLittle) {
+                    VStack(spacing: 10) { ForEach(little, id: \.name) { city($0) } }.padding(.top, 10)
+                } label: {
                     HStack {
-                        Text(c.name).foregroundStyle(Color.ink)
+                        Text("\(little.count) more \(little.count == 1 ? "place" : "places")").foregroundStyle(Color.ink)
                         Spacer()
-                        Text(c.share.formatted(.percent.precision(.fractionLength(0)))).font(.display(17, relativeTo: .headline))
-                            .foregroundStyle(Color.satsuma)
+                        Text("0 to 1%").font(.subheadline).foregroundStyle(Color.muted)
                     }
-                    bar(c.share)
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
                 }
-                .padding(12)
-                .background(Color.card, in: .rect(cornerRadius: 22, style: .continuous))
-                .accessibilityElement(children: .combine)
+                .tint(Color.satsuma)
+                .padding(.horizontal, 12)
             }
         }
+    }
+
+    private func city(_ c: (name: String, share: Double)) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(c.name).foregroundStyle(Color.ink)
+                Spacer()
+                Text(c.share.formatted(.percent.precision(.fractionLength(0)))).font(.display(17, relativeTo: .headline))
+                    .foregroundStyle(Color.satsuma)
+            }
+            bar(c.share)
+        }
+        .padding(12)
+        .background(Color.card, in: .rect(cornerRadius: 22, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 
     private func bar(_ share: Double) -> some View {
@@ -233,7 +253,7 @@ struct YouData: Sendable {
         let progress = try diary.areaProgress(bike: bike), names = try diary.areaNames()
         let cities = progress.filter { names[$0.areaId]?.level == 8 && $0.total > 0 }
             .map { (name: names[$0.areaId]!.name, share: Double($0.covered) / Double($0.total), covered: $0.covered) }
-            .sorted { $0.covered > $1.covered }.map { (name: $0.name, share: $0.share) }
+            .sorted { ($0.share, $0.covered) > ($1.share, $1.covered) }.map { (name: $0.name, share: $0.share) }
         // Neighbourhoods walked in; an area holding finer ones is left out, as in the place card.
         let walkedIn = Set(progress.filter { $0.covered > 0 }.map(\.areaId))
         let fine = try diary.areas(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180).filter { $0.level > 8 && walkedIn.contains($0.id) }

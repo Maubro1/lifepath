@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-26 (update this line and the sections below whenever the handoff is refreshed).
 
-## Open after v0.9.45
+## Open after v0.9.46
 
 - **Map of the Netherlands: publish it once.** The app downloads from the release `maps`, which does not exist until the Maps workflow has run from `main` (Actions > Maps > Run workflow, by the owner; no `gh` here).
 - To check on the phone: panning, a fast fling, a pinch out to Europe, switching period or mode; heat glows of places. Fog pockets still appear only once the map stops.
@@ -23,6 +23,7 @@ Last updated: 2026-12-26 (update this line and the sections below whenever the h
 | v0.1.0-preview.1 / .2 | Stage 1: the recorder. IMM Kalman filter with Doppler, motion engine (moving/settling/still, wander backoff, fidget-proof wakes, tunnels, indoor fallback), deep-sleep automatic mix (thermal fair only counts off the charger), diary, status box, health report, onboarding, SideStore reminder. |
 | v0.2.0-preview.1 | Stage 2a: map tab (lines by date or speed, time filters, satellite, heat map, rest dots, locate-me), offline RTS trip smoothing (open or charging only). |
 | v0.2.1-preview.1 | Life-long map: per-trip level-of-detail line cache; every trip shown at every zoom; chunked reads instead of any cap; heat and rest dots from all points. |
+| v0.9.46-preview.1-intel | **Own names on the map** (`MapNamer`, `MapNames`, `MapNameViews`): on satellite neighbourhoods and streets from our own map data, on both maps stations and sights asked from Apple, always above the lines and never over each other. Apple's own names only on the standard map (streets, towns; no switch) and on satellite far out or where no streets are stored. Layers shows each choice as a small map. **Your places** sorted by share, 0 to 1% folded away. **Heat:** place squares hidden and a wider core, so the hottest place shows white. |
 | v0.9.45-preview.1-intel | **Locked lines:** from tile zoom 5 closer in the lines' shape is worked out once on zoom 5's pixels and only enlarged, with a sharp edge (`LinesContent.outline`); nothing loads again there (`MapArea` `closest`). **Shadow back:** painted from the lines' shape. Long area names stop before the map buttons; Apple's and OpenStreetMap's credits smaller, 12 pt from side and panel (`CreditedMapView`). |
 | v0.9.44-preview.1-intel | **Line thickness:** a slider in Settings (Your lines) with a live drawing; the standard is 80% of what it was. Slimmer lines keep the merged shapes: the full-width shape, cut higher, is added to the slim lines (`LinesContent.outline`). Released, download checked, pictures of the slider in light and dark looked at. Open: slimmer lines need a second mask per tile, so watch how fast the map fills on the phone (tiles were still missing after 45 s on the slow Intel simulator, also once at the full width). |
 | v0.9.43-preview.2-intel (GitHub timed out storing preview 1) | **Calm lines up close** (owner, 26 Dec): from about 3 m per screen point (`Bundles.closest`) closer zooms show the same line shapes enlarged instead of more and more separate strands, so lines grow along with the map. The zoom was measured by matching the owner's screenshot with the stored lines. Side effect: walks up and down one street are one line at every zoom. |

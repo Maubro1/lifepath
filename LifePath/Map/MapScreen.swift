@@ -11,18 +11,8 @@ enum MapMode: String, CaseIterable {
     var symbol: String { switch self { case .streets: "road.lanes"; case .fog: "cloud.fog"; case .heat: "flame" } }
 }
 
-/// How much Apple's map names. Streets and towns always have a name on the standard map: Apple has no switch for those.
-enum MapLabels: String, CaseIterable {
-    case few = "Few", some = "Some", all = "All"
-    var filter: MKPointOfInterestFilter {
-        switch self {
-        case .few: .excludingAll
-        case .some: MKPointOfInterestFilter(including: [.airport, .beach, .castle, .hospital, .landmark, .library, .marina, .museum, .nationalMonument, .nationalPark,
-                                                        .park, .publicTransport, .stadium, .theater, .university, .zoo])
-        case .all: .includingAll
-        }
-    }
-}
+/// How much the map names (`MapNamer`). Streets and towns always have a name on the standard map: Apple has no switch for those.
+enum MapLabels: String, CaseIterable { case few = "Few", some = "Some", all = "All" }
 
 struct MapLine: Sendable {
     var key: String           // trip start, segment, rough flag, tolerance and a content hash: equal keys draw the same line

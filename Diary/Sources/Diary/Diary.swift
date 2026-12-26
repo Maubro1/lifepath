@@ -651,6 +651,16 @@ public final class Diary: Sendable {
         }
     }
 
+    /// The areas touching a box, without reading their shapes.
+    public func areaNames(minLat: Double, maxLat: Double, minLon: Double, maxLon: Double) throws -> [AreaName] {
+        try pool.read { db in
+            try Row.fetchAll(db, sql: "SELECT id, level, name, minLat, maxLat, minLon, maxLon FROM area WHERE maxLat >= ? AND minLat <= ? AND maxLon >= ? AND minLon <= ? ORDER BY id",
+                             arguments: [minLat, maxLat, minLon, maxLon]).map {
+                AreaName(id: $0["id"], level: $0["level"], name: $0["name"], minLat: $0["minLat"], maxLat: $0["maxLat"], minLon: $0["minLon"], maxLon: $0["maxLon"])
+            }
+        }
+    }
+
     /// Hands over every way that counts for Streets walked, about `size` at a time, all ways of one name together, so each street is whole:
     /// a million at once would take over 500 MB (measured).
     public func countableWays(batch size: Int = 20_000, _ body: ([Way]) throws -> Void) throws {

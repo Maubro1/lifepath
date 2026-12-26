@@ -54,6 +54,8 @@ final class MapFileTests: XCTestCase {
         XCTAssertNil(try map.tile(edge))                              // cut by the region's edge: ask the servers
         XCTAssertNil(try map.tile(Tile(x: 0, y: 0)))
         XCTAssertEqual(try map.areas(whole), [town])
+        XCTAssertEqual(try map.areaNames(minLat: 48.5, maxLat: 48.6, minLon: 16.5, maxLon: 16.6).map(\.name), ["Vienna"])
+        XCTAssertTrue(try map.areaNames(minLat: 50, maxLat: 51, minLon: 16, maxLon: 17).isEmpty)
         XCTAssertNil(try map.areas(edge))
     }
 

@@ -25,16 +25,17 @@ struct TrackMapView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    /// Muted, so LifePath's own layers carry the colour. A satellite photo with few labels has none.
-    private var style: MKMapConfiguration {
+    /// Muted, so LifePath's own layers carry the colour. Shops, sights and all names on a photo are left to `MapNamer`; `names`: except
+    /// on a photo far out or where no streets are stored.
+    private static func style(satellite: Bool, names: Bool) -> MKMapConfiguration {
         if satellite {
-            guard labels != .few else { return MKImageryMapConfiguration() }
+            guard names else { return MKImageryMapConfiguration() }
             let c = MKHybridMapConfiguration()
-            c.pointOfInterestFilter = labels.filter
+            c.pointOfInterestFilter = .excludingAll
             return c
         }
         let c = MKStandardMapConfiguration(emphasisStyle: .muted)
-        c.pointOfInterestFilter = labels.filter
+        c.pointOfInterestFilter = .excludingAll
         return c
     }
 
@@ -46,6 +47,7 @@ struct TrackMapView: UIViewRepresentable {
         map.addOverlay(c.heat, level: .aboveRoads)
         map.addOverlay(c.fog, level: .aboveLabels)
         map.addOverlay(c.lines, level: .aboveLabels)
+        c.namer.show = { [weak c, weak map] names, apple in if let c, let map { c.show(names, apple: apple, on: map) } }
         map.showsCompass = false   // the column below owns the compass, so it never overlaps the locate button
         // One column, top right: layers, locate, compass (only when rotated); fixed 8 pt gaps.
         let layers = UIButton(type: .system, primaryAction: UIAction { [weak c] _ in c?.parent.onLayers() })
@@ -93,10 +95,13 @@ struct TrackMapView: UIViewRepresentable {
             c.flown = target
             map.setVisibleMapRect(target, edgePadding: UIEdgeInsets(top: 60, left: 20, bottom: 160, right: 20), animated: true)
         }
-        if c.style?.satellite != satellite || c.style?.labels != labels {
-            c.style = (satellite, labels)
-            map.preferredConfiguration = style
+        if c.style?.satellite != satellite || c.style?.names != (satellite && c.appleNames) {
+            c.style = (satellite, satellite && c.appleNames)
+            map.preferredConfiguration = Self.style(satellite: satellite, names: c.appleNames)
         }
+        let ground: NameLook.Ground = satellite ? .photo : dark ? .night : .paper
+        if ground != c.ground || mode != c.shownMode { c.ground = ground; c.shownMode = mode; c.repaint(map) }
+        c.findNames(map, still: true)
         guard let data, data.generation != c.shownGeneration || colour != c.shownColour || lineWidth != c.shownWidth || dark != c.shownDark || satellite != c.shownSatellite else { return }
         c.shownGeneration = data.generation
         c.shownColour = colour
@@ -158,7 +163,12 @@ struct TrackMapView: UIViewRepresentable {
         var shownWidth = 0.0
         var shownDark = false
         var shownSatellite = false
-        var style: (satellite: Bool, labels: MapLabels)?   // the map style last set
+        var style: (satellite: Bool, names: Bool)?   // the map style last set
+        let namer = MapNamer()
+        var appleNames = false
+        var ground = NameLook.Ground.paper
+        var shownMode = MapMode.streets
+        private var heading = 0.0
         var flown: MKMapRect?
         var inset: CGFloat = -1   // the bottom margin last set
         let fog = LayerOverlay(), lines = LayerOverlay(), heat = LayerOverlay()
@@ -174,10 +184,63 @@ struct TrackMapView: UIViewRepresentable {
             let named = map.region.span.latitudeDelta < 0.15   // names from city zoom inward
             for a in map.annotations { (map.view(for: a) as? PlaceMarkerView)?.label.isHidden = !named }
             parent.onRegion(map.region, Double(map.bounds.width), true)
+            findNames(map, still: true)
+        }
+
+        func findNames(_ map: MKMapView, still: Bool) {
+            guard parent.visible, map.bounds.width > 0 else { return }
+            let c = CGPoint(x: map.bounds.midX, y: map.bounds.midY)
+            let p = MKMapPoint(map.convert(c, toCoordinateFrom: map)), q = MKMapPoint(map.convert(CGPoint(x: c.x + 100, y: c.y), toCoordinateFrom: map))
+            let v = NameView(x: p.x, y: p.y, scale: hypot(q.x - p.x, q.y - p.y) / 100, heading: atan2(q.y - p.y, q.x - p.x),
+                             width: map.bounds.width, height: map.bounds.height)
+            guard v.scale > 0, v.scale.isFinite else { return }
+            if abs(v.heading - heading) > 0.001 {   // street names turn along with their street
+                heading = v.heading
+                for a in map.annotations { if let a = a as? NameAnnotation { (map.view(for: a) as? NameMarkerView)?.turn(a.name, heading: heading) } }
+            }
+            namer.update(v, labels: parent.labels, satellite: parent.satellite, places: parent.data?.places ?? [], still: still)
+        }
+
+        /// Names that stay keep their place on screen, so only what changes fades in.
+        func show(_ names: [MapName], apple: Bool, on map: MKMapView) {
+            let close = 40 * map.visibleMapRect.width / max(1, map.bounds.width)
+            var old = Dictionary(grouping: map.annotations.compactMap { $0 as? NameAnnotation }, by: \.name.id), fresh: [NameAnnotation] = []
+            for n in names {
+                guard let i = old[n.id]?.firstIndex(where: { $0.name.left == n.left && hypot($0.name.x - n.x, $0.name.y - n.y) < close }), let a = old[n.id]?.remove(at: i) else {
+                    fresh.append(NameAnnotation(n)); continue
+                }
+                guard a.name.x != n.x || a.name.y != n.y || a.name.angle != n.angle else { continue }
+                a.name = n
+                UIView.animate(withDuration: 0.2) {
+                    a.coordinate = MKMapPoint(x: n.x, y: n.y).coordinate
+                    (map.view(for: a) as? NameMarkerView)?.turn(n, heading: self.heading)
+                }
+            }
+            map.removeAnnotations(old.values.flatMap { $0 })
+            map.addAnnotations(fresh)
+            if apple != appleNames {
+                appleNames = apple
+                if parent.satellite { style = (true, apple); map.preferredConfiguration = TrackMapView.style(satellite: true, names: apple) }
+            }
+        }
+
+        func repaint(_ map: MKMapView) {
+            for a in map.annotations { if let a = a as? NameAnnotation { (map.view(for: a) as? NameMarkerView)?.show(a.name, on: ground, heading: heading) } }
+            for a in map.annotations { (map.view(for: a) as? PlaceMarkerView)?.set(onPhoto: ground == .photo, heat: shownMode == .heat) }
+        }
+
+        func mapView(_ map: MKMapView, didAdd views: [MKAnnotationView]) {
+            for v in views where v is NameMarkerView {
+                v.alpha = 0
+                UIView.animate(withDuration: 0.2) { v.alpha = 1 }
+            }
         }
 
         /// Many times a second while the map moves: only checks whether the next part must be loaded.
-        func mapViewDidChangeVisibleRegion(_ map: MKMapView) { parent.onRegion(map.region, Double(map.bounds.width), false) }
+        func mapViewDidChangeVisibleRegion(_ map: MKMapView) {
+            parent.onRegion(map.region, Double(map.bounds.width), false)
+            findNames(map, still: false)
+        }
 
         /// The first fix centres the map once; after that the owner pans freely.
         func mapView(_ map: MKMapView, didUpdate userLocation: MKUserLocation) {
@@ -187,12 +250,19 @@ struct TrackMapView: UIViewRepresentable {
         }
 
         func mapView(_ map: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            if let a = annotation as? NameAnnotation {
+                let v = map.dequeueReusableAnnotationView(withIdentifier: "name") as? NameMarkerView ?? NameMarkerView(annotation: a, reuseIdentifier: "name")
+                v.annotation = a
+                v.show(a.name, on: ground, heading: heading)
+                return v
+            }
             guard let a = annotation as? PlaceAnnotation else { return nil }   // nil keeps the system's own location dot
             let v = map.dequeueReusableAnnotationView(withIdentifier: "place") as? PlaceMarkerView
                 ?? PlaceMarkerView(annotation: a, reuseIdentifier: "place")
             v.annotation = a
             v.show(name: a.title, size: a.totalSeconds < 10 * 3600 ? 9 : a.totalSeconds < 100 * 3600 ? 11 : 13,
                    named: map.region.span.latitudeDelta < 0.15)
+            v.set(onPhoto: ground == .photo, heat: shownMode == .heat)
             v.accessibilityLabel = a.title
             v.accessibilityHint = "Shows this place's details"
             return v
@@ -241,6 +311,14 @@ final class CreditedMapView: MKMapView {
 final class PlaceMarkerView: MKAnnotationView {
     let square = UIView(), label = UILabel()
 
+    /// On a photo the name is white with a dark edge, like the others there. In Heat the glow marks the place: the square would cover its
+    /// hottest part (owner, 26 Dec); it can still be tapped.
+    func set(onPhoto: Bool, heat: Bool) {
+        label.textColor = onPhoto ? .white : UIColor(Palette.text)
+        label.layer.shadowOpacity = onPhoto ? 0.9 : 0
+        square.isHidden = heat
+    }
+
     override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
         super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
         displayPriority = .required   // every place at every zoom
@@ -251,6 +329,9 @@ final class PlaceMarkerView: MKAnnotationView {
         label.adjustsFontForContentSizeCategory = true
         label.textColor = UIColor(Palette.text)
         label.textAlignment = .center
+        label.layer.shadowColor = UIColor.black.cgColor
+        label.layer.shadowRadius = 2
+        label.layer.shadowOffset = .zero
         addSubview(square); addSubview(label)
     }
 

@@ -50,6 +50,16 @@ public final class MapFile: Sendable {
         }
     }
 
+    /// The areas touching a box, without reading their shapes.
+    public func areaNames(minLat: Double, maxLat: Double, minLon: Double, maxLon: Double) throws -> [AreaName] {
+        try queue.read { db in
+            try Row.fetchAll(db, sql: "SELECT id, level, name, minLat, maxLat, minLon, maxLon FROM area WHERE maxLat >= ? AND minLat <= ? AND maxLon >= ? AND minLon <= ? ORDER BY id",
+                             arguments: [minLat, maxLat, minLon, maxLon]).map {
+                AreaName(id: $0["id"], level: $0["level"], name: $0["name"], minLat: $0["minLat"], maxLat: $0["maxLat"], minLon: $0["minLon"], maxLon: $0["maxLon"])
+            }
+        }
+    }
+
     /// The public-transport routes with a stop within 400 m of both ends of a ride, as the servers are asked (`Transit` needs one within
     /// 250 m); nil when the file does not hold the whole tile of both ends.
     public func routes(from p: (lat: Double, lon: Double), to q: (lat: Double, lon: Double)) throws -> [Route]? {

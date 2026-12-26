@@ -160,35 +160,67 @@ struct LinesDrawing: View {
     }
 }
 
-/// What Apple's map names: lit when shown.
+/// A few streets with the names a choice shows, drawn as on the map itself.
 struct LabelsDrawing: View {
     let labels: MapLabels
     let satellite: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    private static let names: [(text: String, kind: MapName.Kind, x: Double, y: Double, turn: Double, from: Int, photo: Bool?)] = [   // photo nil: on both maps
+        ("Old Town", .area, 0.5, 0.17, 0, 0, true),
+        ("Main Street", .street, 0.17, 0.44, -9, 1, true), ("Mill Lane", .street, 0.42, 0.835, -7, 1, true),
+        ("Church Street", .street, 0.86, 0.785, 11, 2, true), ("Quay", .street, 0.105, 0.15, 84, 2, true),
+        ("Museum", .sight, 0.6, 0.6, 0, 1, nil), ("Central Station", .sight, 0.84, 0.18, 0, 1, nil),
+        ("Library", .sight, 0.33, 0.61, 0, 2, nil), ("Park", .sight, 0.12, 0.7, 0, 2, nil),
+        ("Main Street", .street, 0.17, 0.44, -9, 0, false), ("Mill Lane", .street, 0.42, 0.835, -7, 0, false),
+    ]
 
     var body: some View {
-        HStack(spacing: 0) {
-            part("signpost.right.fill", !satellite || labels != .few)
-            part("tram.fill", labels != .few)
-            part("tree.fill", labels != .few)
-            part("building.columns.fill", labels != .few)
-            part("fork.knife", labels == .all)
-            part("cart.fill", labels == .all)
+        let level = MapLabels.allCases.firstIndex(of: labels) ?? 0
+        VStack(alignment: .leading, spacing: 8) {
+            GeometryReader { g in
+                ZStack {
+                    Canvas { c, size in streets(&c, size) }
+                    ForEach(Self.names.indices, id: \.self) { i in
+                        let n = Self.names[i]
+                        if n.photo != !satellite {
+                            Image(uiImage: NameLook.image(n.text, n.kind, on: satellite ? .photo : scheme == .dark ? .night : .paper))
+                                .rotationEffect(.degrees(n.turn))
+                                .position(x: g.size.width * n.x, y: g.size.height * n.y)
+                                .opacity(n.from <= level ? 1 : 0)
+                        }
+                    }
+                }
+                .animation(.easeInOut(duration: 0.2), value: labels)
+            }
+            .frame(height: 150)
+            .clipShape(.rect(cornerRadius: 14, style: .continuous))
+            .accessibilityHidden(true)
+            Text(words).font(.footnote).foregroundStyle(Color.muted)
         }
-        .font(.subheadline)
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .accessibilityElement()
-        .accessibilityLabel(spoken)
     }
 
-    private func part(_ symbol: String, _ on: Bool) -> some View {
-        Image(systemName: symbol).foregroundStyle(on ? Color.satsuma : Color.muted.opacity(0.35)).frame(maxWidth: .infinity)
+    private func streets(_ g: inout GraphicsContext, _ size: CGSize) {
+        let w = size.width, h = size.height
+        g.fill(Path(CGRect(origin: .zero, size: size)), with: .color(satellite ? Color(red: 0.25, green: 0.28, blue: 0.23) : .page))
+        func street(_ points: [(CGFloat, CGFloat)]) -> Path {
+            Path { p in p.addLines(points.map { CGPoint(x: $0.0 * w, y: $0.1 * h) }) }
+        }
+        let main = street([(-0.05, 0.5), (0.3, 0.38), (0.68, 0.46), (1.05, 0.34)]), side = street([(0.24, 0.4), (0.27, 0.89), (0.7, 0.75), (0.68, 0.46)])
+        for s in [main, side, street([(0.7, 0.75), (1.05, 0.87)]), street([(0.1, 0.45), (0.11, -0.1)]), street([(0.27, 0.89), (0.28, 1.1)])] {
+            g.stroke(s, with: .color(satellite ? Color(red: 0.45, green: 0.46, blue: 0.43) : .inset), style: StrokeStyle(lineWidth: 10, lineCap: .round, lineJoin: .round))
+        }
+        g.stroke(main, with: .color(.tripLine), style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
     }
 
-    private var spoken: String {
-        switch labels {
-        case .few: satellite ? "No names on the map" : "Streets and towns"
-        case .some: "Streets, towns, stations, parks and sights"
-        case .all: "Streets, towns, stations, parks, sights, restaurants and shops"
+    private var words: String {
+        switch (satellite, labels) {
+        case (true, .few): "Neighbourhoods and towns"
+        case (true, .some): "Also the longer streets, stations and well-known sights"
+        case (true, .all): "Also smaller streets, parks, libraries, hospitals and universities"
+        case (false, .few): "Only the street and town names of the map itself"
+        case (false, .some): "Also stations and well-known sights"
+        case (false, .all): "Also parks, libraries, hospitals and universities"
         }
     }
 }

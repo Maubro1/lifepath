@@ -532,7 +532,8 @@ struct HeatContent: LayerContent {
             let count = Double(big[i] / Self.pass) * gain
             if count > 0.05 { level[i] = HeatRamp.level(count: count, max: max, full: Self.full) }
         }
-        // A place is a soft round glow of the same size whatever it counts, flowing into the lines (a smooth maximum of the two).
+        // A place is a soft round glow of the same size whatever it counts, flowing into the lines (a smooth maximum of the two). A flatter top than
+        // a plain Gaussian: the hottest one's white core is wide enough to see (owner, 26 Dec).
         let glow: Double = 9 * k, reach: Double = 3 * glow, spread: Double = 2 * glow * glow   // screen points; they shrink with the lines
         for p in places {
             let x = (p.point.x - rect.minX) * Double(scale), y = (p.point.y - rect.minY) * Double(scale)
@@ -543,7 +544,7 @@ struct HeatContent: LayerContent {
                 for i in x0...x1 {
                     let dx: Double = Double(i) + 0.5 - x, dy: Double = Double(j) + 0.5 - y
                     let far: Double = dx * dx + dy * dy
-                    let own: Double = top * exp(-far / spread), was: Double = level[j * ow + i]
+                    let own: Double = top * exp(-pow(far / spread, 1.5)), was: Double = level[j * ow + i]
                     let sum: Double = pow(was, 4) + pow(own, 4)
                     level[j * ow + i] = Swift.min(1, pow(sum, 0.25))
                 }
