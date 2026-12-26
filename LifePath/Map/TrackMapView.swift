@@ -15,7 +15,7 @@ struct TrackMapView: UIViewRepresentable {
     let dark: Bool
     let satellite: Bool
     let visible: Bool
-    let onRegion: @MainActor (MKCoordinateRegion, Double) -> Void   // region, view width in points
+    let onRegion: @MainActor (MKCoordinateRegion, Double, Bool) -> Void   // region, view width in points, whether the map stands still
     let onPlace: @MainActor (Int64) -> Void
     var target: MKMapRect? = nil                 // set to fly the map there once
     var onLayers: @MainActor () -> Void = {}
@@ -93,9 +93,9 @@ struct TrackMapView: UIViewRepresentable {
         c.shownGeneration = data.generation
         c.shownColour = colour
         c.shownDark = dark
-        c.fogRenderer.set(mode == .fog ? FogContent(data.fog, fills: data.fogFills, dark: dark) : nil)
-        c.heatRenderer.set(mode == .heat ? HeatContent(data.heatLines, places: data.heatPlaces, max: data.heatMax, dark: dark) : nil)
-        c.linesRenderer.set(mode == .streets ? LinesContent(data.lines, colour: colour, shadowed: true, dark: dark) : nil)
+        c.fogRenderer.set(mode == .fog ? FogContent(data.fog, fills: data.fogFills, dark: dark) : nil, area: data.rect, changed: data.changed)
+        c.heatRenderer.set(mode == .heat ? HeatContent(data.heatLines, places: data.heatPlaces, max: data.heatMax, dark: dark) : nil, area: data.rect, changed: data.changed)
+        c.linesRenderer.set(mode == .streets ? LinesContent(data.lines, colour: colour, shadowed: true, dark: dark) : nil, area: data.rect, changed: data.changed)
         // Overlays are keyed: unchanged ones stay on the map, new ones are added before stale ones go, so nothing blinks.
         var wanted: [(key: String, level: MKOverlayLevel, make: () -> MKOverlay)] = []
         for (id, cells) in data.outlines {
@@ -128,8 +128,16 @@ struct TrackMapView: UIViewRepresentable {
             a.totalSeconds = p.totalSeconds
             return a
         }
-        map.removeAnnotations(map.annotations.filter { $0 is PlaceAnnotation })
-        map.addAnnotations(pins)
+        func same(_ a: PlaceAnnotation, _ b: PlaceAnnotation) -> Bool {
+            a.placeId == b.placeId && a.title == b.title && a.totalSeconds == b.totalSeconds
+                && a.coordinate.latitude == b.coordinate.latitude && a.coordinate.longitude == b.coordinate.longitude
+        }
+        // Unchanged pins stay on the map, so they never blink.
+        let old = Dictionary(map.annotations.compactMap { $0 as? PlaceAnnotation }.map { ($0.placeId, $0) }, uniquingKeysWith: { a, _ in a })
+        let fresh = pins.filter { p in !(old[p.placeId].map { same($0, p) } ?? false) }
+        let ids = Set(pins.map(\.placeId)), replaced = Set(fresh.map(\.placeId))
+        map.removeAnnotations(old.values.filter { !ids.contains($0.placeId) || replaced.contains($0.placeId) })
+        map.addAnnotations(fresh)
     }
 
     @MainActor final class Coordinator: NSObject, MKMapViewDelegate {
@@ -151,8 +159,11 @@ struct TrackMapView: UIViewRepresentable {
         func mapView(_ map: MKMapView, regionDidChangeAnimated animated: Bool) {
             let named = map.region.span.latitudeDelta < 0.15   // names from city zoom inward
             for a in map.annotations { (map.view(for: a) as? PlaceMarkerView)?.label.isHidden = !named }
-            parent.onRegion(map.region, Double(map.bounds.width))
+            parent.onRegion(map.region, Double(map.bounds.width), true)
         }
+
+        /// Many times a second while the map moves: only checks whether the next part must be loaded.
+        func mapViewDidChangeVisibleRegion(_ map: MKMapView) { parent.onRegion(map.region, Double(map.bounds.width), false) }
 
         /// The first fix centres the map once; after that the owner pans freely.
         func mapView(_ map: MKMapView, didUpdate userLocation: MKUserLocation) {

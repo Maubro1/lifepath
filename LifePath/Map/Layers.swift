@@ -21,14 +21,23 @@ final class LayerRenderer: MKOverlayRenderer, @unchecked Sendable {
     private let lock = NSLock()
     private var content: LayerContent?
 
-    func set(_ new: LayerContent?) {
+    /// `area`: what was loaded. Outside it a square already drawn is still right after a pan and stays; with new data (`changed`) it may not be.
+    func set(_ new: LayerContent?, area: MKMapRect, changed: Bool) {
         lock.lock(); let old = content; content = new; lock.unlock()
         guard let new, let old, new.style == old.style else { setNeedsDisplay(); return }
         let was = old.items, now = new.items   // computed: read once, not once per key
-        var dirty = MKMapRect.null
-        for (k, r) in now where was[k] == nil { dirty = dirty.union(r) }
-        for (k, r) in was where now[k] == nil { dirty = dirty.union(r) }
-        if !dirty.isNull { setNeedsDisplay(dirty.insetBy(dx: -dirty.width * 0.02 - 2000, dy: -dirty.height * 0.02 - 2000)) }
+        let items = now.filter { was[$0.key] == nil }.map(\.value) + was.filter { now[$0.key] == nil }.map(\.value)
+        let dirty = items.map { $0.intersection(area) }.filter { !$0.isNull }
+            .map { MapArea.Box(minX: $0.minX, minY: $0.minY, maxX: $0.maxX, maxY: $0.maxY) }
+        for b in MapArea.joined(dirty) {   // far-apart changes apart: what lies between them on screen is not redrawn
+            let r = MKMapRect(x: b.minX, y: b.minY, width: b.maxX - b.minX, height: b.maxY - b.minY)
+            setNeedsDisplay(r.insetBy(dx: -r.width * 0.02 - 2000, dy: -r.height * 0.02 - 2000))
+        }
+        guard changed else { return }
+        let w = MKMapRect.world
+        for r in [MKMapRect(x: 0, y: 0, width: w.width, height: area.minY), MKMapRect(x: 0, y: area.maxY, width: w.width, height: w.maxY - area.maxY),
+                  MKMapRect(x: 0, y: area.minY, width: area.minX, height: area.height), MKMapRect(x: area.maxX, y: area.minY, width: w.maxX - area.maxX, height: area.height)]
+        where r.width > 0 && r.height > 0 { setNeedsDisplay(r) }
     }
 
     override func draw(_ mapRect: MKMapRect, zoomScale: MKZoomScale, in context: CGContext) {
@@ -198,7 +207,7 @@ struct LinesContent: LayerContent {
 
     init(_ lines: [MapLine], colour: LineColour, shadowed: Bool, dark: Bool) {
         self.colour = colour; self.shadowed = shadowed; self.dark = dark
-        self.lines = lines.map { (mapRect($0.coords, pad: 400), $0) }
+        self.lines = lines.map { ($0.rect, $0) }
         zooms = Set(lines.compactMap(\.zoom)).sorted()
     }
 
