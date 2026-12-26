@@ -240,6 +240,7 @@ struct LinesContent: LayerContent {
     var width: Double   // thickness, from Settings (`Bundles.widths`)
     var shadow: Double   // opacity of the soft drop shadow that lifts the lines off the map (owner, 30 Nov: no hard outline)
     var dark: Bool
+    var sharp: (rect: MKMapRect, step: Int)?   // where the lines also lie on top as a sharp shape (`traced`)
 
     var style: String { "lines\(colour)\(width)\(shadow)\(dark)" }
     var items: [String: MKMapRect] { Dictionary(lines.map { ($0.line.key, $0.rect) }, uniquingKeysWith: { a, _ in a }) }
@@ -322,44 +323,25 @@ struct LinesContent: LayerContent {
     /// where a single line keeps its own width. `grid`: pixels per map point it is worked out at; `device`: those of the tile, more up close.
     private func outline(_ lines: [(rect: MKMapRect, line: MapLine)], _ near: MKMapRect, inside rect: MKMapRect, scale: MKZoomScale, grid: CGFloat,
                          device: CGFloat, renderer: MKOverlayRenderer) -> (lines: CGImage, shadow: CGImage, rect: MKMapRect)? {
-        let middle = MKMapPoint(x: rect.midX, y: rect.midY).coordinate.latitude
-        let like = Double(shape(scale)), metres: Double = 1 / (like * pointsPerMetre(middle)), point: Double = Double(grid) / like   // pixels in a screen point
-        // The blur is only a pixel or two, which left slits between lines half see-through: drawn up to three times finer.
-        let k = thin(metres), blur: Double = 1.5 * k * point
-        let fine: Double = Swift.max(1, Swift.min(3, (4 / blur).rounded(.up))), times = Int(fine)
-        let r = renderer.rect(for: near), across = Int((r.width * grid).rounded()), down = Int((r.height * grid).rounded())
-        let w = across * times, h = down * times, sigma: Double = blur * fine
-        let cut: Double = 0.5 * erf(2.0.squareRoot())   // half of 3 pt over 1.5 pt of blur
+        guard let f = field(lines, near, latitude: MKMapPoint(x: rect.midX, y: rect.midY).coordinate.latitude, scale: scale, grid: grid, renderer: renderer) else { return nil }
+        var field = f.data
+        let point = f.point, fine = f.fine, times = Int(fine), w = f.width, h = f.height, across = w / times, down = h / times
         // The edge of a full line is one pixel soft, of thinner ones less. The map draws at 1 pixel per point and enlarges it up to three times
         // (measured, 26 Dec: a mask any finer than its pixels is only sampled), so a harder edge shows as steps and a softer one makes thin lines pale.
-        func edge(_ slope: Double) -> [UInt8] { (0..<256).map { (i: Int) -> UInt8 in UInt8(255 * Swift.max(0, Swift.min(1, (Double(i) / 255 - cut) * slope + 0.5))) } }
-        func soft(by share: Double) -> [UInt8]? {
-            guard let mask = renderer.canvas(near, width: w, height: h), let data = mask.data else { return nil }
-            for (_, l) in lines { stroke(l, by: share, scale: scale, white: true, in: mask, renderer: renderer) }
-            return withExtendedLifetime(mask) { Self.softened(data.assumingMemoryBound(to: UInt8.self), w, h, by: sigma * share) }
+        // Under the sharp shape it lies a pixel further in, so nothing blurred shows beside that.
+        let under = sharp.map { Double(scale) * Double(1 << $0.step) > 0.99 && $0.rect.contains(rect) } ?? false
+        func edge(_ slope: Double, in shift: Double = 0) -> [UInt8] {
+            (0..<256).map { (i: Int) -> UInt8 in UInt8(255 * Swift.max(0, Swift.min(1, (Double(i) / 255 - Self.cut) * slope + 0.5 - shift))) }
         }
-        let share: Double = Self.held(k * width) / k
-        guard var field = soft(by: share) else { return nil }
-        // Slimmer lines alone would come apart where they lie together. So the full-width shape is added, cut higher so its edge moves in
-        // by as much as a line loses: what is merged stays merged and slims along (single lines are thinner in it than their own).
-        if share < 0.999 {
-            guard let full = soft(by: 1) else { return nil }
-            let less = UInt8(255 * 0.5 * erf((1 - share) / 2.0.squareRoot()))
-            for i in field.indices { field[i] = Swift.max(field[i], full[i] > less ? full[i] - less : 0) }
-        }
-        let first = edge(3.75 * point)
-        var solid = field.map { first[Int($0)] }
-        // Zoomed out, gaps narrower than a line and tiny holes fill up; the colour strokes above reach their middle. From 2 m per point they are
-        // real: the two sides of a street, or walks up and down it.
-        let out: Double = Swift.max(0, Swift.min(1, (metres - 2) / 3))
-        SmallGaps.fill(&solid, width: w, height: h, radius: sigma * out)
+        var solid = filled(f)
         // The shadow: 1.2 pt down, 1.3 pt soft, less under the thin lines of a zoomed out map.
-        let small: Double = Swift.max(0.6, k) * point * fine, drop = Int((1.2 * small).rounded()) * w
+        let small: Double = Swift.max(0.6, f.thin) * point * fine, drop = Int((1.2 * small).rounded()) * w
         let spread = Self.softened(&solid, w, h, by: 1.3 * small)
         var shade = [UInt8](repeating: 0, count: w * h)
         for i in drop..<(w * h) { shade[i] = spread[i - drop] }
         let larger = Double(device / grid)
         guard larger > 1.5 else {
+            if under { let less = edge(3.75 * point, in: 1); solid = field.map { less[Int($0)] } }
             // Back to the screen's pixels as averages: Core Graphics would pick one of the finer pixels and leave steps (owner, 26 Dec).
             SmallGaps.shrink(&solid, width: w, height: h, by: times)
             SmallGaps.shrink(&shade, width: w, height: h, by: times)
@@ -367,8 +349,7 @@ struct LinesContent: LayerContent {
             return (a, b, near)
         }
         // Up close the still soft shape is enlarged and gets its edge only then: the same outline at every zoom, always sharp. Filled gaps join softly.
-        let filled = Self.softened(&solid, w, h, by: 1.5)
-        for i in field.indices { field[i] = Swift.max(field[i], UInt8(Swift.min(255, 2 * cut * Double(filled[i])))) }
+        Self.join(&solid, into: &field, w, h)
         let g = Double(grid), pixel: Double = 1 / g, part = Self.snapped(rect.insetBy(dx: -pixel, dy: -pixel), to: g)
         let x = Int(((part.minX - near.minX) * g).rounded()) * times, y = Int(((part.minY - near.minY) * g).rounded()) * times
         let from = (w: Int((part.width * g).rounded()) * times, h: Int((part.height * g).rounded()) * times)
@@ -385,10 +366,94 @@ struct LinesContent: LayerContent {
             }
             return done ? out : nil
         }
-        guard let shape = enlarged(&field), let under = enlarged(&shade) else { return nil }
-        let last = edge(3.75 * point * larger)
-        guard let a = Self.image(shape.map { last[Int($0)] }, to.w, to.h), let b = Self.image(under, to.w, to.h) else { return nil }
+        guard let shape = enlarged(&field), let dim = enlarged(&shade) else { return nil }
+        let last = edge(3.75 * point * larger, in: under ? 1 : 0)
+        guard let a = Self.image(shape.map { last[Int($0)] }, to.w, to.h), let b = Self.image(dim, to.w, to.h) else { return nil }
         return (a, b, part)
+    }
+
+    private static let cut: Double = 0.5 * erf(2.0.squareRoot())   // half of 3 pt over 1.5 pt of blur
+
+    /// The lines as one soft shape: `cut` (of 255) is where their edge comes.
+    private struct Field { var data: [UInt8]; var width, height: Int; var fine, point, thin, sigma, metres: Double }
+
+    /// `latitude`: for the thickness. `grid`: pixels per map point, `fine` times as many on each side in the field, at most `most`.
+    private func field(_ lines: [(rect: MKMapRect, line: MapLine)], _ near: MKMapRect, latitude: Double, scale: MKZoomScale, grid: CGFloat,
+                       fine most: Int? = nil, renderer: MKOverlayRenderer) -> Field? {
+        let like = Double(shape(scale)), metres: Double = 1 / (like * pointsPerMetre(latitude)), point: Double = Double(grid) / like   // pixels in a screen point
+        // The blur is only a pixel or two, which left slits between lines half see-through: drawn up to three times finer.
+        let k = thin(metres), blur: Double = 1.5 * k * point
+        let fine: Double = most.map(Double.init) ?? Swift.max(1, Swift.min(3, (4 / blur).rounded(.up))), times = Int(fine)
+        let r = renderer.rect(for: near), w = Int((r.width * grid).rounded()) * times, h = Int((r.height * grid).rounded()) * times, sigma: Double = blur * fine
+        func soft(by share: Double) -> [UInt8]? {
+            guard let mask = renderer.canvas(near, width: w, height: h), let data = mask.data else { return nil }
+            for (_, l) in lines { stroke(l, by: share, scale: scale, white: true, in: mask, renderer: renderer) }
+            return withExtendedLifetime(mask) { Self.softened(data.assumingMemoryBound(to: UInt8.self), w, h, by: sigma * share) }
+        }
+        let share: Double = Self.held(k * width) / k
+        guard var field = soft(by: share) else { return nil }
+        // Slimmer lines alone would come apart where they lie together. So the full-width shape is added, cut higher so its edge moves in
+        // by as much as a line loses: what is merged stays merged and slims along (single lines are thinner in it than their own).
+        if share < 0.999 {
+            guard let full = soft(by: 1) else { return nil }
+            let less = UInt8(255 * 0.5 * erf((1 - share) / 2.0.squareRoot()))
+            for i in field.indices { field[i] = Swift.max(field[i], full[i] > less ? full[i] - less : 0) }
+        }
+        return Field(data: field, width: w, height: h, fine: fine, point: point, thin: k, sigma: sigma, metres: metres)
+    }
+
+    /// The field with its edge (one pixel soft). Zoomed out, gaps narrower than a line and tiny holes fill up; the colour strokes reach their
+    /// middle. From 2 m per point they are real: the two sides of a street, or walks up and down it.
+    private func filled(_ f: Field) -> [UInt8] {
+        let slope = 3.75 * f.point, table = (0..<256).map { (i: Int) -> UInt8 in UInt8(255 * Swift.max(0, Swift.min(1, (Double(i) / 255 - Self.cut) * slope + 0.5))) }
+        var solid = f.data.map { table[Int($0)] }
+        SmallGaps.fill(&solid, width: f.width, height: f.height, radius: f.sigma * Swift.max(0, Swift.min(1, (f.metres - 2) / 3)))
+        return solid
+    }
+
+    /// Adds the filled gaps to the field, softly.
+    private static func join(_ solid: inout [UInt8], into field: inout [UInt8], _ w: Int, _ h: Int) {
+        let soft = softened(&solid, w, h, by: 1.5)
+        for i in field.indices { field[i] = Swift.max(field[i], UInt8(Swift.min(255, 2 * cut * Double(soft[i])))) }
+    }
+
+    /// The same shape as `outline`, as outlines the map itself draws: pictures come at a third of the screen's sharpness, however fine they
+    /// are made (owner, 27 Dec). For the whole loaded area at its own zoom step; in blocks, next to each other on all cores.
+    func traced(_ box: MKMapRect, step: Int) async -> [Contours.Shape] {
+        let scale = CGFloat(pow(2, -Double(step))), times = 2, side = 256, pixel = Double(1 / scale) / Double(times)   // a pixel in map points
+        let z = zoom(shape(scale)), latitude = MKMapPoint(x: box.midX, y: box.midY).coordinate.latitude
+        let solid = lines.filter { ($0.line.zoom == nil || $0.line.zoom == z) && !$0.line.rough && $0.line.coords.count > 1 && $0.rect.intersects(box) }
+        let w = Int((box.width * Double(scale)).rounded()) * times, h = Int((box.height * Double(scale)).rounded()) * times
+        guard !solid.isEmpty, w > 1, h > 1, w * h < 64_000_000 else { return [] }
+        let block = side * times, halo = 12 * times
+        var whole = [UInt8](repeating: 0, count: w * h)
+        await withTaskGroup(of: (x: Int, y: Int, data: [UInt8]).self) { group in
+            for y in stride(from: 0, to: h, by: block) {
+                for x in stride(from: 0, to: w, by: block) {
+                    let near = MKMapRect(x: box.minX + Double(x - halo) * pixel, y: box.minY + Double(y - halo) * pixel,
+                                         width: Double(block + 2 * halo) * pixel, height: Double(block + 2 * halo) * pixel)
+                    let here = solid.filter { $0.rect.intersects(near) }
+                    if here.isEmpty { continue }
+                    group.addTask {
+                        guard !Task.isCancelled, let f = self.field(here, near, latitude: latitude, scale: scale, grid: scale, fine: times,
+                                                                    renderer: MKOverlayRenderer(overlay: LayerOverlay())) else { return (x, y, []) }
+                        var data = f.data, solid = self.filled(f)
+                        Self.join(&solid, into: &data, f.width, f.height)
+                        return (x, y, data)
+                    }
+                }
+            }
+            for await b in group where b.data.count == (block + 2 * halo) * (block + 2 * halo) {
+                for row in 0..<Swift.min(block, h - b.y) {
+                    let from = (row + halo) * (block + 2 * halo) + halo, n = Swift.min(block, w - b.x), to = (b.y + row) * w + b.x
+                    whole.replaceSubrange(to..<to + n, with: b.data[from..<from + n])
+                }
+            }
+        }
+        guard !Task.isCancelled else { return [] }
+        let shapes = whole.withUnsafeBufferPointer { Contours.shapes($0, width: w, height: h, cut: 255 * Self.cut, within: 0.03, least: 2) }
+        func place(_ r: [Contours.Point]) -> [Contours.Point] { r.map { (box.minX + ($0.x + 0.5) * pixel, box.minY + ($0.y + 0.5) * pixel) } }
+        return shapes.map { (place($0.outer), $0.holes.map(place)) }
     }
 
     /// Blurred by a tent that spreads as much as a Gaussian of `sigma` pixels.

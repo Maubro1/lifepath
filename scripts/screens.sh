@@ -26,6 +26,8 @@ go() {   # name, seconds, arguments
 xcrun simctl location "$UDID" set 52.08899,5.16457 || true
 xcrun simctl ui "$UDID" appearance dark
 for l in "Most visited streets" All; do go "sat-${l%% *}" 45 -screen streets -appearance dark -satellite YES -mapLabels "$l" -span 1200; done
+for span in 500 200; do go "sat-$span" 45 -screen streets -appearance dark -satellite YES -mapLabels Few -span "$span"; done
+go "sat-20000" 40 -screen streets -appearance dark -satellite YES -mapLabels Few -span 20000
 go "sat-mine-out" 45 -screen streets -appearance dark -satellite YES -mapLabels "Most visited streets" -span 4000
 go "layers-mine" 25 -screen streets -appearance dark -satellite YES -mapLabels "Most visited streets" -layers 2
 xcrun simctl ui "$UDID" appearance light
