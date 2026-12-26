@@ -231,8 +231,8 @@ final class MapMatcherTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(share1(16, 2), 0.9)
     }
 
-    /// Good-looking fixes drift beside the road for 300 m and come back. A bus is on the road; a walk may have left it, and past 50 m
-    /// so may the bus.
+    /// Good-looking fixes drift beside the road for 300 m and come back. A bus is on the road; a walk may have left it, past 50 m
+    /// so may a car, and past 120 m the bus.
     func testABusBesideTheRoadIsOnIt() {
         let g = RoadGraph(ways: [way(1, .road, [(1, 0, 0), (2, 1200, 0)])])
         func links(_ off: Double, _ mode: TravelMode) -> Int {
@@ -244,7 +244,9 @@ final class MapMatcherTests: XCTestCase {
         }
         XCTAssertGreaterThan(links(35, .bus), 0)
         XCTAssertEqual(links(35, .walk), 0)
-        XCTAssertEqual(links(70, .bus), 0)
+        XCTAssertGreaterThan(links(70, .bus), 0)
+        XCTAssertEqual(links(70, .car), 0)
+        XCTAssertEqual(links(150, .bus), 0)
         // Round a long bend the drawn road is as long as the recorded path: that one is not drawn a second time beside it.
         let bend = (0...30).map { k -> (Int64, Double, Double) in (Int64(k), 1000 * sin(Double(k) * .pi / 60), 1000 * (1 - cos(Double(k) * .pi / 60))) }
         let curve = RoadGraph(ways: [way(1, .road, bend)])
@@ -332,6 +334,26 @@ final class MapMatcherTests: XCTestCase {
         let across = (0..<28).map { k -> (Double, Double, Double) in (120 + Double(k) * 4, 180 + Double(k) * 4.3, Double(k) * 4.3) }
         let on = (0..<30).map { k -> (Double, Double, Double) in (232 + Double(k) * 4, 300, 120 + Double(k) * 6) }
         XCTAssertFalse(drawn(up + across + on, .walk, speed: 1.5, on: corner).line.contains { hypot($0.north - 300, $0.east) < 20 })
+    }
+
+    /// On foot nobody gets 100 m on in 2 s: the way along the streets is drawn, not a line across the block. Off and back is no way at all.
+    func testLeapOnFootFollowsTheStreets() {
+        let corner = RoadGraph(ways: [way(1, .road, [(1, 0, 0), (2, 100, 0)]), way(2, .road, [(2, 100, 0), (3, 100, 300)])])
+        let stand = (0..<12).map { k -> (Double, Double, Double) in (Double(k) * 5, 20 + min(Double(k), 5) * 6, 0) }
+        let far = (0..<20).map { k -> (Double, Double, Double) in (57 + Double(k) * 5, 100, 80 + Double(k) * 7) }
+        let line = drawn(stand + far, .walk, speed: 1.4, on: corner).line
+        XCTAssertTrue(line.contains { hypot($0.north - 100, $0.east) < 5 }, "\(line)")
+        let there = (0..<8).map { k -> (Double, Double, Double) in (57 + Double(k) * 3, 100, 80 + Double(k) * 5) }
+        let home = (0..<20).map { k -> (Double, Double, Double) in (84 + Double(k) * 5, 50, 0) }
+        XCTAssertFalse(drawn(stand + there + home, .walk, speed: 0, on: corner).line.contains { hypot($0.north - 100, $0.east) < 5 })
+    }
+
+    /// GPS put a bus up to 100 m beside its road for half a minute, claiming 10 m: a bus is on the road. A car may have left it.
+    func testBusFarBesideItsRoadIsOnIt() {
+        let straight = RoadGraph(ways: [way(1, .road, [(1, 0, 0), (2, 1000, 0)])])
+        let ride = (0..<60).map { k -> (Double, Double, Double) in (Double(k), Double(k) * 14, (20...40).contains(k) ? 100 * sin(Double(k - 20) / 20 * .pi) : 0) }
+        XCTAssertLessThan(drawn(ride, .bus, speed: 14, on: straight).line.map { abs($0.east) }.max()!, 8)
+        XCTAssertGreaterThan(drawn(ride, .car, speed: 14, on: straight).line.map { abs($0.east) }.max()!, 80)
     }
 
     /// GPS wakes 70 m off and jumps to the walk a second later: the walk is on its street, the jump along the cross street is not.
