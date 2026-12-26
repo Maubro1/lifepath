@@ -29,7 +29,9 @@ struct NameView: Sendable {
         (x + (s.x * cos(heading) - s.y * sin(heading)) * scale, y + (s.x * sin(heading) + s.y * cos(heading)) * scale)
     }
     var metresPerPoint: Double { scale / pointsPerMetre(MKMapPoint(x: x, y: y).coordinate.latitude) }
-    var reach: Double { max(width, height) }   // names are ready this far from the middle: half a screen past the edge and more
+    static let margin = 250.0   // names are ready this far past the edge of the screen
+    var reach: Double { max(width, height) / 2 + Self.margin }
+    func near(_ p: MapNames.Point) -> Bool { abs(p.x) < width / 2 + Self.margin && abs(p.y) < height / 2 + Self.margin }
 }
 
 struct Sight: Sendable {
@@ -62,7 +64,7 @@ struct Sight: Sendable {
         if let d = done, d.asked == asked {
             let zoom = v.scale / d.view.scale, moved = hypot(v.x - d.view.x, v.y - d.view.y) / d.view.scale
             let turned = abs(remainder(v.heading - d.view.heading, 2 * .pi))
-            let fine = moved < d.view.reach * 0.25 && (still ? abs(zoom - 1) < 0.02 && turned < 0.02 : zoom > 0.7 && zoom < 1.25)
+            let fine = moved < NameView.margin / 2 && (still ? abs(zoom - 1) < 0.02 && turned < 0.02 : zoom > 0.7 && zoom < 1.25)
             if fine { if still { look() }; return }
         }
         start()
@@ -84,7 +86,7 @@ struct Sight: Sendable {
     /// Sights come from Apple, a square of the map at a time, each asked for once; one question at once, as it allows about 50 a minute.
     private func look() {
         guard search == nil, let v = view, let a = asked, a.labels != .few, v.metresPerPoint <= NameSource.sightsUpTo else { return }
-        let side = pow(2, (log2(v.scale)).rounded(.up) + 10), half = v.reach / 2 * v.scale
+        let side = pow(2, (log2(v.scale)).rounded(.up) + 10), half = max(v.width, v.height) / 2 * v.scale
         var cells: [(key: String, rect: MKMapRect, far: Double)] = []
         for i in Int((v.x - half) / side)...Int((v.x + half) / side) {
             for j in Int((v.y - half) / side)...Int((v.y + half) / side) {
@@ -160,7 +162,7 @@ actor NameSource {
             guard !spots.isEmpty else { return }
             wanted.append(n); boxes.append(MapNames.Name(width: size.width, height: size.height, gap: gap, spots: spots, again: again))
         }
-        let near = { (p: MapNames.Point) in abs(p.x) < v.reach && abs(p.y) < v.reach }
+        let near = { (p: MapNames.Point) in v.near(p) }
 
         if metres <= NameSource.sightsUpTo, labels != .few {
             // Of all the stops Apple knows only the one at each railway station.

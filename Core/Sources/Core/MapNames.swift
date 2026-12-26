@@ -21,7 +21,7 @@ public enum MapNames {
     }
 
     /// The names that fit, the most important first in `names`; `taken`: what already stands on the map. At most `most` in all.
-    public static func placed(_ names: [Name], taken: [Name] = [], most: Int = 150) -> [(name: Int, spot: Spot)] {
+    public static func placed(_ names: [Name], taken: [Name] = [], most: Int = 250) -> [(name: Int, spot: Spot)] {
         var boxes = taken.flatMap { n in n.spots.map { Box($0, n.width, n.height) } }, out: [(name: Int, spot: Spot)] = []
         for (i, n) in names.enumerated() {
             var own: [Spot] = []
