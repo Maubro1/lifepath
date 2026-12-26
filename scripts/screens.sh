@@ -36,5 +36,9 @@ done
 for span in 1500 200 4000 20000; do go "sat-$span" 35 -screen streets -appearance dark -satellite YES -mapLabels Few -span "$span"; done
 go "speed" 35 -screen streets -appearance dark -satellite YES -mapLabels Few -span 1500 -lineColour "By speed"
 go "layers" 20 -screen streets -appearance dark -satellite YES -layers 2
+go "settings" 10 -screen settings -appearance light
 go "settings-lines" 10 -screen settings -appearance light -scroll lines
+go "settings-map" 10 -screen settings -appearance dark -scroll map
+go "settings-data" 10 -screen settings -appearance light -scroll data
+go "settings-end" 10 -screen settings -appearance light -scroll end
 ls -la ~/Library/Logs/DiagnosticReports | grep -i lifepath > screens/crashes.txt 2>&1 || true
