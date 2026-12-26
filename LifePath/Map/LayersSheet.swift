@@ -35,7 +35,7 @@ struct LayersSheet: View {
                         speedLabel("Top speed 40 km/h and over", "Trains, most car and bus trips")
                     }
                 } header: { Text("Your lines") } footer: {
-                    Text("For lines, Fog and Heat. Top speed is the fastest a trip went for 15 seconds.")
+                    Text("For lines, Fog and Heat. Top speed is the fastest a trip went for 15 seconds.\n\nHeat gets warmer the more often you go somewhere and the longer you stay. Your number one spot is the hottest.")
                 }
                 Section("Map") {
                     Picker("Map style", selection: $satellite) {

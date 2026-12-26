@@ -21,14 +21,23 @@ final class LayerRenderer: MKOverlayRenderer, @unchecked Sendable {
     private let lock = NSLock()
     private var content: LayerContent?
 
-    func set(_ new: LayerContent?) {
+    /// `area`: what was loaded. Outside it a square already drawn is still right after a pan and stays; with new data (`changed`) it may not be.
+    func set(_ new: LayerContent?, area: MKMapRect, changed: Bool) {
         lock.lock(); let old = content; content = new; lock.unlock()
         guard let new, let old, new.style == old.style else { setNeedsDisplay(); return }
         let was = old.items, now = new.items   // computed: read once, not once per key
-        var dirty = MKMapRect.null
-        for (k, r) in now where was[k] == nil { dirty = dirty.union(r) }
-        for (k, r) in was where now[k] == nil { dirty = dirty.union(r) }
-        if !dirty.isNull { setNeedsDisplay(dirty.insetBy(dx: -dirty.width * 0.02 - 2000, dy: -dirty.height * 0.02 - 2000)) }
+        let items = now.filter { was[$0.key] == nil }.map(\.value) + was.filter { now[$0.key] == nil }.map(\.value)
+        let dirty = items.map { $0.intersection(area) }.filter { !$0.isNull }
+            .map { MapArea.Box(minX: $0.minX, minY: $0.minY, maxX: $0.maxX, maxY: $0.maxY) }
+        for b in MapArea.joined(dirty) {   // far-apart changes apart: what lies between them on screen is not redrawn
+            let r = MKMapRect(x: b.minX, y: b.minY, width: b.maxX - b.minX, height: b.maxY - b.minY)
+            setNeedsDisplay(r.insetBy(dx: -r.width * 0.02 - 2000, dy: -r.height * 0.02 - 2000))
+        }
+        guard changed else { return }
+        let w = MKMapRect.world
+        for r in [MKMapRect(x: 0, y: 0, width: w.width, height: area.minY), MKMapRect(x: 0, y: area.maxY, width: w.width, height: w.maxY - area.maxY),
+                  MKMapRect(x: 0, y: area.minY, width: area.minX, height: area.height), MKMapRect(x: area.maxX, y: area.minY, width: w.maxX - area.maxX, height: area.height)]
+        where r.width > 0 && r.height > 0 { setNeedsDisplay(r) }
     }
 
     override func draw(_ mapRect: MKMapRect, zoomScale: MKZoomScale, in context: CGContext) {
@@ -198,7 +207,7 @@ struct LinesContent: LayerContent {
 
     init(_ lines: [MapLine], colour: LineColour, shadowed: Bool, dark: Bool) {
         self.colour = colour; self.shadowed = shadowed; self.dark = dark
-        self.lines = lines.map { (mapRect($0.coords, pad: 400), $0) }
+        self.lines = lines.map { ($0.rect, $0) }
         zooms = Set(lines.compactMap(\.zoom)).sorted()
     }
 
@@ -319,12 +328,12 @@ struct LinesContent: LayerContent {
 // MARK: - heat
 
 /// Where you go most: every trip line added into a soft density image per tile (a quarter of its pixels, blurred once),
-/// coloured through the warm ramp. Places glow by time spent. Scaled by the busiest spot loaded at this zoom.
+/// coloured through the warm ramp. Places glow by visits and hours together. Scaled by the hottest spot.
 struct HeatContent: LayerContent {
     var lines: [(key: String, rect: MKMapRect, points: [MKMapPoint])]
-    var places: [(point: MKMapPoint, hours: Double)]
+    var places: [(point: MKMapPoint, count: Double)]
     var grid: GridIndex
-    var max: Double   // passes through the busiest cell at the loading zoom
+    var max: Double   // what the hottest spot counts
     var dark: Bool
     /// A Gaussian blur row with standard deviation `sigma` buffer px, normalised: one pass whose width follows the zoom smoothly.
     static func row(sigma: Double) -> [Float] {
@@ -343,11 +352,15 @@ struct HeatContent: LayerContent {
     static let pass: Float = 1 / 4096   // grey added per trip (plusLighter clamps at 1): up to 4096 passes; count = value × 4096
 
     var style: String { "heat\(dark)\(Int(max))" }
-    var items: [String: MKMapRect] { Dictionary(lines.map { ($0.key, $0.rect) }, uniquingKeysWith: { a, _ in a }) }
+    var items: [String: MKMapRect] {
+        var out = Dictionary(lines.map { ($0.key, $0.rect) }, uniquingKeysWith: { a, _ in a })
+        for p in places { out["p\(p.point.x),\(p.point.y),\(Int(p.count * 4))"] = MKMapRect(x: p.point.x - 800, y: p.point.y - 800, width: 1600, height: 1600) }
+        return out
+    }
 
-    init(_ lines: [(key: String, coords: [(lat: Double, lon: Double)])], places: [(lat: Double, lon: Double, hours: Double)], max: Double, dark: Bool) {
+    init(_ lines: [(key: String, coords: [(lat: Double, lon: Double)])], places: [(lat: Double, lon: Double, count: Double)], max: Double, dark: Bool) {
         self.lines = lines.map { ($0.key, mapRect($0.coords, pad: 800), mapPoints($0.coords)) }
-        self.places = places.map { (MKMapPoint(CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon)), $0.hours) }
+        self.places = places.map { (MKMapPoint(CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon)), $0.count) }
         grid = GridIndex(self.lines.map(\.rect))
         self.max = max; self.dark = dark
     }
@@ -385,11 +398,6 @@ struct HeatContent: LayerContent {
             density.setStrokeColor(gray: 1, alpha: CGFloat(Self.pass)); density.setLineWidth(width)
             density.addPath(path); density.strokePath()   // one stroke per trip: a trip counts once where it overlaps itself
         }
-        for p in places where near.contains(p.point) {
-            let c = b(p.point), r = 5.0 * k   // place glows shrink with the lines
-            density.setFillColor(gray: 1, alpha: CGFloat(Swift.min(1, Double(Self.pass) * (1 + log1p(p.hours)))))
-            density.fillEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
-        }
         guard let data = density.data else { return }
         // One Gaussian blur pass: the lines soften into gradients as wide as this zoom calls for.
         var src = vImage_Buffer(data: data, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: w * 4)
@@ -409,11 +417,31 @@ struct HeatContent: LayerContent {
             }
         }
         // Colour through the ramp, the count restored from the blur's spread.
-        var rgba = [UInt8](repeating: 0, count: ow * oh * 4)
+        var level = [Double](repeating: 0, count: ow * oh)
         for i in 0..<(ow * oh) {
             let count = Double(big[i] / Self.pass) * gain
-            guard count > 0.05 else { continue }
-            let c = HeatRamp.colour(HeatRamp.level(count: count, max: max, full: Self.full)), k = i * 4
+            if count > 0.05 { level[i] = HeatRamp.level(count: count, max: max, full: Self.full) }
+        }
+        // A place is a soft round glow of the same size whatever it counts, flowing into the lines (a smooth maximum of the two).
+        let glow: Double = 9 * k, reach: Double = 3 * glow, spread: Double = 2 * glow * glow   // screen points; they shrink with the lines
+        for p in places {
+            let x = (p.point.x - rect.minX) * Double(scale), y = (p.point.y - rect.minY) * Double(scale)
+            let x0 = Swift.max(0, Int(x - reach)), x1 = Swift.min(ow - 1, Int(x + reach)), y0 = Swift.max(0, Int(y - reach)), y1 = Swift.min(oh - 1, Int(y + reach))
+            guard x0 <= x1, y0 <= y1 else { continue }
+            let top = HeatRamp.level(count: p.count, max: max, full: Self.full)
+            for j in y0...y1 {
+                for i in x0...x1 {
+                    let dx: Double = Double(i) + 0.5 - x, dy: Double = Double(j) + 0.5 - y
+                    let far: Double = dx * dx + dy * dy
+                    let own: Double = top * exp(-far / spread), was: Double = level[j * ow + i]
+                    let sum: Double = pow(was, 4) + pow(own, 4)
+                    level[j * ow + i] = Swift.min(1, pow(sum, 0.25))
+                }
+            }
+        }
+        var rgba = [UInt8](repeating: 0, count: ow * oh * 4)
+        for i in 0..<(ow * oh) where level[i] > 0.01 {
+            let c = HeatRamp.colour(level[i]), k = i * 4
             rgba[k] = UInt8(c.r * c.a * 255); rgba[k + 1] = UInt8(c.g * c.a * 255); rgba[k + 2] = UInt8(c.b * c.a * 255); rgba[k + 3] = UInt8(c.a * 255)
         }
         guard let provider = CGDataProvider(data: Data(rgba) as CFData),

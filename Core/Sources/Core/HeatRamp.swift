@@ -18,10 +18,20 @@ public enum HeatRamp {
         return (mix(16), mix(8), mix(0), a.a + (b.a - a.a) * t)
     }
 
-    /// How hot `count` passes are: cumulative and logarithmic. Full heat needs at least `full` passes, so a single walk is a
-    /// faint mustard trace even in a young diary; with more history the busiest spot at this zoom sets the top.
+    /// How hot `count` passes are, compared with the hottest spot (`max`, at least `full`, so a young diary starts faint). It rises
+    /// slowly: only what comes near the hottest spot gets near its colour. One pass always keeps the same faint trace, however hot the top gets.
     public static func level(count: Double, max: Double, full: Double = 40) -> Double {
         guard max > 0, count > 0 else { return 0 }
-        return min(1, log1p(count) / log1p(Swift.max(max, full)))
+        guard count > 1 else { return 0.19 * count }
+        return min(1, 0.19 + 0.81 * pow(log(count) / log(Swift.max(max, full)), 1.7))
+    }
+
+    /// How much each place counts between `from` and `to`, in passes: 1 for every visit and 1 for every hour there, so often
+    /// and long both make it hot.
+    public static func stays(_ visits: [Visit], from: Date, to: Date) -> [Int64: Double] {
+        visits.reduce(into: [:]) { sum, v in
+            let time = min(v.end, to).timeIntervalSince(max(v.start, from))
+            if let id = v.placeId, time > 0 { sum[id, default: 0] += 1 + time / 3600 }
+        }
     }
 }

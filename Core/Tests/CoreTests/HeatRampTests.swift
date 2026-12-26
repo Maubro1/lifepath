@@ -23,9 +23,23 @@ final class HeatRampTests: XCTestCase {
         XCTAssertEqual(HeatRamp.level(count: 0, max: 50), 0)
         XCTAssertEqual(HeatRamp.level(count: 50, max: 50), 1, accuracy: 1e-9)
         XCTAssertLessThan(HeatRamp.level(count: 5, max: 50), HeatRamp.level(count: 6, max: 50))
-        XCTAssertGreaterThan(HeatRamp.level(count: 5, max: 50), 0.4)   // one walk already shows clearly (log, not linear)
+        XCTAssertGreaterThan(HeatRamp.level(count: 5, max: 50), 0.3)   // a few walks already show clearly (log, not linear)
+        XCTAssertLessThan(HeatRamp.level(count: 40, max: 450), 0.6)    // the hottest spot sets the scale: 40 passes are no longer full heat
+        XCTAssertLessThan(HeatRamp.level(count: 200, max: 450), 0.9)   // number two stays below number one
+        XCTAssertEqual(HeatRamp.level(count: 1, max: 100_000), HeatRamp.level(count: 1, max: 50), accuracy: 1e-9)   // one walk never fades away
         XCTAssertEqual(HeatRamp.level(count: 80, max: 50), 1)        // clamped
         XCTAssertEqual(HeatRamp.level(count: 3, max: 0), 0)
+    }
+
+    func testOftenAndLongBothHeat() {
+        func at(_ h: Double) -> Date { Date(timeIntervalSince1970: h * 3600) }
+        let v = [Visit(start: at(0), end: at(1), placeId: 1), Visit(start: at(5), end: at(6), placeId: 1), Visit(start: at(10), end: at(12), placeId: 2),
+                 Visit(start: at(20), end: at(30), placeId: 3), Visit(start: at(0), end: at(9), placeId: nil)]
+        let s = HeatRamp.stays(v, from: at(0.5), to: at(24))
+        XCTAssertEqual(s[1] ?? 0, 3.5, accuracy: 1e-9)   // twice, and only the time inside the period
+        XCTAssertEqual(s[2] ?? 0, 3, accuracy: 1e-9)
+        XCTAssertEqual(s[3] ?? 0, 5, accuracy: 1e-9)     // still there when the period ends
+        XCTAssertEqual(s.count, 3)
     }
 
     func testOneWalkStaysFaint() {

@@ -27,6 +27,7 @@ enum MapLabels: String, CaseIterable {
 struct MapLine: Sendable {
     var key: String           // trip start, segment, rough flag, tolerance and a content hash: equal keys draw the same line
     var rough: Bool           // a stretch of rough fixes, drawn thin and dashed
+    var rect: MKMapRect       // around it, worked out while loading so that showing it costs the main thread nothing
     var coords: [(lat: Double, lon: Double)]
     var speeds: [Double]      // per coord, unknowns filled with the trip median
     var modes: [TravelMode?]  // per coord; nil: unsure or unknown
@@ -38,16 +39,20 @@ struct MapLine: Sendable {
 }
 
 struct MapData: Sendable {
-    var generation: Int
+    var generation = 0
+    var area: MapArea               // what is loaded: well beyond the screen, so lines are there before you reach them
+    var street = false              // loaded with place outlines
+    var changed = true              // false: only the area moved, the diary and the options stayed the same
+    var thickKey = 0                // the lines the thicker stretches were worked out from; 0: not from these lines
+    var rect: MKMapRect { MKMapRect(x: area.box.minX, y: area.box.minY, width: area.box.maxX - area.box.minX, height: area.box.maxY - area.box.minY) }
     var lines: [MapLine] = []
     var heatLines: [(key: String, coords: [(lat: Double, lon: Double)])] = []   // every cached trip in the region, in Heat mode
-    var heatPlaces: [(lat: Double, lon: Double, hours: Double)] = []
-    var heatMax = 0.0                                                           // passes through the busiest cell at this zoom
-    var places: [Place] = []                    // pins visible at the end of the range, in the visible region
+    var heatPlaces: [(lat: Double, lon: Double, count: Double)] = []   // visits plus hours in the period
+    var heatMax = 0.0                                                           // the hottest spot: a place anywhere, or the busiest cell at this zoom
+    var places: [Place] = []                    // every pin visible at the end of the range
     var outlines: [Int64: Set<PlaceCell>] = [:] // their regions, at street zoom only
     var fog: [(key: String, stroke: FogStroke)] = []   // what clears the fog, in Fog mode
     var fogFills: [FogFill] = []                       // closed pockets (narrow strips, city blocks no street crosses), cleared whole
-    var here: Here?                                    // the area under the map centre, for the place chip
     var today: (distance: Double, steps: Int?, newStreets: Int)?
     var walked: (covered: Int, total: Int)?     // the tally; nil before the first coverage run
     var bike = false                            // whether the tally counted cycling
@@ -96,8 +101,10 @@ struct MapOptions: Equatable {
 @MainActor @Observable final class MapLoader {
     var options = MapOptions()
     private(set) var data: MapData?
+    private(set) var here: Here?   // the area under the map centre, for the place chip
     @ObservationIgnored private var region: MKCoordinateRegion?
     @ObservationIgnored private var width = 0.0
+    @ObservationIgnored private var still = true      // the map stands still
     @ObservationIgnored private var active = false
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
@@ -105,15 +112,19 @@ struct MapOptions: Equatable {
     @ObservationIgnored private var liveTask: Task<Void, Never>?
     @ObservationIgnored private var loading = false   // a load is running
     @ObservationIgnored private var again = false     // new data came in meanwhile
+    @ObservationIgnored private var pending: MapArea?                 // what the running load brings; nil while it still waits
+    @ObservationIgnored private var changed = true                    // the diary or the options changed since the last load shown
+    @ObservationIgnored private var shownOptions: MapOptions?
+    @ObservationIgnored private var settling: Task<Void, Never>?
 
     private struct Query: Sendable {
         var minLat, maxLat, minLon, maxLon: Double
         var from, to: Date
-        var recorded, street, zoomedOut: Bool   // in the order the call passes them
+        var recorded, street: Bool
         var mode: MapMode
         var bike: Bool
-        var metresPerPoint: Double
-        var centerLat, centerLon: Double
+        var metresPerPoint: Double   // the finest of this zoom step
+        var area: MapArea
         var places: [Place]   // in memory, refreshed by each places run; the loader never reads them per pan
         var slow = true, fast = true, thicker = true
 
@@ -125,7 +136,7 @@ struct MapOptions: Equatable {
 
     func setActive(_ on: Bool) {
         active = on
-        if on { reload() } else { task?.cancel(); task = nil; loading = false; liveTask?.cancel(); liveTask = nil }
+        if on { reload() } else { task?.cancel(); task = nil; loading = false; liveTask?.cancel(); liveTask = nil; settling?.cancel() }
     }
 
     /// New data for the same view: a running load finishes first. Starting over each time kept a new view empty while trips were processed.
@@ -142,41 +153,152 @@ struct MapOptions: Equatable {
         }
     }
 
-    func regionChanged(_ r: MKCoordinateRegion, width w: Double) {
-        region = r; width = w
-        reload(debounce: true)
+    /// Called for every step of a moving map too: the next part loads before you reach the edge of what is there.
+    func regionChanged(_ r: MKCoordinateRegion, width w: Double, still: Bool) {
+        region = r; width = w; self.still = still
+        guard active, w > 0 else { return }
+        follow()
+        if still { settle() }
     }
 
-    func reload(debounce: Bool = false) {
+    /// Loads around the screen when it nears the edge of what is loaded, and once the map stands still at another zoom.
+    private func follow() {
+        guard let r = region else { return }
+        let view = Self.box(r)
+        if let d = data, !changed, still ? d.area.covers(view, width: width) && d.street == Self.street(r) : d.area.holds(view) { return }
+        if loading {   // a load that still brings what is on screen goes on, however far the map moves meanwhile
+            guard let p = pending, !p.holds(view, margin: 0) || (still && p.step != MapArea.step(view, width: width)) else { return }
+        }
+        start(wait: true)
+    }
+
+    func reload() { changed = true; start(wait: false) }
+
+    private static func street(_ r: MKCoordinateRegion) -> Bool { r.span.latitudeDelta * 111_000 < 2000 }
+
+    // shortcut: no antimeridian wrap; fine unless the owner maps across 180°
+    private static func box(_ r: MKCoordinateRegion) -> MapArea.Box {
+        func x(_ lon: Double) -> Double { (lon + 180) / 360 * MapArea.world }
+        func y(_ lat: Double) -> Double { MKMapPoint(CLLocationCoordinate2D(latitude: max(-85, min(85, lat)), longitude: 0)).y }
+        let c = r.center, s = r.span
+        return MapArea.Box(minX: x(c.longitude - s.longitudeDelta / 2), minY: y(c.latitude + s.latitudeDelta / 2),
+                           maxX: x(c.longitude + s.longitudeDelta / 2), maxY: y(c.latitude - s.latitudeDelta / 2))
+    }
+
+    private func query(_ r: MKCoordinateRegion) -> Query {
+        let area = MapArea(around: Self.box(r), width: width), range = options.range(now: Date())
+        let a = MKMapPoint(x: area.box.minX, y: area.box.maxY).coordinate, b = MKMapPoint(x: area.box.maxX, y: area.box.minY).coordinate
+        let metresPerPoint: Double = pow(2, Double(area.step - 1)) / pointsPerMetre((a.latitude + b.latitude) / 2)
+        return Query(minLat: a.latitude, maxLat: b.latitude, minLon: a.longitude, maxLon: b.longitude,
+                     from: range.from, to: range.to, recorded: options.recorded, street: Self.street(r),
+                     mode: options.mode, bike: UserDefaults.standard.bool(forKey: "countCycling"), metresPerPoint: metresPerPoint, area: area,
+                     places: PlaceService.shared.places, slow: options.slowTrips, fast: options.fastTrips, thicker: options.thicker)
+    }
+
+    private func start(wait: Bool) {
         task?.cancel()
-        guard active, let r = region, width > 0 else { return }
+        guard active, region != nil, width > 0 else { return }
         lastLoad = Date()
-        let c = r.center, range = options.range(now: Date())
-        let metresPerPoint = r.span.longitudeDelta * 111_320 * cos(c.latitude * .pi / 180) / width
-        // shortcut: no antimeridian wrap; fine unless the owner maps across 180°
-        let q = Query(minLat: max(-90, c.latitude - r.span.latitudeDelta * 0.6), maxLat: min(90, c.latitude + r.span.latitudeDelta * 0.6),
-                      minLon: c.longitude - r.span.longitudeDelta * 0.6, maxLon: c.longitude + r.span.longitudeDelta * 0.6,
-                      from: range.from, to: range.to, recorded: options.recorded,
-                      street: r.span.latitudeDelta * 111_000 < 2000, zoomedOut: metresPerPoint > 7.5,
-                      mode: options.mode, bike: UserDefaults.standard.bool(forKey: "countCycling"), metresPerPoint: metresPerPoint, centerLat: c.latitude, centerLon: c.longitude,
-                      places: PlaceService.shared.places, slow: options.slowTrips, fast: options.fastTrips, thicker: options.thicker)   // half the cache's 15 m tolerance per screen point
-        generation += 1
-        let gen = generation
-        loading = true; again = false
+        loading = true; again = false; pending = nil
         task = Task {
-            if debounce { do { try await Task.sleep(for: .milliseconds(300)) } catch { return } }
-            guard let diary = Recorder.shared.readDiary else { loading = false; return }   // locked before first unlock
-            let work = Task.detached(priority: .userInitiated) { try MapLoader.load(diary, q, generation: gen) }
+            if wait { do { try await Task.sleep(for: .milliseconds(150)) } catch { return } }   // a fast pan or zoom counts once
+            guard let diary = Recorder.shared.readDiary, let r = region else { loading = false; return }   // locked before first unlock
+            let q = query(r), wanted = options, fresh = changed
+            pending = q.area; changed = false
+            let work = Task.detached(priority: .userInitiated) { try MapLoader.load(diary, q) }
             let result = await withTaskCancellationHandler { try? await work.value } onCancel: { work.cancel() }
-            guard !Task.isCancelled else { return }   // the load that replaced this one is running
-            loading = false
-            if let result { data = result }
-            if again { reload() }
+            // The load that replaced this one is running: it must know that this one never showed the new data.
+            guard !Task.isCancelled else { changed = changed || fresh; return }
+            guard var out = result else { changed = changed || fresh; loading = false; return }
+            out.changed = fresh
+            let old = shownOptions == wanted ? data : nil   // what else is on the map stays until its successor is ready
+            if q.mode == .fog { out.fogFills = old?.fogFills ?? [] }
+            if q.mode == .streets, !q.recorded, q.thicker { await thicken(&out, q, old: old) }
+            guard !Task.isCancelled else { changed = changed || fresh; return }
+            loading = false; pending = nil; shownOptions = wanted
+            show(out)
+            settle()
+            if again { reload() } else { follow() }
         }
     }
 
-    private nonisolated static func load(_ diary: Diary, _ q: Query, generation: Int) throws -> MapData {
-        var out = MapData(generation: generation)
+    private func show(_ d: MapData) {
+        generation += 1
+        data = d
+        data?.generation = generation
+    }
+
+    /// Adds the thicker streets. When they take long the trips themselves show first, with the thicker streets already there.
+    private func thicken(_ out: inout MapData, _ q: Query, old: MapData?) async {
+        let lines = out.lines, thick = old?.lines.filter { $0.zoom != nil } ?? []
+        var h = Hasher()
+        for l in lines { h.combine(l.key) }
+        for v in [q.area.box.minX, q.area.box.minY, q.area.box.maxX, q.area.box.maxY, Double(q.area.step)] { h.combine(v) }
+        out.thickKey = h.finalize()
+        if let old, old.thickKey == out.thickKey { out.lines += thick; return }   // the same trips: nothing to work out again
+        let work = Task.detached(priority: .userInitiated) { MapLoader.bundled(lines, q) }
+        var plain = out
+        plain.thickKey = 0; plain.lines += thick
+        let first = plain
+        let early = Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            if !Task.isCancelled { show(first) }
+        }
+        out.lines = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel(); early.cancel() }
+        early.cancel()
+    }
+
+    /// Once the map stands still: the name for the chip, and in Fog the closed pockets around the screen. Those need a fine grid,
+    /// too much work for the whole loaded area; pockets found before stay.
+    private func settle() {
+        settling?.cancel()
+        guard active, let r = region else { return }
+        let strokes = options.mode == .fog && shownOptions == options ? data?.fog ?? [] : []
+        settling = Task {
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            guard let diary = Recorder.shared.readDiary else { return }
+            let bike = UserDefaults.standard.bool(forKey: "countCycling"), lat = r.center.latitude, lon = r.center.longitude
+            let found = await Task.detached(priority: .userInitiated) { try? MapLoader.locate(diary, lat: lat, lon: lon, bike: bike) }.value
+            guard !Task.isCancelled else { return }
+            if found != here { here = found }
+            guard !strokes.isEmpty else { return }
+            let b = Self.fogBox(r)
+            let fills = await Task.detached(priority: .userInitiated) { try? MapLoader.pockets(diary, strokes.map(\.stroke), b) }.value
+            guard !Task.isCancelled, let fills, var d = data else { return }
+            let inside: (FogFill) -> Bool = { f in f.rects.allSatisfy { $0.minLat >= b.minLat && $0.maxLat <= b.maxLat && $0.minLon >= b.minLon && $0.maxLon <= b.maxLon } }
+            let before = d.fogFills.filter(inside)
+            let same = before.count == fills.count && zip(before, fills).allSatisfy { x, y in x.rects.elementsEqual(y.rects, by: { $0 == $1 }) }
+            if same { return }
+            d.fogFills = d.fogFills.filter { !inside($0) } + fills
+            d.changed = false
+            show(d)
+        }
+    }
+
+    private nonisolated static func locate(_ diary: Diary, lat: Double, lon: Double, bike: Bool) throws -> Here? {
+        let found = Areas.locate(lat: lat, lon: lon, in: try diary.areas(minLat: lat, maxLat: lat, minLon: lon, maxLon: lon))
+        let progress = Dictionary(try diary.areaProgress(bike: bike).map { ($0.areaId, $0) }, uniquingKeysWith: { a, _ in a })
+        guard let city = found.city, let a = found.neighbourhood, let p = progress[a.id] ?? progress[city.id] else { return nil }
+        return Here(name: progress[a.id] != nil ? a.name : city.name, cityId: city.id, covered: p.covered, total: p.total)
+    }
+
+    private nonisolated static func pockets(_ diary: Diary, _ strokes: [FogStroke], _ b: (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double)) throws -> [FogFill] {
+        // Past 50 km a city block is about a screen point: its streets are not worth reading.
+        let ways = (b.maxLat - b.minLat) * 111_320 > 50_000 ? []
+            : try diary.ways(minLat: b.minLat, maxLat: b.maxLat, minLon: b.minLon, maxLon: b.maxLon).filter { $0.kind != .ferry && $0.kind != .rail }   // nobody walks the tracks: they don't keep a gap foggy
+        var stored: [Tile: Bool] = [:]
+        return Fog.enclosedGaps(strokes, minLat: b.minLat, maxLat: b.maxLat, minLon: b.minLon, maxLon: b.maxLon, ways: ways.map(\.coords)) { lat, lon in
+            guard !ways.isEmpty else { return false }
+            let t = Tile(lat: lat, lon: lon)
+            if let known = stored[t] { return known }
+            let known = (try? diary.hasTile(t, version: OSM.version)) ?? false
+            stored[t] = known
+            return known
+        }
+    }
+
+    private nonisolated static func load(_ diary: Diary, _ q: Query) throws -> MapData {
+        var out = MapData(area: q.area, street: q.street)
         let modesByTrip = q.mode == .fog ? try diary.modes(from: q.from, to: q.to) : [:]   // one read for every trip in range
         var trips: [(coords: [(lat: Double, lon: Double)], speeds: [Double], modes: [TravelMode?], start: Date, segment: Int, rough: Bool)] = []
         var after = q.from.addingTimeInterval(-0.001)   // reads are `t > after`: keep a point exactly at `from`
@@ -259,26 +381,25 @@ struct MapOptions: Equatable {
         try add(Trips.split(carry))
         // Pins as they stood at the end of the range: a past period shows the pins of that time.
         out.places = q.places.filter { p in
-            guard p.isVisible(at: q.to), let pin = p.pin else { return false }
-            return (q.minLat...q.maxLat).contains(pin.lat) && (q.minLon...q.maxLon).contains(pin.lon)
+            p.isVisible(at: q.to) && p.pin != nil
         }
-        if q.street { for p in out.places { out.outlines[p.id] = p.region() } }
+        if q.street {
+            for p in out.places {
+                guard let pin = p.pin, (q.minLat...q.maxLat).contains(pin.lat), (q.minLon...q.maxLon).contains(pin.lon) else { continue }
+                out.outlines[p.id] = p.region()
+            }
+        }
         out.bike = q.bike
         out.walked = try diary.streetsWalked(bike: q.bike)
-        let progress = Dictionary(try diary.areaProgress(bike: q.bike).map { ($0.areaId, $0) }, uniquingKeysWith: { a, _ in a })
-        let found = Areas.locate(lat: q.centerLat, lon: q.centerLon,
-                                 in: try diary.areas(minLat: q.centerLat, maxLat: q.centerLat, minLon: q.centerLon, maxLon: q.centerLon))
-        if let city = found.city, let a = found.neighbourhood, let p = progress[a.id] ?? progress[city.id] {
-            out.here = Here(name: progress[a.id] != nil ? a.name : city.name, cityId: city.id, covered: p.covered, total: p.total)
-        }
         let start = Calendar.current.startOfDay(for: Date())
         let key = Days.key(Date(), .current)
         let day = try diary.days().first { $0.summary.day == key }
         out.today = (day?.summary.distance ?? 0, day?.steps, try diary.newStreets(from: start, to: .distantFuture, bike: q.bike))
         if q.mode == .heat {
-            // Heat: every cached trip in the region in the chosen period (owner, 23 Nov 2026); the busiest cell (4 screen points) sets the scale at this zoom.
+            // Heat: every cached trip in the region in the chosen period (owner, 23 Nov 2026); the busiest cell (4 screen points) sets the scale
+            // for everything loaded, so the colours hold still while you pan.
             let cached = try diary.tripLines(minLat: q.minLat, maxLat: q.maxLat, minLon: q.minLon, maxLon: q.maxLon, from: q.from, to: q.to)
-            let cell = 4 * q.metresPerPoint, k = cos((q.minLat + q.maxLat) / 2 * .pi / 180)
+            let cell = 4 * 2.0.squareRoot() * q.metresPerPoint, k = cos((q.minLat + q.maxLat) / 2 * .pi / 180)
             var passes: [Int64: Double] = [:]
             for l in cached {
                 guard q.keep(l.topSpeed) else { continue }   // the top-speed choice holds in Heat too
@@ -292,21 +413,26 @@ struct MapOptions: Equatable {
                 }
                 for c in seen { passes[c, default: 0] += 1 }
                 let c = l.coords.map { (lat: $0.lat, lon: $0.lon) }
-                out.heatLines.append(("h\(l.start.timeIntervalSince1970)", Simplify.douglasPeucker(c, tolerance: q.metresPerPoint / 2).map { c[$0] }))
+                out.heatLines.append(("h\(l.start.timeIntervalSince1970)-\(q.area.step)", Simplify.douglasPeucker(c, tolerance: q.metresPerPoint / 2).map { c[$0] }))
             }
-            out.heatMax = passes.values.max() ?? 0
-            out.heatPlaces = q.places.compactMap { p in p.pin.map { (lat: $0.lat, lon: $0.lon, hours: p.totalSeconds / 3600) } }
+            let stays = HeatRamp.stays(try diary.visits(from: q.from, to: q.to), from: q.from, to: q.to)
+            out.heatMax = max(passes.values.max() ?? 0, stays.values.max() ?? 0)   // the hottest place counts wherever it is, so colours mean the same everywhere
+            out.heatPlaces = q.places.compactMap { p in
+                guard let pin = p.pin, let count = stays[p.id] else { return nil }
+                return (lat: pin.lat, lon: pin.lon, count: count)
+            }
         } else if q.mode == .fog {
-            // Fog: every cached trip line in the region in the chosen period, plus this period's live lines so a trip clears at once. Read over at
-            // least 3 km around the view, so a closed pocket reaching past the screen edge is still seen whole when zoomed in.
-            let b = Self.fogBox(q)
-            let cached = try diary.tripLines(minLat: b.minLat, maxLat: b.maxLat, minLon: b.minLon, maxLon: b.maxLon, from: q.from, to: q.to)   // the chosen period, like Streets
+            // Fog: every cached trip line in the region in the chosen period, plus this period's live lines so a trip clears at once.
+            // At least 3 km across, so a closed pocket reaching past the screen edge is still seen whole when zoomed in.
+            let dLat: Double = max(0, 1500 / 111_320.0 - (q.maxLat - q.minLat) / 2)
+            let dLon: Double = max(0, 1500 / (111_320 * cos((q.minLat + q.maxLat) / 2 * .pi / 180)) - (q.maxLon - q.minLon) / 2)
+            let cached = try diary.tripLines(minLat: q.minLat - dLat, maxLat: q.maxLat + dLat, minLon: q.minLon - dLon, maxLon: q.maxLon + dLon, from: q.from, to: q.to)   // the chosen period, like Streets
             let modes = cached.isEmpty ? [:] : try diary.modes(from: cached.map(\.start).min()!, to: q.to)
             for l in cached where q.keep(l.topSpeed) {   // the top-speed choice holds in Fog too
                 for (i, st) in Fog.strokes(line: l, modes: modes[l.start] ?? []).enumerated() {
                     // Thinned to half a screen point at this zoom: invisible under the soft fog edge, far lighter to draw.
                     let keep = Simplify.douglasPeucker(st.coords, tolerance: q.metresPerPoint / 2)
-                    out.fog.append(("c\(l.start.timeIntervalSince1970)-\(i)", FogStroke(coords: keep.map { st.coords[$0] }, halfWidth: st.halfWidth)))
+                    out.fog.append(("c\(l.start.timeIntervalSince1970)-\(i)-\(q.area.step)", FogStroke(coords: keep.map { st.coords[$0] }, halfWidth: st.halfWidth)))
                 }
             }
             for st in Fog.joins(cached.filter { q.keep($0.topSpeed) }) { out.fog.append(("j\(st.coords[0].lat),\(st.coords[0].lon)", st)) }
@@ -329,16 +455,12 @@ struct MapOptions: Equatable {
             var h = Hasher()   // content and colour: a grown or re-smoothed line gets a new key
             for i in keep { h.combine(coords[i].lat); h.combine(coords[i].lon); h.combine(trip.speeds[i]); h.combine(trip.modes[i]) }
             h.combine(Int(fraction * 64))   // shortcut: date colour in 64 steps, so a live reload keeps old lines; finer only if steps show
+            let shown = keep.map { coords[$0] }
             out.lines.append(MapLine(key: "\(trip.start.timeIntervalSince1970)-\(trip.segment)\(trip.rough ? "r" : "")-\(h.finalize())",
-                                     rough: trip.rough,
-                                     coords: keep.map { coords[$0] }, speeds: keep.map { trip.speeds[$0] }, modes: keep.map { trip.modes[$0] },
+                                     rough: trip.rough, rect: mapRect(shown, pad: 400),
+                                     coords: shown, speeds: keep.map { trip.speeds[$0] }, modes: keep.map { trip.modes[$0] },
                                      locations: along.enumerated().map { total > 0 ? $1 / total : Double($0) / Double(max(1, keep.count - 1)) },
-                                     dateFraction: fraction, importance: Simplify.visvalingam(keep.map { coords[$0] })))
-        }
-        // Streets: passes along the same street become one line, thicker the more often you went (owner, 25 Dec).
-        if q.mode == .streets, !q.recorded, q.thicker {
-            try Task.checkCancellation()
-            out.lines = Self.bundled(out.lines, q)
+                                     dateFraction: fraction, importance: Simplify.visvalingam(shown)))
         }
         if q.mode == .fog {
             for l in out.lines where l.coords.count > 1 {
@@ -353,34 +475,17 @@ struct MapOptions: Equatable {
                 }
             }
         }
-        if q.mode == .fog {
-            try Task.checkCancellation()
-            let b = Self.fogBox(q)
-            // Past 50 km a city block is about a screen point: its streets are not worth reading.
-            let ways = (b.maxLat - b.minLat) * 111_320 > 50_000 ? []
-                : try diary.ways(minLat: b.minLat, maxLat: b.maxLat, minLon: b.minLon, maxLon: b.maxLon).filter { $0.kind != .ferry && $0.kind != .rail }   // nobody walks the tracks: they don't keep a gap foggy
-            var stored: [Tile: Bool] = [:]
-            out.fogFills = Fog.enclosedGaps(out.fog.map(\.stroke), minLat: b.minLat, maxLat: b.maxLat, minLon: b.minLon, maxLon: b.maxLon,
-                                            ways: ways.map(\.coords)) { lat, lon in
-                guard !ways.isEmpty else { return false }
-                let t = Tile(lat: lat, lon: lon)
-                if let known = stored[t] { return known }
-                let known = (try? diary.hasTile(t, version: OSM.version)) ?? false
-                stored[t] = known
-                return known
-            }
-        }
         return out
     }
 
+    /// Streets: passes along the same street become one line, thicker the more often you went (owner, 25 Dec).
     private nonisolated static func bundled(_ lines: [MapLine], _ q: Query) -> [MapLine] {
         let solid = lines.filter { !$0.rough && $0.coords.count > 1 }.sorted { $0.dateFraction > $1.dateFraction }   
         // Only lines that touch on screen are one line: 2.5 screen points (5 merged both sides of a canal; owner, 25 Dec), at least 9 m
         // so both sides of a small road stay one zoomed in. Worked out for the zooms around this one too, and each drawn tile takes its
         // own: roads that part while you zoom are thin at once, not only after the next load (owner, 25 Dec).
-        // shortcut: five zooms per load, under 0.4 s with a month of trips and 1.2 s with ten times that (on a PC); show this zoom first if it gets slow
-        let perMetre: Double = pointsPerMetre(q.centerLat)
-        let top = Int(log2(q.metresPerPoint * perMetre).rounded(.up))
+        // shortcut: five zooms per load, about 0.12 s with a month of trips and 1.6 s with ten times that (on a PC)
+        let top = q.area.step, perMetre: Double = pow(2, Double(top - 1)) / q.metresPerPoint
         return lines + (top - 3...top + 1).flatMap { (z: Int) -> [MapLine] in
             Task.isCancelled ? [] : thicker(solid, q, zoom: z, metresPerPoint: pow(2, Double(z)) / perMetre)
         }
@@ -388,8 +493,7 @@ struct MapOptions: Equatable {
 
     private nonisolated static func thicker(_ solid: [MapLine], _ q: Query, zoom: Int, metresPerPoint: Double) -> [MapLine] {
         let radius: Double = max(9, 2.5 * metresPerPoint)
-        let dLat = (q.maxLat - q.minLat) / 2, dLon = (q.maxLon - q.minLon) / 2   // half a screen more on every side, for panning
-        let pieces = Bundles.pieces(solid.map(\.coords), radius: radius, half: 1.5 * metresPerPoint, box: (q.minLat - dLat, q.maxLat + dLat, q.minLon - dLon, q.maxLon + dLon))
+        let pieces = Bundles.pieces(solid.map(\.coords), radius: radius, half: 1.5 * metresPerPoint, box: (q.minLat, q.maxLat, q.minLon, q.maxLon))
         // Every trip is drawn whole, the thicker streets on top: a stretch the merging leaves out never leaves a gap (owner, 25 Dec).
         return pieces.reversed().filter { $0.levels.contains { $0 > 0 } }.map { (p: Bundles.Piece) -> MapLine in
             let l = solid[p.line], age = solid[p.newest].dateFraction
@@ -397,18 +501,18 @@ struct MapOptions: Equatable {
             for i in p.coords.indices { h.combine(p.coords[i].lat); h.combine(p.coords[i].lon); h.combine(p.levels[i]); h.combine(l.speeds[p.source[i]]) }
             h.combine(Int(age * 64)); h.combine(zoom)
             let area = Simplify.visvalingam(p.coords)
-            return MapLine(key: "b\(h.finalize())", rough: false, coords: p.coords, speeds: p.source.map { l.speeds[$0] }, modes: p.source.map { l.modes[$0] },
+            return MapLine(key: "b\(h.finalize())", rough: false, rect: mapRect(p.coords, pad: 400), coords: p.coords, speeds: p.source.map { l.speeds[$0] }, modes: p.source.map { l.modes[$0] },
                            locations: p.source.map { l.locations[$0] }, dateFraction: age, levels: p.levels, zoom: zoom,
                            importance: area.indices.map { (i: Int) -> Double in p.fixed[i] ? .infinity : area[i] })
         }
     }
 
-    /// The query box grown to at least 3 km across each way, around its centre.
-    private nonisolated static func fogBox(_ q: Query) -> (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double) {
-        let halfLat = max((q.maxLat - q.minLat) / 2, 1500 / 111_320.0)
-        let halfLon = max((q.maxLon - q.minLon) / 2, 1500 / (111_320 * cos(q.centerLat * .pi / 180)))
-        let lat = (q.minLat + q.maxLat) / 2, lon = (q.minLon + q.maxLon) / 2
-        return (lat - halfLat, lat + halfLat, lon - halfLon, lon + halfLon)
+    /// The screen and a tenth more on every side, at least 3 km across each way.
+    private nonisolated static func fogBox(_ r: MKCoordinateRegion) -> (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double) {
+        let c = r.center
+        let halfLat: Double = max(r.span.latitudeDelta * 0.6, 1500 / 111_320.0)
+        let halfLon: Double = max(r.span.longitudeDelta * 0.6, 1500 / (111_320 * cos(c.latitude * .pi / 180)))
+        return (max(-90, c.latitude - halfLat), min(90, c.latitude + halfLat), c.longitude - halfLon, c.longitude + halfLon)
     }
 }
 
@@ -441,7 +545,7 @@ struct MapScreen: View {
     var body: some View {
         ZStack {   // the map alone runs full screen; the controls on this stack keep to the safe area
         TrackMapView(data: loader.data, mode: mode, colour: colour, dark: scheme == .dark, satellite: satellite, labels: labels,
-                     visible: visible, onRegion: { region, width in loader.regionChanged(region, width: width) },
+                     visible: visible, onRegion: { region, width, still in loader.regionChanged(region, width: width, still: still) },
                      onPlace: { id in openPlace = loader.data?.places.first { $0.id == id } },
                      target: target, onLayers: { choosingLayers = true }, bottomInset: panelHeight + 8)
         .ignoresSafeArea()   // behind the status bar and the tab bar
@@ -495,7 +599,7 @@ struct MapScreen: View {
 
     /// Top left: the area under the map centre and how much of it is walked.
     @ViewBuilder private var chip: some View {
-        if let h = loader.data?.here {
+        if let h = loader.here {
             Button { openCity = CityRef(id: h.cityId) } label: {
                 HStack(spacing: 6) {
                     Text(h.name).font(.subheadline.weight(.semibold)).lineLimit(1)
