@@ -100,6 +100,58 @@ struct BlueBarDrawing: View {
     }
 }
 
+/// Thicker where you go often: a street taken once, 10 and 40 times, as the map draws it.
+struct ThickerDrawing: View {
+    let on: Bool
+
+    var body: some View {
+        HStack(spacing: 16) {
+            ForEach([1, 10, 40], id: \.self) { times in
+                VStack(spacing: 4) {
+                    Capsule().fill(Color.tripLine).frame(height: 4 * (on ? CGFloat(Bundles.width(level: Bundles.level(times))) : 1)).frame(height: 12)
+                    Text(times == 40 ? "40+ times" : times == 1 ? "Once" : "\(times) times").font(.footnote).foregroundStyle(Color.muted)
+                }
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .accessibilityElement()
+        .accessibilityLabel(on ? "A street gets thicker the more often you take it, up to 40 times." : "Every street is equally thick.")
+    }
+}
+
+/// What Apple's map names: lit when shown.
+struct LabelsDrawing: View {
+    let labels: MapLabels
+    let satellite: Bool
+
+    var body: some View {
+        HStack(spacing: 0) {
+            part("signpost.right.fill", !satellite || labels != .few)
+            part("tram.fill", labels != .few)
+            part("tree.fill", labels != .few)
+            part("building.columns.fill", labels != .few)
+            part("fork.knife", labels == .all)
+            part("cart.fill", labels == .all)
+        }
+        .font(.subheadline)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .accessibilityElement()
+        .accessibilityLabel(spoken)
+    }
+
+    private func part(_ symbol: String, _ on: Bool) -> some View {
+        Image(systemName: symbol).foregroundStyle(on ? Color.satsuma : Color.muted.opacity(0.35)).frame(maxWidth: .infinity)
+    }
+
+    private var spoken: String {
+        switch labels {
+        case .few: satellite ? "No names on the map" : "Streets and towns"
+        case .some: "Streets, towns, stations, parks and sights"
+        case .all: "Streets, towns, stations, parks, sights, restaurants and shops"
+        }
+    }
+}
+
 /// Which ways of travelling count for Streets walked.
 struct CountsDrawing: View {
     let cycling: Bool

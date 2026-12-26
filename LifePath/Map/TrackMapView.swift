@@ -14,6 +14,7 @@ struct TrackMapView: UIViewRepresentable {
     let colour: LineColour
     let dark: Bool
     let satellite: Bool
+    let labels: MapLabels
     let visible: Bool
     let onRegion: @MainActor (MKCoordinateRegion, Double) -> Void   // region, view width in points
     let onPlace: @MainActor (Int64) -> Void
@@ -23,17 +24,22 @@ struct TrackMapView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    static var standard: MKStandardMapConfiguration {
+    /// Muted, so LifePath's own layers carry the colour. A satellite photo with few labels has none.
+    private var style: MKMapConfiguration {
+        if satellite {
+            guard labels != .few else { return MKImageryMapConfiguration() }
+            let c = MKHybridMapConfiguration()
+            c.pointOfInterestFilter = labels.filter
+            return c
+        }
         let c = MKStandardMapConfiguration(emphasisStyle: .muted)
-        c.pointOfInterestFilter = .excludingAll
+        c.pointOfInterestFilter = labels.filter
         return c
     }
 
     func makeUIView(context: Context) -> MKMapView {
         let map = MKMapView()
         map.delegate = context.coordinator
-        map.pointOfInterestFilter = .excludingAll
-        map.preferredConfiguration = Self.standard   // muted, so LifePath's own layers carry the colour
         // The three layers live as long as the map; only their content changes.
         let c = context.coordinator
         map.addOverlay(c.heat, level: .aboveRoads)
@@ -86,8 +92,9 @@ struct TrackMapView: UIViewRepresentable {
             c.flown = target
             map.setVisibleMapRect(target, edgePadding: UIEdgeInsets(top: 60, left: 20, bottom: 160, right: 20), animated: true)
         }
-        if (map.preferredConfiguration is MKImageryMapConfiguration) != satellite {
-            map.preferredConfiguration = satellite ? MKImageryMapConfiguration() : Self.standard
+        if c.style?.satellite != satellite || c.style?.labels != labels {
+            c.style = (satellite, labels)
+            map.preferredConfiguration = style
         }
         guard let data, data.generation != c.shownGeneration || colour != c.shownColour || dark != c.shownDark else { return }
         c.shownGeneration = data.generation
@@ -137,6 +144,7 @@ struct TrackMapView: UIViewRepresentable {
         var shownGeneration = -1
         var shownColour = LineColour.plain
         var shownDark = false
+        var style: (satellite: Bool, labels: MapLabels)?   // the map style last set
         var flown: MKMapRect?
         var inset: CGFloat = -1   // the bottom margin last set
         let fog = LayerOverlay(), lines = LayerOverlay(), heat = LayerOverlay()

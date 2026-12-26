@@ -11,6 +11,19 @@ enum MapMode: String, CaseIterable {
     var symbol: String { switch self { case .streets: "road.lanes"; case .fog: "cloud.fog"; case .heat: "flame" } }
 }
 
+/// How much Apple's map names. Streets and towns always have a name on the standard map: Apple has no switch for those.
+enum MapLabels: String, CaseIterable {
+    case few = "Few", some = "Some", all = "All"
+    var filter: MKPointOfInterestFilter {
+        switch self {
+        case .few: .excludingAll
+        case .some: MKPointOfInterestFilter(including: [.airport, .beach, .castle, .hospital, .landmark, .library, .marina, .museum, .nationalMonument, .nationalPark,
+                                                        .park, .publicTransport, .stadium, .theater, .university, .zoo])
+        case .all: .includingAll
+        }
+    }
+}
+
 struct MapLine: Sendable {
     var key: String           // trip start, segment, rough flag, tolerance and a content hash: equal keys draw the same line
     var rough: Bool           // a stretch of rough fixes, drawn thin and dashed
@@ -60,6 +73,7 @@ struct MapOptions: Equatable {
     static func stored(_ key: String) -> Date { let t = UserDefaults.standard.double(forKey: key); return t > 0 ? Date(timeIntervalSince1970: t) : Date() }
     var recorded = false
     var mode = MapMode.streets
+    var thicker = true   // Streets: thicker the more often you passed
     var slowTrips = true, fastTrips = true   // by top speed (`TripLines.topSpeed`) under / from 40 km/h, in every map mode
 
     func range(now: Date) -> (from: Date, to: Date) {
@@ -101,7 +115,7 @@ struct MapOptions: Equatable {
         var metresPerPoint: Double
         var centerLat, centerLon: Double
         var places: [Place]   // in memory, refreshed by each places run; the loader never reads them per pan
-        var slow = true, fast = true
+        var slow = true, fast = true, thicker = true
 
         /// A trip shows when its side of 40 km/h is on; an unknown top speed (-1) always shows.
         func keep(_ topSpeed: Double) -> Bool { topSpeed < 0 || (topSpeed < 40 / 3.6 ? slow : fast) }
@@ -145,7 +159,7 @@ struct MapOptions: Equatable {
                       from: range.from, to: range.to, recorded: options.recorded,
                       street: r.span.latitudeDelta * 111_000 < 2000, zoomedOut: metresPerPoint > 7.5,
                       mode: options.mode, bike: UserDefaults.standard.bool(forKey: "countCycling"), metresPerPoint: metresPerPoint, centerLat: c.latitude, centerLon: c.longitude,
-                      places: PlaceService.shared.places, slow: options.slowTrips, fast: options.fastTrips)   // half the cache's 15 m tolerance per screen point
+                      places: PlaceService.shared.places, slow: options.slowTrips, fast: options.fastTrips, thicker: options.thicker)   // half the cache's 15 m tolerance per screen point
         generation += 1
         let gen = generation
         loading = true; again = false
@@ -322,7 +336,7 @@ struct MapOptions: Equatable {
                                      dateFraction: fraction, importance: Simplify.visvalingam(keep.map { coords[$0] })))
         }
         // Streets: passes along the same street become one line, thicker the more often you went (owner, 25 Dec).
-        if q.mode == .streets, !q.recorded {
+        if q.mode == .streets, !q.recorded, q.thicker {
             try Task.checkCancellation()
             out.lines = Self.bundled(out.lines, q)
         }
@@ -404,6 +418,8 @@ struct MapScreen: View {
     @AppStorage("lineColour") private var colour = LineColour.plain
     @AppStorage("mapMode") private var mode = MapMode.streets
     @AppStorage("satellite") private var satellite = false
+    @AppStorage("mapLabels") private var labels = MapLabels.few
+    @AppStorage("thickerLines") private var thicker = true
     @AppStorage("showSlowTrips") private var showSlow = true
     @AppStorage("showFastTrips") private var showFast = true
     @State private var onScreen = false
@@ -424,7 +440,7 @@ struct MapScreen: View {
 
     var body: some View {
         ZStack {   // the map alone runs full screen; the controls on this stack keep to the safe area
-        TrackMapView(data: loader.data, mode: mode, colour: colour, dark: scheme == .dark, satellite: satellite,
+        TrackMapView(data: loader.data, mode: mode, colour: colour, dark: scheme == .dark, satellite: satellite, labels: labels,
                      visible: visible, onRegion: { region, width in loader.regionChanged(region, width: width) },
                      onPlace: { id in openPlace = loader.data?.places.first { $0.id == id } },
                      target: target, onLayers: { choosingLayers = true }, bottomInset: panelHeight + 8)
@@ -443,6 +459,7 @@ struct MapScreen: View {
             d.set(o.filter.rawValue, forKey: "period")
             d.set(o.customFrom.timeIntervalSince1970, forKey: "customFrom"); d.set(o.customTo.timeIntervalSince1970, forKey: "customTo")
         }
+        .onChange(of: thicker, initial: true) { _, t in loader.options.thicker = t }
         .onChange(of: recordedLine, initial: true) { _, r in loader.options.recorded = r }
         .onChange(of: [showSlow, showFast], initial: true) { _, v in   // lines, Fog and Heat alike
             loader.options.slowTrips = v[0]; loader.options.fastTrips = v[1]
@@ -454,7 +471,7 @@ struct MapScreen: View {
         .sheet(item: $openPlace, onDismiss: { loader.reload() }) { PlaceSheet(place: $0) }
         .sheet(item: $openCity) { ref in PlaceCard(cityId: ref.id) { rect in openCity = nil; target = rect } }
         .sheet(isPresented: $choosingLayers) {
-            LayersSheet(colour: $colour, satellite: $satellite, period: $loader.options.filter, showSlow: $showSlow, showFast: $showFast,
+            LayersSheet(colour: $colour, thicker: $thicker, satellite: $satellite, labels: $labels, period: $loader.options.filter, showSlow: $showSlow, showFast: $showFast,
                         chooseDates: { choosingLayers = false; choosingDates = true })
         }
         .onChange(of: loader.options.filter) { _, f in if f == .custom { choosingDates = true } }

@@ -41,6 +41,13 @@ for appearance in light dark; do
   xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen streets -appearance "$appearance" -lineColour "By speed" -showFastTrips NO -layers 1
   sleep 15
   xcrun simctl io "$UDID" screenshot "screens/layers-speed-$appearance.png"
+  # Every label Apple's map has, all lines equally thick; then the whole layers panel.
+  xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen streets -appearance "$appearance" -mapLabels All -thickerLines NO
+  sleep 15
+  xcrun simctl io "$UDID" screenshot "screens/labels-$appearance.png"
+  xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen streets -appearance "$appearance" -mapLabels Some -layers 2
+  sleep 15
+  xcrun simctl io "$UDID" screenshot "screens/layers-all-$appearance.png"
   # The live breakdown while old trips are redone, opened.
   xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen streets -appearance "$appearance" -progress 1
   sleep 15

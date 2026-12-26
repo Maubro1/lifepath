@@ -4,7 +4,9 @@ import SwiftUI
 /// The map's less frequent options: how your lines are coloured, and the map style.
 struct LayersSheet: View {
     @Binding var colour: LineColour
+    @Binding var thicker: Bool
     @Binding var satellite: Bool
+    @Binding var labels: MapLabels
     @Binding var period: TimeFilter
     @Binding var showSlow: Bool
     @Binding var showFast: Bool
@@ -22,6 +24,8 @@ struct LayersSheet: View {
                         ForEach(LineColour.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                     legend
+                    Toggle("Thicker where you go often", isOn: $thicker).listRowSeparator(.hidden, edges: .bottom)
+                    ThickerDrawing(on: thicker)
                     // Always shown: the choice holds for lines, Fog and Heat alike. Switching off the last side switches the other on,
                     // so the map never goes blank and no toggle looks greyed out.
                     Toggle(isOn: Binding(get: { showSlow }, set: { showSlow = $0; if !$0 { showFast = true } })) {
@@ -39,6 +43,11 @@ struct LayersSheet: View {
                         Text("Satellite").tag(true)
                     }
                     .pickerStyle(.segmented)
+                    Picker("Labels", selection: $labels) {
+                        ForEach(MapLabels.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .listRowSeparator(.hidden, edges: .bottom)
+                    LabelsDrawing(labels: labels, satellite: satellite)
                 }
                 }
                 .listRowBackground(Color.card)   // paper cards, as everywhere in LifePath
@@ -48,7 +57,7 @@ struct LayersSheet: View {
             .navigationTitle("Layers")
             .navigationBarTitleDisplayMode(.inline)
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(DemoData.argument("-layers") == "2" ? [.large] : [.medium, .large])   // 2: the whole panel in a screenshot
     }
 
     private func speedLabel(_ title: String, _ examples: String) -> some View {
