@@ -524,6 +524,16 @@ public final class Diary: Sendable {
         }
     }
 
+    /// How many streets and paths have their box within this one. Few ways are 2 km long: missing one does not matter, reading a tenth of
+    /// the table does (3 ms).
+    public func streetCount(minLat: Double, maxLat: Double, minLon: Double, maxLon: Double) throws -> Int {
+        try pool.read { db in
+            try Int.fetchOne(db, sql: """
+                SELECT COUNT(*) FROM way WHERE minLat BETWEEN ? AND ? AND maxLat >= ? AND maxLon >= ? AND minLon <= ? AND kind IN ('road', 'foot', 'cycle')
+                """, arguments: [minLat - 0.02, maxLat, minLat, minLon, maxLon]) ?? 0
+        }
+    }
+
     /// Ways by id, in id order; ids are bound 500 at a time, under SQLite's argument limit.
     /// Ways by id. A negative id is a public-transport route (-relation id), returned as its track, so a ride snapped to its
     /// line is drawn wherever matched stretches are.

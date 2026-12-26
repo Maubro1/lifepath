@@ -12,6 +12,13 @@ final class GeoTests: XCTestCase {
         XCTAssertEqual(Geo.distance(52.37, 4.90, p.lat, p.lon), 111.8, accuracy: 0.5)
     }
 
+    func testPointsLieALittleCloserBetweenManyStreets() {
+        XCTAssertEqual(Quality.balanced.spacing(streets: 19), 10)
+        XCTAssertEqual(Quality.balanced.spacing(streets: 20), 7)
+        XCTAssertEqual(Quality.max.spacing(streets: 50), 2)
+        XCTAssertEqual(Quality.saver.spacing(streets: 50), 100)
+    }
+
     func testQualityLowerChain() {
         XCTAssertEqual(Quality.max.lower, .precise)
         XCTAssertEqual(Quality.precise.lower, .balanced)

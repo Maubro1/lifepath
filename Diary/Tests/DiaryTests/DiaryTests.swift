@@ -384,6 +384,8 @@ final class DiaryTests: XCTestCase {
         XCTAssertEqual(got, [way(1, lat: 50)])
         XCTAssertEqual(got.first?.coords.first?.lon, 4.1234567890123)
         XCTAssertTrue(try diary.ways(minLat: 52, maxLat: 53, minLon: 4, maxLon: 5).isEmpty)
+        XCTAssertEqual(try diary.streetCount(minLat: 49.999, maxLat: 50.001, minLon: 4, maxLon: 5), 1)
+        XCTAssertEqual(try diary.streetCount(minLat: 52, maxLat: 53, minLon: 4, maxLon: 5), 0)
     }
 
     func testWaysByIdInChunks() throws {

@@ -301,10 +301,11 @@ final class MapMatcherTests: XCTestCase {
     }
 
     /// (seconds, north, east) fixes, matched and drawn on `g`.
-    private func drawn(_ f: [(Double, Double, Double)], _ mode: TravelMode, speed: Double, on g: RoadGraph, smoothed: Bool = false) -> (m: [MatchedStretch], line: [(north: Double, east: Double)]) {
-        let pts = f.map { (t, n, e) -> FilteredPoint in
+    private func drawn(_ f: [(Double, Double, Double)], _ mode: TravelMode, speed: Double, on g: RoadGraph, smoothed: Bool = false, poor: Range<Int> = 0..<0) -> (m: [MatchedStretch], line: [(north: Double, east: Double)]) {
+        let pts = f.enumerated().map { (k, x) -> FilteredPoint in
+            let (t, n, e) = x, vague = poor.contains(k)
             let c = Geo.offset(lat: 52.37, lon: 4.90, north: n, east: e)
-            return FilteredPoint(t: t0.addingTimeInterval(t), lat: c.lat, lon: c.lon, rawLat: c.lat, rawLon: c.lon, hAcc: 8, speed: speed, kind: .moving)
+            return FilteredPoint(t: t0.addingTimeInterval(t), lat: c.lat, lon: c.lon, rawLat: c.lat, rawLon: c.lon, hAcc: vague ? 21 : 8, speed: vague ? -1 : speed, kind: .moving)
         }
         let m = MapMatcher.match(pts, graph: g, modes: [whole(mode, pts)])
         let trip = Trip(points: pts, start: pts[0].t, end: pts.last!.t, distance: 1, movingTime: 1)
@@ -351,6 +352,18 @@ final class MapMatcherTests: XCTestCase {
         XCTAssertGreaterThan(south(.walk).north, -9)
         XCTAssertGreaterThan(south(.walk).east, -20)
         XCTAssertLessThan(south(.bike).north, -25)
+    }
+
+    /// Between buildings the fixes come without a speed: right beside a path that leads onto your street the line takes that path; across a
+    /// square, away from the path around it, it stays as recorded.
+    func testPoorFixesBesideAPathFollowIt() {
+        let g = RoadGraph(ways: [way(1, .foot, [(1, 0, -50), (2, 0, 0)]), way(2, .road, [(2, 0, 0), (3, 0, 150)])])
+        let street = (0..<12).map { k -> (Double, Double, Double) in (40 + Double(k) * 8, 0, 5 + Double(k) * 11) }
+        let beside: [(Double, Double, Double)] = [(0, 11, -46), (12, 12, -32), (24, 10, -18), (32, 11, -8)]
+        let line = drawn(beside + street, .walk, speed: 1.4, on: g, smoothed: true, poor: 0..<4).line
+        XCTAssertTrue(line.dropFirst().allSatisfy { abs($0.north) < 4 }, "\(line)")
+        let square = beside.map { ($0.0, $0.1 + 14, $0.2) }
+        XCTAssertGreaterThan(drawn(square + street, .walk, speed: 1.4, on: g, smoothed: true, poor: 0..<4).line.map(\.north).max()!, 20)
     }
 
     /// GPS put a bus up to 100 m beside its road for half a minute, claiming 10 m: a bus is on the road. A car may have left it.

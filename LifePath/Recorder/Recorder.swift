@@ -53,6 +53,9 @@ import UIKit
     @ObservationIgnored private var probing = false          // a 20 s full-accuracy probe during struggle
     @ObservationIgnored private var lastStationCheck = Date.distantPast
     @ObservationIgnored private var nearStation = false
+    @ObservationIgnored private var lastStreetCheck = Date.distantPast
+    @ObservationIgnored private var streets = 0              // streets and paths around the last checked fix
+    @ObservationIgnored private var mapTile: (tile: Tile, ways: [Way])?   // from the downloaded map, where the diary has no streets yet
     @ObservationIgnored private var silence = (since: Date.distantFuture, seen: 0, stale: 0, best: -1.0)   // keep-alive positions since the last recording fix
     @ObservationIgnored private lazy var stations = Stations(Bundle.main.url(forResource: "Stations", withExtension: "bin")
         .flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) } ?? Data())
@@ -88,7 +91,7 @@ import UIKit
         buffer.add(LoggedEvent(t: now, kind: "state", detail: "moving"))
         engine = MotionEngine(deepSleep: deepSleep); filter.reset(); motion.stopSteps(); spotTimer?.invalidate()
         state = .moving; stillSince = nil; lastStill = nil; recordingWanted = true; spotChecking = false; struggle = false; probing = false
-        lastStationCheck = .distantPast; nearStation = false; flushFailedAt = nil
+        lastStationCheck = .distantPast; lastStreetCheck = .distantPast; nearStation = false; flushFailedAt = nil
         guard change < 0 else { return }
         for key in ["placesProcessedUntil", "activityUntil"] { try? diary?.rewindMeta(key, to: now) }
         try? diary?.setMeta("smoothingVersion", "")   // trips saved ahead of time would hide the ones before them
@@ -207,6 +210,7 @@ import UIKit
             guard let p = filter.process(s, receivedAt: now, activity: lastActivity) else { return send(.tick) }
             buffer.add(p, at: now)
             stationCheck(p)
+            streetCheck(p)
             guard p.kind != .rough else { return send(.roughFix(s)) }   // stored for later judging; the engine decides on precise fixes
             lastPoint = p.t
             send(.fix(p))
@@ -231,6 +235,31 @@ import UIKit
         if near != nearStation { nearStation = near; log("station", near ? "near" : "away") }
         _ = engine.handle(.nearStation(near), at: time())
     }
+
+    /// Every 30 s on foot or a bike: how many streets and paths are around, for the spacing of the points. The diary knows them where you
+    /// have been, the downloaded map elsewhere (read once per tile); without either the spacing stays as it is.
+    private func streetCheck(_ p: FilteredPoint) {
+        guard onStreets, p.hAcc <= 50, p.t.timeIntervalSince(lastStreetCheck) >= 30 else { return }
+        lastStreetCheck = p.t
+        let b = Quality.around(lat: p.lat, lon: p.lon), before = quality.spacing(streets: streets)
+        streets = (try? diary?.streetCount(minLat: b.minLat, maxLat: b.maxLat, minLon: b.minLon, maxLon: b.maxLon)) ?? 0
+        if streets == 0 {
+            let tile = Tile(lat: p.lat, lon: p.lon)
+            if mapTile?.tile != tile {
+                var ways: [Way] = []
+                for map in MapStore.files() { if let found = try? map.tile(tile) { ways = found.ways; break } }
+                mapTile = (tile, ways.filter { [.road, .foot, .cycle].contains($0.kind) })
+            }
+            streets = mapTile!.ways.filter { w in
+                let lat = w.coords.map(\.lat), lon = w.coords.map(\.lon)
+                return lat.max()! >= b.minLat && lat.min()! <= b.maxLat && lon.max()! >= b.minLon && lon.min()! <= b.maxLon
+            }.count
+        }
+        let after = quality.spacing(streets: streets)
+        if after != before { log("spacing", "\(after) m") }
+    }
+
+    private var onStreets: Bool { [.walking, .running, .cycling].contains(lastActivity) }
 
     /// Spot-check and significant-change positions; a fix older than 10 s is dropped. Returns whether it was sent.
     @discardableResult func wakeFix(_ s: Sample, reason: String) -> Bool {
@@ -365,7 +394,7 @@ import UIKit
         filter.quality = q
         // Settling and spot checks need every fix; spacing applies only while Moving.
         location.configure(quality: q, spotCheck: spotChecking,
-                           distanceFilter: state == .moving && !spotChecking ? q.spacing : kCLDistanceFilterNone,
+                           distanceFilter: state == .moving && !spotChecking ? q.spacing(streets: onStreets ? streets : 0) : kCLDistanceFilterNone,
                            automotive: lastActivity == .automotive, struggle: struggle && !probing, showsIndicator: settings.showsIndicator)
     }
 

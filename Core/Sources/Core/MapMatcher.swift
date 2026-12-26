@@ -176,8 +176,19 @@ public enum MapMatcher {
                 road = j
             }
         }
+        // On foot past poor fixes (between buildings), only along a path right beside every one of them that leads onto a street already
+        // sure: the longest such way first, up to 90 s. Anything looser would bend a walk across a square onto its edge.
+        var paths: [(i: Int, j: Int)] = []
+        for n in used.indices where onStreet[used[n]] && [.walk, .run].contains(modeAt[used[n]]) {
+            for by in [-1, 1] {
+                var k = n + by, run: [Int] = []
+                while used.indices.contains(k), !onStreet[used[k]], poor(points[used[k]]), [.walk, .run].contains(modeAt[used[k]]),
+                      abs(points[used[k]].t.timeIntervalSince(points[used[n]].t)) <= 90 { run.append(used[k]); k += by }
+                for far in run.dropFirst().reversed() { paths.append((i: min(far, used[n]), j: max(far, used[n]))) }
+            }
+        }
         var links: [MatchedStretch] = [], done: [(i: Int, j: Int)] = []
-        for (n, (i, j)) in (roads + pairs).enumerated() where !done.contains(where: { $0.i <= i && j <= $0.j }) && points[i].kind == .moving && points[j].kind == .moving && steady.contains(i) && steady.contains(j) {
+        for (n, (i, j)) in (roads + paths + pairs).enumerated() where !done.contains(where: { $0.i <= i && j <= $0.j }) && points[i].kind == .moving && points[j].kind == .moving && steady.contains(i) && steady.contains(j) {
             let a = points[i], b = points[j], straight = distance(a, b), dt = b.t.timeIntervalSince(a.t), between = points[(i + 1)..<j].filter { $0.kind != .still }
             // Fixes this poor jump around on their own (indoors): no walk to draw, unless you clearly got away.
             guard max(a.hAcc, b.hAcc) <= max(30, straight / 4), !sure.contains(where: { ($0.start <= a.t && $0.end >= b.t) || ($0.start == $0.end && $0.start > a.t && $0.start <= b.t) }) else { continue }   // nor where the ways between them are linked already, each too short to hold a fix: drawn twice, the line jumps back
@@ -189,7 +200,8 @@ public enum MapMatcher {
             default: continue   // rides on rails and water follow their own track
             }
             let free = walking && n < roads.count   // on foot you may leave the street
-            guard between.isEmpty || (straight > (free ? 100 : 40) && (free || [.bike, .car, .bus].contains(mode))) else { continue }
+            let close = n >= roads.count && n < roads.count + paths.count
+            guard between.isEmpty || (close && straight > 20) || (straight > (free ? 100 : 40) && (free || [.bike, .car, .bus].contains(mode))) else { continue }
             let path = points[i...j].filter { $0.kind != .still }, went = zip(path, path.dropFirst()).reduce(0) { $0 + distance($1.0, $1.1) }
             func ends(_ p: FilteredPoint, _ at: Date, _ time: KeyPath<MatchedStretch, Date>) -> [Candidate] {
                 let all = graph.candidates(lat: p.lat, lon: p.lon, radius: max(30, 2 * p.hAcc)).filter { kinds.contains(graph.ways[graph.index[$0.wayId]!].kind) }
@@ -207,7 +219,7 @@ public enum MapMatcher {
                     if !between.isEmpty {   // round a corner (1.41 times the straight line), never there and back
                         guard l - off <= 1.45 * Geo.distance(u.lat, u.lon, v.lat, v.lon) + 5 else { continue }
                         let line = r.flatMap { w in graph.ways[graph.index[w.way]!].slice(fromM: w.fromM, toM: w.toM) }
-                        guard line.count > 1, between.allSatisfy({ Transit.distance($0, to: line) <= max(1.2 * $0.hAcc, n >= roads.count ? 0 : free ? 35 : mode == .bus ? 120 : 50) }) else { continue }
+                        guard line.count > 1, !close || path.allSatisfy({ Transit.distance($0, to: line) <= 15 }), between.allSatisfy({ Transit.distance($0, to: line) <= max(1.2 * $0.hAcc, n >= roads.count ? 0 : free ? 35 : mode == .bus ? 120 : 50) }) else { continue }
                         // Beside the street and as long, that is GPS drifting (up to 31 m while it claims 14). A short cut is shorter or far
                         // from the corner, up and down the street is much longer: those stay as recorded.
                         guard !free || (l - off <= went + 5 && went <= 1.35 * (l - off)
@@ -217,7 +229,7 @@ public enum MapMatcher {
                 }
             }
             guard var way = best else { continue }
-            if n < roads.count { done.append((i, j)) }
+            if n < roads.count + paths.count { done.append((i, j)) }
             // Two pieces that meet, at the first and the last fix left out, so the map draws nothing between them (`TripLines.snapped`).
             if !between.isEmpty, let l = way.popLast() { let mid = (l.fromM + l.toM) / 2; way += [(l.way, l.fromM, mid), (l.way, mid, l.toM)] }
             for (k, w) in way.enumerated() {

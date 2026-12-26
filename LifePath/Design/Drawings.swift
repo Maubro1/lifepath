@@ -54,6 +54,7 @@ struct DetailDrawing: View {
     private var level: Int { Quality.allCases.firstIndex(of: quality) ?? 0 }
     private var caption: String {
         quality == .saver ? "A rough point every 100 m, often beside the street" : "A point every \(Int(quality.spacing)) m"
+            + (quality.spacing(streets: .max) < quality.spacing ? ", closer together where there are many streets" : "")
     }
 }
 
