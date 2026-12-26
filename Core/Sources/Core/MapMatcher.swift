@@ -14,7 +14,7 @@ public struct MatchedStretch: Sendable, Equatable, Codable {
 
 /// Hidden Markov Model map matching with Viterbi decoding (Newson & Krumm 2009), in log space.
 public enum MapMatcher {
-    public static let version = 7   // 3: one candidate per way, bad fixes on rails skipped; 4: the line follows the route through every corner; 5: no street along a jump; 6: streets followed where GPS dropped out; 7: also to a vague fix clearly farther on, and past poor fixes on a bike or in a car; re-matches history once
+    public static let version = 8   // 3: one candidate per way, bad fixes on rails skipped; 4: the line follows the route through every corner; 5: no street along a jump; 6: streets followed where GPS dropped out; 7: also to a vague fix clearly farther on, and past poor fixes on a bike or in a car; 8: also by slip roads; re-matches history once
     public static let confident = 0.6
 
     /// A used point: its candidates, their log emissions, and the best log score of a path ending in each (forward Viterbi).
@@ -216,8 +216,8 @@ public enum MapMatcher {
                     guard off < length, let r = graph.route(from: u, to: v, limit: length - off, oneway: !walking) else { continue }
                     let l = off + r.reduce(0) { $0 + abs($1.toM - $1.fromM) }
                     guard l < length else { continue }
-                    if !between.isEmpty {   // round a corner (1.41 times the straight line), never there and back
-                        guard l - off <= 1.45 * Geo.distance(u.lat, u.lon, v.lat, v.lon) + 5 else { continue }
+                    if !between.isEmpty {   // round a corner (1.41 times the straight line), never there and back; a car or bus also takes slip roads
+                        guard l - off <= ([.car, .bus].contains(mode) ? 1.6 : 1.45) * Geo.distance(u.lat, u.lon, v.lat, v.lon) + 5 else { continue }
                         let line = r.flatMap { w in graph.ways[graph.index[w.way]!].slice(fromM: w.fromM, toM: w.toM) }
                         guard line.count > 1, !close || path.allSatisfy({ Transit.distance($0, to: line) <= 15 }), between.allSatisfy({ Transit.distance($0, to: line) <= max(1.2 * $0.hAcc, n >= roads.count ? 0 : free ? 35 : mode == .bus ? 120 : 50) }) else { continue }
                         // Beside the street and as long, that is GPS drifting (up to 31 m while it claims 14). A short cut is shorter or far

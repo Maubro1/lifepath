@@ -259,6 +259,21 @@ final class MapMatcherTests: XCTestCase {
         XCTAssertEqual(zip(line, line.dropFirst()).reduce(0) { $0 + Geo.distance($1.0.lat, $1.0.lon, $1.1.lat, $1.1.lon) }, 1560, accuracy: 30)
     }
 
+    /// A car leaves the motorway by a slip road, 1.52 times the straight line, while the phone only guesses where it is: the line takes the slip road.
+    func testSlipRoadFollowedPastPoorFixes() {
+        let g = RoadGraph(ways: [way(1, .road, [(1, 0, -600), (2, 0, 0)]), way(2, .road, [(2, 0, 0), (3, 452, 395)]), way(3, .road, [(3, 452, 395), (4, 0, 790)]),
+                                 way(4, .road, [(4, 0, 790), (5, 0, 1400)])])
+        func fix(_ t: Double, _ n: Double, _ e: Double, _ acc: Double, _ v: Double) -> FilteredPoint {
+            let c = Geo.offset(lat: 52.37, lon: 4.90, north: n, east: e)
+            return FilteredPoint(t: t0.addingTimeInterval(t), lat: c.lat, lon: c.lon, rawLat: c.lat, rawLon: c.lon, hAcc: acc, speed: v, kind: .moving)
+        }
+        let before = (0..<20).map { fix(Double($0) * 2, 0, -590 + Double($0) * 30, 5, 15) }, after = (0..<20).map { fix(120 + Double($0) * 2, 0, 800 + Double($0) * 30, 5, 15) }
+        let pts = before + [fix(55, 200, 300, 160, -1), fix(75, 380, 395, 120, -1), fix(95, 150, 560, 150, -1)] + after
+        let links = { (m: TravelMode) in MapMatcher.match(pts, graph: g, modes: [self.whole(m, pts)]).filter { $0.start == $0.end }.map(\.wayId) }
+        XCTAssertTrue(Set(links(.car)).isSuperset(of: [2, 3]))
+        XCTAssertFalse(links(.bike).contains(2))   // a bike has other ways to go: as recorded
+    }
+
     /// Poor GPS beside the streets on a bike or in a car: the line keeps to the streets and none of it counts as passed. Fixes are
     /// (seconds, north, east, accuracy, speed); the road runs 600 m north, then 600 m east.
     func testPoorGPSOnWheelsKeepsToTheStreets() {
