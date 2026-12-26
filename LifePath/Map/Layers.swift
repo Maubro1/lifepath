@@ -237,7 +237,7 @@ struct FogContent: LayerContent {
 struct LinesContent: LayerContent {
     var lines: [(rect: MKMapRect, line: MapLine)]
     var colour: LineColour
-    var width: Double   // thickness, from Settings (`Bundles.widths`)
+    var width: Double   // thickness, from Settings (`LineLook.widths`)
     var shadow: Double   // opacity of the soft drop shadow that lifts the lines off the map (owner, 30 Nov: no hard outline)
     var dark: Bool
     var sharp: (rect: MKMapRect, step: Int)?   // where the lines also lie on top as a sharp shape (`traced`)
@@ -248,18 +248,10 @@ struct LinesContent: LayerContent {
     init(_ lines: [MapLine], colour: LineColour, width: Double, shadow: Double, dark: Bool) {
         self.colour = colour; self.width = width; self.shadow = shadow; self.dark = dark
         self.lines = lines.map { ($0.rect, $0) }
-        zooms = Set(lines.compactMap(\.zoom)).sorted()
     }
 
-    /// The scale whose detail and width a tile shows: its own, up close that of `Bundles.closest`, so the lines grow along with the map.
-    private func shape(_ scale: MKZoomScale) -> MKZoomScale { Swift.min(scale, 1 / CGFloat(1 << Bundles.closest)) }
-
-    private let zooms: [Int]   // the zooms the thicker stretches were worked out for
-    /// Tile scales go in powers of two: the zoom is how often a screen point doubles from one map point, held to the zooms at hand.
-    private func zoom(_ scale: MKZoomScale) -> Int? {
-        guard let first = zooms.first, let last = zooms.last else { return nil }
-        return Swift.min(last, Swift.max(first, Int((-log2(Double(scale))).rounded())))
-    }
+    /// The scale whose detail and width a tile shows: its own, up close that of `LineLook.closest`, so the lines grow along with the map.
+    private func shape(_ scale: MKZoomScale) -> MKZoomScale { Swift.min(scale, 1 / CGFloat(1 << LineLook.closest)) }
 
     private func hex(_ l: MapLine, _ i: Int) -> Hex {
         switch colour {
@@ -273,11 +265,11 @@ struct LinesContent: LayerContent {
 
     func draw(_ rect: MKMapRect, scale: MKZoomScale, in ctx: CGContext, renderer: MKOverlayRenderer) {
         ctx.setLineCap(.round); ctx.setLineJoin(.round)
-        // Up close everything is worked out on the pixels of `Bundles.closest` and only then enlarged, so each zoom shows the very same shape.
+        // Up close everything is worked out on the pixels of `LineLook.closest` and only then enlarged, so each zoom shows the very same shape.
         let device = abs(ctx.ctm.a), grid = device * shape(scale) / scale, g = Double(grid)
         let reach = 12 / Double(shape(scale))   // covers the blur, the small gaps and the shadow across tile seams
         let near = Self.snapped(rect.insetBy(dx: -reach, dy: -reach), to: g)
-        let z = zoom(shape(scale)), lines = self.lines.filter { ($0.line.zoom == nil || $0.line.zoom == z) && $0.rect.intersects(near) }
+        let lines = self.lines.filter { $0.rect.intersects(near) }
         let rough = lines.filter { $0.line.rough && $0.line.coords.count > 1 }, smooth = lines.filter { !$0.line.rough && $0.line.coords.count > 1 }
         if !rough.isEmpty {
             ctx.setShadow(offset: CGSize(width: 0, height: 1.2 * ctx.ctm.d / shape(scale)), blur: 2.6 * device / shape(scale), color: UIColor(white: 0, alpha: shadow).cgColor)
@@ -421,8 +413,8 @@ struct LinesContent: LayerContent {
     /// are made (owner, 27 Dec). For the whole loaded area at its own zoom step; in blocks, next to each other on all cores.
     func traced(_ box: MKMapRect, step: Int) async -> [Contours.Shape] {
         let scale = CGFloat(pow(2, -Double(step))), times = 2, side = 256, pixel = Double(1 / scale) / Double(times)   // a pixel in map points
-        let z = zoom(shape(scale)), latitude = MKMapPoint(x: box.midX, y: box.midY).coordinate.latitude
-        let solid = lines.filter { ($0.line.zoom == nil || $0.line.zoom == z) && !$0.line.rough && $0.line.coords.count > 1 && $0.rect.intersects(box) }
+        let latitude = MKMapPoint(x: box.midX, y: box.midY).coordinate.latitude
+        let solid = lines.filter { !$0.line.rough && $0.line.coords.count > 1 && $0.rect.intersects(box) }
         let w = Int((box.width * Double(scale)).rounded()) * times, h = Int((box.height * Double(scale)).rounded()) * times
         guard !solid.isEmpty, w > 1, h > 1, w * h < 64_000_000 else { return [] }
         let block = side * times, halo = 12 * times
@@ -483,17 +475,15 @@ struct LinesContent: LayerContent {
         let width: Double = (l.rough ? 2.0 : 3.0) * k / like, more: Double = extra * k / like
         ctx.setLineDash(phase: 0, lengths: l.rough ? [4 / shape(scale), 4 / shape(scale)] : [])
         let shown = l.importance.count == l.coords.count ? l.coords.indices.filter { l.importance[$0] >= cut } : Array(l.coords.indices)
-        func level(_ i: Int) -> Int { l.levels.isEmpty ? 0 : l.levels[i] }
-        // Runs of one colour and thickness as one line, corners rounded by at most 12 pt: the spline used before bulged off the road
+        // Runs of one colour as one line, corners rounded by at most 12 pt: the spline used before bulged off the road
         // (over 10 m in 38 of 99 trips in a real backup) and plain straight lines looked jagged (owner, 30 Nov). By 6 pt in the shape that
         // closer zooms enlarge, so there a wide corner stays on its street.
-        let corner: CGFloat = (scale > 0.99 / CGFloat(1 << Bundles.closest) ? 6 : 12) / shape(scale)
+        let corner: CGFloat = (scale > 0.99 / CGFloat(1 << LineLook.closest) ? 6 : 12) / shape(scale)
         var a = 0
         guard shown.count > 1 else { return }
-        for b in 1..<shown.count where b == shown.count - 1 || (!white && hex(l, shown[b]) != hex(l, shown[a])) || level(shown[b]) != level(shown[a]) {
+        ctx.setLineWidth(CGFloat(width + more))
+        for b in 1..<shown.count where b == shown.count - 1 || (!white && hex(l, shown[b]) != hex(l, shown[a])) {
             defer { a = b }
-            if !l.levels.isEmpty, level(shown[a]) == 0 { continue }   // passed once: the trip itself is there already
-            ctx.setLineWidth(CGFloat(width * Bundles.width(level: level(shown[a])) + more))
             if white { ctx.setStrokeColor(gray: 1, alpha: 1) } else { ctx.setStrokeColor(cgColor(hex(l, shown[a]), dark: dark)) }
             ctx.addPath(renderer.rounded(shown[a...b].map { l.coords[$0] }, radius: corner)); ctx.strokePath()
         }

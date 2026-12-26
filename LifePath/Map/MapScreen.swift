@@ -27,8 +27,6 @@ struct MapLine: Sendable {
     var modes: [TravelMode?]  // per coord; nil: unsure or unknown
     var locations: [Double]   // per coord, 0...1 along the line, for the speed gradient
     var dateFraction: Double  // trip start within the time range
-    var levels: [Int] = []    // per coord, the thickness up to the next one (`Bundles`); empty: one pass
-    var zoom: Int?            // a thicker stretch (`Bundles`): the zoom it belongs to, see `LinesContent.zoom`; nil: at every zoom
     var importance: [Double] = []   // Visvalingam area per coord (m²): drawn when above the screen's pixel², so shapes never jump
 }
 
@@ -37,7 +35,6 @@ struct MapData: Sendable {
     var area: MapArea               // what is loaded: well beyond the screen, so lines are there before you reach them
     var street = false              // loaded with place outlines
     var changed = true              // false: only the area moved, the diary and the options stayed the same
-    var thickKey = 0                // the lines the thicker stretches were worked out from; 0: not from these lines
     var rect: MKMapRect { MKMapRect(x: area.box.minX, y: area.box.minY, width: area.box.maxX - area.box.minX, height: area.box.maxY - area.box.minY) }
     var lines: [MapLine] = []
     var heatLines: [(key: String, coords: [(lat: Double, lon: Double)])] = []   // every cached trip in the region, in Heat mode
@@ -72,7 +69,6 @@ struct MapOptions: Equatable {
     static func stored(_ key: String) -> Date { let t = UserDefaults.standard.double(forKey: key); return t > 0 ? Date(timeIntervalSince1970: t) : Date() }
     var recorded = false
     var mode = MapMode.streets
-    var thicker = true   // Streets: thicker the more often you passed
     var slowTrips = true, fastTrips = true   // by top speed (`TripLines.topSpeed`) under / from 40 km/h, in every map mode
 
     func range(now: Date) -> (from: Date, to: Date) {
@@ -120,7 +116,7 @@ struct MapOptions: Equatable {
         var metresPerPoint: Double   // the finest of this zoom step
         var area: MapArea
         var places: [Place]   // in memory, refreshed by each places run; the loader never reads them per pan
-        var slow = true, fast = true, thicker = true
+        var slow = true, fast = true
 
         /// A trip shows when its side of 40 km/h is on; an unknown top speed (-1) always shows.
         func keep(_ topSpeed: Double) -> Bool { topSpeed < 0 || (topSpeed < 40 / 3.6 ? slow : fast) }
@@ -169,7 +165,7 @@ struct MapOptions: Equatable {
     func reload() { changed = true; start(wait: false) }
 
     /// Streets keep one shape up close; Fog and Heat go on in detail.
-    private var closest: Int { options.mode == .streets ? Bundles.closest : .min }
+    private var closest: Int { options.mode == .streets ? LineLook.closest : .min }
 
     private static func street(_ r: MKCoordinateRegion) -> Bool { r.span.latitudeDelta * 111_000 < 2000 }
 
@@ -191,7 +187,7 @@ struct MapOptions: Equatable {
         return Query(minLat: a.latitude, maxLat: b.latitude, minLon: a.longitude, maxLon: b.longitude,
                      from: range.from, to: range.to, recorded: options.recorded, street: Self.street(r),
                      mode: options.mode, bike: UserDefaults.standard.bool(forKey: "countCycling"), metresPerPoint: metresPerPoint, area: area,
-                     places: PlaceService.shared.places, slow: options.slowTrips, fast: options.fastTrips, thicker: options.thicker)
+                     places: PlaceService.shared.places, slow: options.slowTrips, fast: options.fastTrips)
     }
 
     private func start(wait: Bool) {
@@ -212,7 +208,6 @@ struct MapOptions: Equatable {
             out.changed = fresh
             let old = shownOptions == wanted ? data : nil   // what else is on the map stays until its successor is ready
             if q.mode == .fog { out.fogFills = old?.fogFills ?? [] }
-            if q.mode == .streets, !q.recorded, q.thicker { await thicken(&out, q, old: old) }
             guard !Task.isCancelled else { changed = changed || fresh; return }
             loading = false; pending = nil; shownOptions = wanted
             show(out)
@@ -225,26 +220,6 @@ struct MapOptions: Equatable {
         generation += 1
         data = d
         data?.generation = generation
-    }
-
-    /// Adds the thicker streets. When they take long the trips themselves show first, with the thicker streets already there.
-    private func thicken(_ out: inout MapData, _ q: Query, old: MapData?) async {
-        let lines = out.lines, thick = old?.lines.filter { $0.zoom != nil } ?? []
-        var h = Hasher()
-        for l in lines { h.combine(l.key) }
-        for v in [q.area.box.minX, q.area.box.minY, q.area.box.maxX, q.area.box.maxY, Double(q.area.step)] { h.combine(v) }
-        out.thickKey = h.finalize()
-        if let old, old.thickKey == out.thickKey { out.lines += thick; return }   // the same trips: nothing to work out again
-        let work = Task.detached(priority: .userInitiated) { MapLoader.bundled(lines, q) }
-        var plain = out
-        plain.thickKey = 0; plain.lines += thick
-        let first = plain
-        let early = Task {
-            try? await Task.sleep(for: .milliseconds(250))
-            if !Task.isCancelled { show(first) }
-        }
-        out.lines = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel(); early.cancel() }
-        early.cancel()
     }
 
     /// Once the map stands still: the name for the chip, and in Fog the closed pockets around the screen. Those need a fine grid,
@@ -477,35 +452,6 @@ struct MapOptions: Equatable {
         return out
     }
 
-    /// Streets: passes along the same street become one line, thicker the more often you went (owner, 25 Dec).
-    private nonisolated static func bundled(_ lines: [MapLine], _ q: Query) -> [MapLine] {
-        let solid = lines.filter { !$0.rough && $0.coords.count > 1 }.sorted { $0.dateFraction > $1.dateFraction }   
-        // Only lines that touch on screen are one line: 2.5 screen points (5 merged both sides of a canal; owner, 25 Dec), at least 9 m
-        // so both sides of a small road stay one. Worked out for the zooms around this one too, and each drawn tile takes its
-        // own: roads that part while you zoom are thin at once, not only after the next load (owner, 25 Dec).
-        // shortcut: five zooms per load, about 0.12 s with a month of trips and 1.6 s with ten times that (on a PC)
-        let top = q.area.step, perMetre: Double = pow(2, Double(top - 1)) / q.metresPerPoint
-        return lines + (max(Bundles.closest, top - 3)...max(Bundles.closest, top + 1)).flatMap { (z: Int) -> [MapLine] in
-            Task.isCancelled ? [] : thicker(solid, q, zoom: z, metresPerPoint: pow(2, Double(z)) / perMetre)
-        }
-    }
-
-    private nonisolated static func thicker(_ solid: [MapLine], _ q: Query, zoom: Int, metresPerPoint: Double) -> [MapLine] {
-        let radius: Double = max(9, 2.5 * metresPerPoint)
-        let pieces = Bundles.pieces(solid.map(\.coords), radius: radius, half: 1.5 * metresPerPoint, box: (q.minLat, q.maxLat, q.minLon, q.maxLon))
-        // Every trip is drawn whole, the thicker streets on top: a stretch the merging leaves out never leaves a gap (owner, 25 Dec).
-        return pieces.reversed().filter { $0.levels.contains { $0 > 0 } }.map { (p: Bundles.Piece) -> MapLine in
-            let l = solid[p.line], age = solid[p.newest].dateFraction
-            var h = Hasher()
-            for i in p.coords.indices { h.combine(p.coords[i].lat); h.combine(p.coords[i].lon); h.combine(p.levels[i]); h.combine(l.speeds[p.source[i]]) }
-            h.combine(Int(age * 64)); h.combine(zoom)
-            let area = Simplify.visvalingam(p.coords)
-            return MapLine(key: "b\(h.finalize())", rough: false, rect: mapRect(p.coords, pad: 400), coords: p.coords, speeds: p.source.map { l.speeds[$0] }, modes: p.source.map { l.modes[$0] },
-                           locations: p.source.map { l.locations[$0] }, dateFraction: age, levels: p.levels, zoom: zoom,
-                           importance: area.indices.map { (i: Int) -> Double in p.fixed[i] ? .infinity : area[i] })
-        }
-    }
-
     /// The screen and a tenth more on every side, at least 3 km across each way.
     private nonisolated static func fogBox(_ r: MKCoordinateRegion) -> (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double) {
         let c = r.center
@@ -522,8 +468,7 @@ struct MapScreen: View {
     @AppStorage("mapMode") private var mode = MapMode.streets
     @AppStorage("satellite") private var satellite = false
     @AppStorage("mapLabels") private var labels = MapLabels.few
-    @AppStorage("thickerLines") private var thicker = true
-    @AppStorage("lineWidth") private var lineWidth = Bundles.usualWidth
+    @AppStorage("lineWidth") private var lineWidth = LineLook.usualWidth
     @AppStorage("showSlowTrips") private var showSlow = true
     @AppStorage("showFastTrips") private var showFast = true
     @State private var onScreen = false
@@ -563,7 +508,6 @@ struct MapScreen: View {
             d.set(o.filter.rawValue, forKey: "period")
             d.set(o.customFrom.timeIntervalSince1970, forKey: "customFrom"); d.set(o.customTo.timeIntervalSince1970, forKey: "customTo")
         }
-        .onChange(of: thicker, initial: true) { _, t in loader.options.thicker = t }
         .onChange(of: recordedLine, initial: true) { _, r in loader.options.recorded = r }
         .onChange(of: [showSlow, showFast], initial: true) { _, v in   // lines, Fog and Heat alike
             loader.options.slowTrips = v[0]; loader.options.fastTrips = v[1]
@@ -575,7 +519,7 @@ struct MapScreen: View {
         .sheet(item: $openPlace, onDismiss: { loader.reload() }) { PlaceSheet(place: $0) }
         .sheet(item: $openCity) { ref in PlaceCard(cityId: ref.id) { rect in openCity = nil; target = rect } }
         .sheet(isPresented: $choosingLayers) {
-            LayersSheet(colour: $colour, thicker: $thicker, satellite: $satellite, labels: $labels, period: $loader.options.filter, showSlow: $showSlow, showFast: $showFast,
+            LayersSheet(colour: $colour, satellite: $satellite, labels: $labels, period: $loader.options.filter, showSlow: $showSlow, showFast: $showFast,
                         chooseDates: { choosingLayers = false; choosingDates = true })
         }
         .onChange(of: loader.options.filter) { _, f in if f == .custom { choosingDates = true } }
