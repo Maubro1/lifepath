@@ -1,13 +1,14 @@
 #!/bin/bash
 # Screenshots of every screen, light and dark, from the iOS Simulator with the app's demo data (CI, macOS).
 set -euo pipefail
+# The release build, like on the phone: unoptimised, one map tile took half a minute and the lines were missing from the screenshots.
 UDID=$(xcrun simctl list devices available -j | python3 -c '
 import json, sys
 devs = json.load(sys.stdin)["devices"]
 phones = [d for rt, l in devs.items() if "iOS" in rt for d in l if d["name"].startswith("iPhone") and "Pro" in d["name"] and "Max" not in d["name"]]
 print(sorted(phones, key=lambda d: d["name"])[-1]["udid"])')
 echo "Simulator $UDID"
-xcodebuild build -project LifePath.xcodeproj -scheme LifePath -sdk iphonesimulator -destination "id=$UDID" \
+xcodebuild build -project LifePath.xcodeproj -scheme LifePath -configuration Release -sdk iphonesimulator -destination "id=$UDID" \
   -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO 2>&1 | tail -5
 APP=$(find build/sim/Build/Products -maxdepth 3 -name LifePath.app | head -1)
 xcrun simctl boot "$UDID" || true
