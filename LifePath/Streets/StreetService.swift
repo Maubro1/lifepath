@@ -271,7 +271,7 @@ enum StreetService {
         // The cached line now follows the matched streets and rails (the map draws only the cache for finished trips).
         let smooth = Dictionary(try diary.smoothed(from: trip.start, to: trip.end).map { ($0.t, (lat: $0.lat, lon: $0.lon)) },
                                 uniquingKeysWith: { a, _ in a })
-        try diary.replaceTripLine(TripLines.snapped(trip, smoothed: smooth, matches: matches, ways: byId))
+        try diary.replaceTripLine(TripLines.snapped(trip, smoothed: smooth, matches: matches, ways: byId, modes: modes))
         try diary.setMatched(tripStart: trip.start, version: version, complete: complete)
         count.matched += 1
         count.modes += modes.count
@@ -381,7 +381,7 @@ enum StreetService {
                 let ways = Dictionary(try diary.ways(ids: matches.map(\.wayId)).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
                 let smooth = Dictionary(try diary.smoothed(from: trip.start, to: trip.end).map { ($0.t, (lat: $0.lat, lon: $0.lon)) },
                                         uniquingKeysWith: { a, _ in a })
-                try diary.replaceTripLine(TripLines.snapped(trip, smoothed: smooth, matches: matches, ways: ways))
+                try diary.replaceTripLine(TripLines.snapped(trip, smoothed: smooth, matches: matches, ways: ways, modes: modes))
             }
         }
         for line in try diary.tripLines(from: from.addingTimeInterval(-3 * 3600), to: .distantFuture) {

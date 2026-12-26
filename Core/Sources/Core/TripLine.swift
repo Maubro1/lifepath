@@ -157,14 +157,14 @@ public enum TripLines {
     /// The trip as the map draws it: smoothed points (rough ones too), and every confident matched stretch drawn along its street, rail or
     /// ferry line (solid even when the fixes were rough); vertices borrow the nearest fix's speed. Then simplified like `make`.
     public static func snapped(_ trip: Trip, smoothed: [Date: (lat: Double, lon: Double)], matches: [MatchedStretch],
-                               ways: [Int64: Way]) -> TripLine {
+                               ways: [Int64: Way], modes: [ModeStretch] = []) -> TripLine {
         let p = trip.points
         // Rough fixes too: the smoother weighs a lone one (iOS's "2 km" fix in a tram) almost to nothing, so drawing it raw
         // put a 700 m spike on the line (21 Nov 2026); a long rough run keeps its shape through its own consistency.
         var coords = p.map { q in smoothed[q.t] ?? (lat: q.lat, lon: q.lon) }
         var speeds = MapColors.filledSpeeds(p.map(\.speed)), real = walked(p, coords)
         let at = Dictionary(p.enumerated().map { ($1.t, $0) }, uniquingKeysWith: { a, _ in a })
-        let idle = guesses(p)
+        var idle = guesses(p)
         var nc: [(lat: Double, lon: Double)] = [], ns: [Double] = [], nr: [Bool] = [], next = 0, piece = 0, past = 0.0   // piece: where the last street begins in nc; past: metres of ways drawn past the fixes
         func recorded(_ r: Range<Int>) -> Bool {   // the path as recorded between two streets
             let kept = r.filter { !idle.contains($0) }
@@ -178,6 +178,9 @@ public enum TripLines {
             return true
         }
         let sure = matches.filter { $0.confidence >= MapMatcher.confident }.sorted { ($0.start, $0.seq) < ($1.start, $1.seq) }
+        // A jump nobody can make on foot: the fixes in it are left out, so the line goes straight on where you were again.
+        for l in MapMatcher.leaps(p, p.indices.filter { p[$0].kind != .still }, MapMatcher.modesAt(p, modes))
+        where !sure.contains(where: { $0.start < $0.end && $0.end > p[l.i].t && $0.start < p[l.j].t }) { idle.formUnion((l.i + 1)..<l.j) }
         for (k, m) in sure.enumerated() {
             guard let first = at[m.start], let last = at[m.end], first >= next, first <= last, let way = ways[m.wayId] else { continue }
             var street = way.slice(fromM: m.fromM, toM: m.toM, near: Array(coords[first...last]))

@@ -23,10 +23,7 @@ public enum MapMatcher {
     /// Points inside a stretch of `modes` with confidence ≥ `TravelModes.confident` match only that mode's networks.
     public static func match(_ points: [FilteredPoint], graph: RoadGraph, modes: [ModeStretch] = []) -> [MatchedStretch] {
         let fast = roughRunSpeed(points).map { $0 > 15 }
-        var modeAt = [TravelMode?](repeating: nil, count: points.count)
-        for m in modes where m.confidence >= TravelModes.confident {
-            for i in points.indices where m.start <= points[i].t && points[i].t <= m.end { modeAt[i] = m.mode }
-        }
+        let modeAt = modesAt(points, modes)
         var out: [MatchedStretch] = [], chain: [Step] = [], trans: [[[Double]]] = []  // trans[k]: log transition chain[k-1] -> chain[k]
         func flush() { out += stretches(chain, trans, points, graph: graph, seq: out.count); chain = []; trans = [] }
 
@@ -91,6 +88,15 @@ public enum MapMatcher {
         return bridged(out, points, modeAt, graph)
     }
 
+    /// The confident mode at each point.
+    static func modesAt(_ points: [FilteredPoint], _ modes: [ModeStretch]) -> [TravelMode?] {
+        var out = [TravelMode?](repeating: nil, count: points.count)
+        for m in modes where m.confidence >= TravelModes.confident {
+            for i in points.indices where m.start <= points[i].t && points[i].t <= m.end { out[i] = m.mode }
+        }
+        return out
+    }
+
     /// Fixes GPS put somewhere else for up to 30 s: it got there and left again far faster than the phone's own speed, while the way past
     /// them fits that speed.
     static func jumped(_ p: [FilteredPoint]) -> Set<Int> {
@@ -114,7 +120,8 @@ public enum MapMatcher {
     }
 
     /// On foot, where one fix lies farther from the next than anyone runs (4 m/s, beyond what both say they may be off): one of them is
-    /// wrong. From the last to the first fix around it, at most 90 s apart, that a run (3 m/s) does explain.
+    /// wrong. From the last to the first fix around it, at most 90 s apart, that a run (3 m/s) does explain:
+    /// the map leaves out what lies between.
     static func leaps(_ p: [FilteredPoint], _ used: [Int], _ modeAt: [TravelMode?]) -> [(i: Int, j: Int)] {
         let foot: Set<TravelMode?> = [.walk, .run]
         func far(_ i: Int, _ j: Int) -> (m: Double, s: Double) { (distance(p[i], p[j]), p[j].t.timeIntervalSince(p[i].t)) }
@@ -169,11 +176,9 @@ public enum MapMatcher {
                 road = j
             }
         }
-        let leaps = Self.leaps(points, used, modeAt).filter { l in !used.contains { l.i < $0 && $0 < l.j && onStreet[$0] } }
         var links: [MatchedStretch] = [], done: [(i: Int, j: Int)] = []
-        for (n, (i, j)) in (roads + leaps + pairs).enumerated() where !done.contains(where: { $0.i <= i && j <= $0.j }) && points[i].kind == .moving && points[j].kind == .moving && steady.contains(i) && steady.contains(j) {
-            let leap = n >= roads.count && n < roads.count + leaps.count   // GPS was out, whatever the fixes between say
-            let a = points[i], b = points[j], straight = distance(a, b), dt = b.t.timeIntervalSince(a.t), between = leap ? [] : points[(i + 1)..<j].filter { $0.kind != .still }
+        for (n, (i, j)) in (roads + pairs).enumerated() where !done.contains(where: { $0.i <= i && j <= $0.j }) && points[i].kind == .moving && points[j].kind == .moving && steady.contains(i) && steady.contains(j) {
+            let a = points[i], b = points[j], straight = distance(a, b), dt = b.t.timeIntervalSince(a.t), between = points[(i + 1)..<j].filter { $0.kind != .still }
             // Fixes this poor jump around on their own (indoors): no walk to draw, unless you clearly got away.
             guard max(a.hAcc, b.hAcc) <= max(30, straight / 4), !sure.contains(where: { ($0.start <= a.t && $0.end >= b.t) || ($0.start == $0.end && $0.start > a.t && $0.start <= b.t) }) else { continue }   // nor where the ways between them are linked already, each too short to hold a fix: drawn twice, the line jumps back
             let mode = modeAt[j] ?? modeAt[i], kinds: Set<WayKind>, walking: Bool
@@ -212,11 +217,11 @@ public enum MapMatcher {
                 }
             }
             guard var way = best else { continue }
-            if n < roads.count + leaps.count { done.append((i, j)) }
+            if n < roads.count { done.append((i, j)) }
             // Two pieces that meet, at the first and the last fix left out, so the map draws nothing between them (`TripLines.snapped`).
-            if j != i + 1, !between.isEmpty || leap, let l = way.popLast() { let mid = (l.fromM + l.toM) / 2; way += [(l.way, l.fromM, mid), (l.way, mid, l.toM)] }
+            if !between.isEmpty, let l = way.popLast() { let mid = (l.fromM + l.toM) / 2; way += [(l.way, l.fromM, mid), (l.way, mid, l.toM)] }
             for (k, w) in way.enumerated() {
-                let t = k == way.count - 1 ? b.t : leap ? points[used.first { $0 > i }!].t : between.first?.t ?? b.t
+                let t = k == way.count - 1 ? b.t : between.first?.t ?? b.t
                 links.append(MatchedStretch(seq: 0, wayId: w.way, fromM: w.fromM, toM: w.toM, confidence: confident, start: t, end: t))
             }
         }

@@ -55,7 +55,7 @@ enum SmoothingService {
                     let byT = Dictionary(smooth.map { ($0.t, (lat: $0.lat, lon: $0.lon)) }, uniquingKeysWith: { a, _ in a })
                     let matches = try diary.matches(tripStart: trip.start)
                     let ways = Dictionary(try diary.ways(ids: Array(Set(matches.map(\.wayId)))).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-                    drawn.append(TripLines.snapped(trip, smoothed: byT, matches: matches, ways: ways))
+                    try drawn.append(TripLines.snapped(trip, smoothed: byT, matches: matches, ways: ways, modes: diary.modes(tripStart: trip.start)))
                     kept.insert(trip.start)
                 }
                 // In place and whole: the old lines stay drawn until the journey replaces them, and stale lines between trips go with it.

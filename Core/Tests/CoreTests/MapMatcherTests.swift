@@ -301,14 +301,15 @@ final class MapMatcherTests: XCTestCase {
     }
 
     /// (seconds, north, east) fixes, matched and drawn on `g`.
-    private func drawn(_ f: [(Double, Double, Double)], _ mode: TravelMode, speed: Double, on g: RoadGraph) -> (m: [MatchedStretch], line: [(north: Double, east: Double)]) {
+    private func drawn(_ f: [(Double, Double, Double)], _ mode: TravelMode, speed: Double, on g: RoadGraph, smoothed: Bool = false) -> (m: [MatchedStretch], line: [(north: Double, east: Double)]) {
         let pts = f.map { (t, n, e) -> FilteredPoint in
             let c = Geo.offset(lat: 52.37, lon: 4.90, north: n, east: e)
             return FilteredPoint(t: t0.addingTimeInterval(t), lat: c.lat, lon: c.lon, rawLat: c.lat, rawLon: c.lon, hAcc: 8, speed: speed, kind: .moving)
         }
         let m = MapMatcher.match(pts, graph: g, modes: [whole(mode, pts)])
         let trip = Trip(points: pts, start: pts[0].t, end: pts.last!.t, distance: 1, movingTime: 1)
-        let line = TripLines.snapped(trip, smoothed: [:], matches: m, ways: Dictionary(uniqueKeysWithValues: g.ways.map { ($0.id, $0) })).coords
+        let spots: [Date: (lat: Double, lon: Double)] = smoothed ? Dictionary(uniqueKeysWithValues: pts.map { ($0.t, (lat: $0.lat, lon: $0.lon)) }) : [:]
+        let line = TripLines.snapped(trip, smoothed: spots, matches: m, ways: Dictionary(uniqueKeysWithValues: g.ways.map { ($0.id, $0) }), modes: [whole(mode, pts)]).coords
         let k = 111_320 * cos(52.37 * Double.pi / 180)
         return (m, line.map { (north: ($0.lat - 52.37) * 111_320, east: ($0.lon - 4.90) * k) })
     }
@@ -336,16 +337,20 @@ final class MapMatcherTests: XCTestCase {
         XCTAssertFalse(drawn(up + across + on, .walk, speed: 1.5, on: corner).line.contains { hypot($0.north - 300, $0.east) < 20 })
     }
 
-    /// On foot nobody gets 100 m on in 2 s: the way along the streets is drawn, not a line across the block. Off and back is no way at all.
-    func testLeapOnFootFollowsTheStreets() {
-        let corner = RoadGraph(ways: [way(1, .road, [(1, 0, 0), (2, 100, 0)]), way(2, .road, [(2, 100, 0), (3, 100, 300)])])
-        let stand = (0..<12).map { k -> (Double, Double, Double) in (Double(k) * 5, 20 + min(Double(k), 5) * 6, 0) }
-        let far = (0..<20).map { k -> (Double, Double, Double) in (57 + Double(k) * 5, 100, 80 + Double(k) * 7) }
-        let line = drawn(stand + far, .walk, speed: 1.4, on: corner).line
-        XCTAssertTrue(line.contains { hypot($0.north - 100, $0.east) < 5 }, "\(line)")
-        let there = (0..<8).map { k -> (Double, Double, Double) in (57 + Double(k) * 3, 100, 80 + Double(k) * 5) }
-        let home = (0..<20).map { k -> (Double, Double, Double) in (84 + Double(k) * 5, 50, 0) }
-        XCTAssertFalse(drawn(stand + there + home, .walk, speed: 0, on: corner).line.contains { hypot($0.north - 100, $0.east) < 5 })
+    /// On foot nobody gets 130 m on in 10 s: the fixes in such a jump are left out, and the line goes straight on to where you were again,
+    /// not round by the streets, which takes longer than you had. On a bike it may be true.
+    func testJumpOnFootIsLeftOut() {
+        let round = RoadGraph(ways: [way(1, .road, [(1, 0, 0), (2, 0, -45), (3, 100, -45), (4, 100, 0)])])
+        let before = (0..<10).map { k -> (Double, Double, Double) in (Double(k) * 5, 0, 60 - Double(k) * 6) }
+        let wrong: [(Double, Double, Double)] = [(50, -10, 25), (60, -20, 35), (70, -30, 40)]
+        let after = (0..<10).map { k -> (Double, Double, Double) in (80 + Double(k) * 5, 100, Double(k) * 6) }
+        func south(_ mode: TravelMode) -> (north: Double, east: Double) {
+            let line = drawn(before + wrong + after, mode, speed: 1.4, on: round, smoothed: true).line
+            return (line.map(\.north).min()!, line.map(\.east).min()!)
+        }
+        XCTAssertGreaterThan(south(.walk).north, -9)
+        XCTAssertGreaterThan(south(.walk).east, -20)
+        XCTAssertLessThan(south(.bike).north, -25)
     }
 
     /// GPS put a bus up to 100 m beside its road for half a minute, claiming 10 m: a bus is on the road. A car may have left it.
