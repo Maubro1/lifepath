@@ -21,24 +21,27 @@ public enum MapNames {
     }
 
     /// The names that fit, the most important first in `names`; `taken`: what already stands on the map. At most `most` in all.
+    /// Every name gets its first spot before any stands twice.
     public static func placed(_ names: [Name], taken: [Name] = [], most: Int = 250) -> [(name: Int, spot: Spot)] {
         var boxes = taken.flatMap { n in n.spots.map { Box($0, n.width, n.height) } }, out: [(name: Int, spot: Spot)] = []
-        for (i, n) in names.enumerated() {
-            var own: [Spot] = []
-            for s in n.spots {
-                if out.count >= most { return out }
-                if own.contains(where: { hypot($0.x - s.x, $0.y - s.y) < n.again }) { continue }
-                let grown = Box(s, n.width + 2 * n.gap, n.height + 2 * n.gap)
-                if boxes.contains(where: { $0.touches(grown) }) { continue }
-                boxes.append(Box(s, n.width, n.height)); own.append(s); out.append((i, s))
-                if n.again == .infinity { break }
+        var own = [[Spot]](repeating: [], count: names.count)
+        for twice in [false, true] {
+            for (i, n) in names.enumerated() where !twice || n.again < .infinity && !own[i].isEmpty {
+                for s in n.spots {
+                    if out.count >= most { return out }
+                    if own[i].contains(where: { hypot($0.x - s.x, $0.y - s.y) < n.again }) { continue }
+                    let grown = Box(s, n.width + 2 * n.gap, n.height + 2 * n.gap)
+                    if boxes.contains(where: { $0.touches(grown) }) { continue }
+                    boxes.append(Box(s, n.width, n.height)); own[i].append(s); out.append((i, s))
+                    if !twice { break }
+                }
             }
         }
         return out
     }
 
     /// Spots for a name `width` long where the line is straight enough to carry it: near `kept` first (where it stood before), then from the middle out.
-    public static func along(_ line: [Point], width: Double, kept: [Point] = [], bend: Double = 3) -> [Spot] {
+    public static func along(_ line: [Point], width: Double, kept: [Point] = [], bend: Double = 3, step: Double? = nil) -> [Spot] {
         guard line.count > 1, width > 0 else { return [] }
         var at = [0.0]
         for (a, b) in zip(line, line.dropFirst()) { at.append(at[at.count - 1] + hypot(b.x - a.x, b.y - a.y)) }
@@ -68,7 +71,7 @@ public enum MapNames {
             }
             if best.s >= 0 { starts.append(max(0, min(room, best.s - width / 2))) }
         }
-        let step = max(20, width / 2), middle = room / 2, n = min(100, Int(middle / step))   // 100: a motorway through the whole view
+        let step = step ?? max(20, width / 2), middle = room / 2, n = min(100, Int(middle / step))   // 100: a motorway through the whole view
         starts.append(middle)
         if n > 0 { for i in 1...n { starts += [middle - Double(i) * step, middle + Double(i) * step] } }
         return starts.compactMap(spot)
@@ -81,7 +84,7 @@ public enum MapNames {
         return a
     }
 
-    /// Pieces of one street joined where they share an end, so a name fits on more than one block.
+    /// Pieces of one street joined where they share an end and go on about straight, so a name fits on more than one block.
     public static func joined(_ pieces: [(first: Int64, last: Int64, line: [Point])]) -> [[Point]] {
         var ends: [Int64: [Int]] = [:]
         for (i, p) in pieces.enumerated() { ends[p.first, default: []].append(i); ends[p.last, default: []].append(i) }
@@ -89,7 +92,15 @@ public enum MapNames {
         for i in pieces.indices where used.insert(i).inserted {
             var line = pieces[i].line, tail = pieces[i].last
             func grow() {
-                while let j = ends[tail]?.first(where: { !used.contains($0) }) {
+                while let end = line.last, let before = line.last(where: { $0.x != end.x || $0.y != end.y }) {
+                    // Of the ways on from here the straightest: a street with two carriageways or side arms never turns back on itself.
+                    let on = (ends[tail] ?? []).filter { !used.contains($0) }.map { (j: Int) -> (j: Int, turn: Double) in
+                        let l = pieces[j].first == tail ? pieces[j].line : pieces[j].line.reversed()
+                        guard let next = l.first(where: { $0.x != end.x || $0.y != end.y }) else { return (j, 0) }
+                        return (j, abs(remainder(atan2(next.y - end.y, next.x - end.x) - atan2(end.y - before.y, end.x - before.x), 2 * .pi)))
+                    }
+                    guard let best = on.min(by: { $0.turn < $1.turn }), best.turn < .pi / 4 else { break }
+                    let j = best.j
                     used.insert(j)
                     let p = pieces[j], forward = p.first == tail
                     line += (forward ? p.line : p.line.reversed()).dropFirst()
@@ -129,6 +140,56 @@ public enum MapNames {
             }
             return true
         }
+    }
+}
+
+/// How many trips ran along each bit of the map, whatever street they were matched to. In map points.
+public struct MapPasses: Sendable {
+    private let cell: Double
+    private var counts: [Int64: Int] = [:]
+    private var coarse = Set<Int64>()
+    /// `cell`: about 9 m in the Netherlands, 14 m at the equator.
+    public init(cell: Double = 96) { self.cell = cell }
+
+    private func key(_ i: Int, _ j: Int, _ way: Int) -> Int64 { (Int64(i) << 33 | Int64(j)) << 2 | Int64(way) }
+    private func index(_ v: Double) -> Int { Int((v / cell).rounded(.down)) + 1 << 24 }
+    /// One of four directions, both ways the same.
+    private func way(_ angle: Double) -> Int { ((Int((angle / (.pi / 4)).rounded()) % 4) + 4) % 4 }
+
+    /// One trip: it counts once wherever it goes up and down, and also one cell to the side, so trips a few metres apart add up.
+    public mutating func add(_ trip: [MapNames.Point], where inside: (MapNames.Point) -> Bool = { _ in true }) {
+        var seen = Set<Int64>(), own = Set<Int64>()
+        for (a, b) in zip(trip, trip.dropFirst()) {
+            let n = max(1, Int(hypot(b.x - a.x, b.y - a.y) / cell * 1.5)), w = way(atan2(b.y - a.y, b.x - a.x))
+            for k in 0...n {
+                let f = Double(k) / Double(n), p = (x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f)
+                guard inside(p) else { continue }
+                let i = index(p.x), j = index(p.y)
+                if !own.insert(key(i, j, w)).inserted { continue }
+                for u in -1...1 { for v in -1...1 { seen.insert(key(i + u, j + v, w)) } }
+            }
+        }
+        for s in seen { counts[s, default: 0] += 1; coarse.insert(big(Int(s >> 35), Int(s >> 2 & 0x1_FFFF_FFFF))) }
+    }
+    private func big(_ i: Int, _ j: Int) -> Int64 { Int64(i >> 4) << 32 | Int64(j >> 4) }
+
+    /// Whether any trip came near: a quick no for most streets.
+    public func near(_ line: [MapNames.Point]) -> Bool {
+        !coarse.isEmpty && line.contains { p in
+            let i = index(p.x), j = index(p.y)
+            return (-1...1).contains { u in (-1...1).contains { coarse.contains(big(i + u * 8, j + $0 * 8)) } }
+        }
+    }
+
+    /// Trips along the stretch from `a` to `b`: what at least 70% of it has, so a crossing trip does not count.
+    public func along(_ a: MapNames.Point, _ b: MapNames.Point) -> Int {
+        let angle = atan2(b.y - a.y, b.x - a.x) / (.pi / 4), n = min(24, max(3, Int(hypot(b.x - a.x, b.y - a.y) / cell)))
+        let ways = [way(angle * .pi / 4), way((angle.rounded() + (angle > angle.rounded() ? 1 : -1)) * .pi / 4)]
+        let found = (0..<n).map { k -> Int in
+            let f = (Double(k) + 0.5) / Double(n), i = index(a.x + (b.x - a.x) * f), j = index(a.y + (b.y - a.y) * f)
+            return ways.map { counts[key(i, j, $0)] ?? 0 }.max()!
+        }.sorted()
+        return found[n * 3 / 10]
     }
 }
 

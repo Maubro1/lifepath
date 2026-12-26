@@ -748,16 +748,6 @@ public final class Diary: Sendable {
         }
     }
 
-    /// On how many trips each named street was used, however you travelled.
-    public func streetPasses() throws -> [Int64: Int] {
-        try pool.read { db in
-            Dictionary(uniqueKeysWithValues: try Row.fetchAll(db, sql: """
-                SELECT m.wayId AS id, COUNT(DISTINCT m.tripStart) AS n FROM matchedStretch m JOIN way w ON w.id = m.wayId
-                WHERE m.confidence >= ? AND w.name IS NOT NULL AND w.kind IN ('road', 'foot', 'cycle') GROUP BY m.wayId
-                """, arguments: [MapMatcher.confident]).map { r -> (Int64, Int) in (r["id"], r["n"]) })
-        }
-    }
-
     public func matches(tripStart: Date) throws -> [MatchedStretch] {
         try pool.read { db in
             try Row.fetchAll(db, sql: "SELECT * FROM matchedStretch WHERE tripStart = ? ORDER BY seq",

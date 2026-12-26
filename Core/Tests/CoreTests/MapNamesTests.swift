@@ -35,7 +35,21 @@ final class MapNamesTests: XCTestCase {
         for (a, b) in zip(xs, xs.dropFirst()) { XCTAssertGreaterThanOrEqual(b - a, 450) }
     }
 
+    func testTripsAlongAStreetCount() {
+        var p = MapPasses(cell: 9)
+        for off in [0.0, 4, -5] { p.add([(0, off), (300, off), (0, off)]) }   // up and down is one trip
+        p.add([(150, -200), (150, 200)])   // across
+        XCTAssertEqual(p.along((50, 0), (200, 0)), 3)
+        XCTAssertEqual(p.along((200, 2), (50, 2)), 3)
+        XCTAssertEqual(p.along((0, 60), (300, 60)), 0)
+        XCTAssertEqual(p.along((150, 40), (150, 160)), 1)
+        XCTAssertTrue(p.near([(100, 20)])); XCTAssertFalse(p.near([(5000, 5000)]))
+    }
+
     func testPiecesOfAStreetJoin() {
+        // At a fork the straight one, not the first.
+        XCTAssertEqual(MapNames.joined([(1, 2, [(0, 0), (10, 0)]), (2, 3, [(10, 0), (10, 9)]), (2, 4, [(10, 0), (20, 1)])]).first?.map(\.x).max(), 20)
+
         let lines = MapNames.joined([(2, 3, [(10, 0), (20, 0)]), (2, 1, [(10, 0), (0, 0)]), (3, 4, [(20, 0), (30, 0)]), (8, 9, [(90, 0), (99, 0)])])
         XCTAssertEqual(lines.count, 2)
         XCTAssertEqual(lines[0].map(\.x).sorted(), [0, 10, 20, 30])

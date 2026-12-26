@@ -78,8 +78,7 @@ enum DemoData {
                 return FilteredPoint(t: eve + Double(k) * 5, lat: p.lat, lon: p.lon, rawLat: p.lat, rawLon: p.lon, hAcc: 6, speed: 1.4, kind: .moving)
             }
             points += side
-            let street = MatchedStretch(seq: 0, wayId: 200 + Int64([0, 3, 5, 7][d % 4]), fromM: 0, toM: 1190, confidence: 0.9, start: eve, end: side.last!.t)
-            try diary.saveMatches(tripStart: eve, [street], modes: [ModeStretch(seq: 0, mode: .walk, confidence: 0.9, start: eve, end: side.last!.t)])
+            try diary.saveMatches(tripStart: eve, [], modes: [ModeStretch(seq: 0, mode: .walk, confidence: 0.9, start: eve, end: side.last!.t)])
             lines.append(TripLine(start: eve, end: side.last!.t, minLat: side.first!.lat, maxLat: side.last!.lat, minLon: side.first!.lon,
                                   maxLon: side.first!.lon, distance: 1190, coords: side.map { ($0.lat, $0.lon, 1.4) }, topSpeed: TripLines.topSpeed(side)))
             if d % 2 == 0 {   // a train ride along the rail in the afternoon

@@ -297,12 +297,14 @@ final class CreditedMapView: MKMapView {
         let credits = subviews.filter { v in ["Logo", "Attribution"].contains { String(describing: type(of: v)).contains($0) } }
         for v in credits { v.transform = .identity }   // MapKit places them unscaled
         super.layoutSubviews()
-        let small: CGFloat = 0.7, floor = bounds.height - safeAreaInsets.bottom - panel - MapCredit.gap
-        var x = safeAreaInsets.left + MapCredit.gap
-        for v in credits.sorted(by: { $0.frame.minX < $1.frame.minX }) where v.frame.width > 0 {
+        // Shrunk as one piece, so the logo and "Legal" stay on one line the way Apple lines them up.
+        let shown = credits.filter { $0.frame.width > 0 }
+        guard let left = shown.map(\.frame.minX).min(),
+              let bottom = (shown.first { String(describing: type(of: $0)).contains("Attribution") } ?? shown.first)?.frame.maxY else { return }
+        let small: CGFloat = 0.7, floor = bounds.height - safeAreaInsets.bottom - panel - MapCredit.below, x = safeAreaInsets.left + MapCredit.gap
+        for v in shown {
             let f = v.frame
-            v.transform = CGAffineTransform(translationX: x + f.width * small / 2 - f.midX, y: floor - f.height * small / 2 - f.midY).scaledBy(x: small, y: small)
-            x += f.width * small + 5
+            v.transform = CGAffineTransform(translationX: x + (f.midX - left) * small - f.midX, y: floor + (f.midY - bottom) * small - f.midY).scaledBy(x: small, y: small)
         }
     }
 }
