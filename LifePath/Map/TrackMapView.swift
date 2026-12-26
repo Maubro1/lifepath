@@ -246,7 +246,7 @@ struct TrackMapView: UIViewRepresentable {
         func mapView(_ map: MKMapView, didUpdate userLocation: MKUserLocation) {
             guard !centered, let loc = userLocation.location else { return }
             centered = true
-            map.setRegion(MKCoordinateRegion(center: loc.coordinate, latitudinalMeters: 1500, longitudinalMeters: 1500), animated: false)
+            map.setRegion(MKCoordinateRegion(center: loc.coordinate, latitudinalMeters: Double(DemoData.argument("-span") ?? "") ?? 1500, longitudinalMeters: Double(DemoData.argument("-span") ?? "") ?? 1500), animated: false)
         }
 
         func mapView(_ map: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
