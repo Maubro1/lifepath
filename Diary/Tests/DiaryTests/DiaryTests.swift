@@ -13,6 +13,21 @@ final class DiaryTests: XCTestCase {
     }
     private func d(_ t: Double) -> Date { Date(timeIntervalSince1970: t) }
 
+    func testStreetPassesCountTripsPerNamedStreet() throws {
+        let diary = try Diary(path: NSTemporaryDirectory() + UUID().uuidString)
+        func way(_ id: Int64, _ kind: WayKind, _ name: String?) -> Way {
+            Way(id: id, kind: kind, name: name, oneway: false, nodes: [id * 10, id * 10 + 1], coords: [(52.05, 5.05), (52.051, 5.05)])
+        }
+        try diary.saveTile(Tile(lat: 52.05, lon: 5.05), ways: [way(1, .road, "A"), way(2, .foot, nil), way(3, .rail, "Line")], stops: [], version: 1)
+        func s(_ seq: Int, _ id: Int64, _ sure: Double = 0.9) -> MatchedStretch {
+            MatchedStretch(seq: seq, wayId: id, fromM: 0, toM: 9, confidence: sure, start: Date(timeIntervalSince1970: 1), end: Date(timeIntervalSince1970: 2))
+        }
+        for (t, all) in [(100.0, [s(0, 1), s(1, 2), s(2, 1), s(3, 3)]), (200, [s(0, 1)]), (300, [s(0, 1, 0.3)])] {
+            try diary.saveMatches(tripStart: Date(timeIntervalSince1970: t), all, modes: [])
+        }
+        XCTAssertEqual(try diary.streetPasses(), [1: 2])   // twice on one trip counts once, unsure not at all
+    }
+
     func testAppendAndReadBack() throws {
         let diary = try Diary(path: tempPath())
         let pts = [pt(100), pt(200), pt(300)]

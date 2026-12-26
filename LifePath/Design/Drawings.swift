@@ -176,7 +176,6 @@ struct LabelsDrawing: View {
     ]
 
     var body: some View {
-        let level = MapLabels.allCases.firstIndex(of: labels) ?? 0
         VStack(alignment: .leading, spacing: 8) {
             GeometryReader { g in
                 ZStack {
@@ -187,7 +186,7 @@ struct LabelsDrawing: View {
                             Image(uiImage: NameLook.image(n.text, n.kind, on: satellite ? .photo : scheme == .dark ? .night : .paper))
                                 .rotationEffect(.degrees(n.turn))
                                 .position(x: g.size.width * n.x, y: g.size.height * n.y)
-                                .opacity(n.from <= level ? 1 : 0)
+                                .opacity(shown(n.kind, n.text, n.from))
                         }
                     }
                 }
@@ -198,6 +197,12 @@ struct LabelsDrawing: View {
             .accessibilityHidden(true)
             Text(words).font(.footnote).foregroundStyle(Color.muted)
         }
+    }
+
+    /// The orange line runs along Main Street, so that is the one you take most.
+    private func shown(_ kind: MapName.Kind, _ text: String, _ from: Int) -> Double {
+        if labels == .mine, satellite || kind == .sight { return kind == .area || text == "Main Street" ? 1 : 0 }
+        return from <= (MapLabels.allCases.firstIndex(of: labels) ?? 0) ? 1 : 0
     }
 
     private func streets(_ g: inout GraphicsContext, _ size: CGSize) {
@@ -218,6 +223,8 @@ struct LabelsDrawing: View {
         case (true, .few): "Neighbourhoods and towns"
         case (true, .some): "Also the longer streets, stations and well-known sights"
         case (true, .all): "Also smaller streets, parks, libraries, hospitals and universities"
+        case (true, .mine): "Neighbourhoods, towns and the streets you take most"
+        case (false, .mine): "The streets you take most, on top of the names of the map itself"
         case (false, .few): "Only the street and town names of the map itself"
         case (false, .some): "Also stations and well-known sights"
         case (false, .all): "Also parks, libraries, hospitals and universities"

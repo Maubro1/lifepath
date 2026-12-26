@@ -12,7 +12,11 @@ enum MapMode: String, CaseIterable {
 }
 
 /// How much the map names (`MapNamer`). Streets and towns always have a name on the standard map: Apple has no switch for those.
-enum MapLabels: String, CaseIterable { case few = "Few", some = "Some", all = "All" }
+enum MapLabels: String, CaseIterable {
+    case few = "Few", some = "Some", all = "All"
+    case mine = "Most visited streets"
+    var sights: Bool { self == .some || self == .all }
+}
 
 struct MapLine: Sendable {
     var key: String           // trip start, segment, rough flag, tolerance and a content hash: equal keys draw the same line

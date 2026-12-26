@@ -85,7 +85,7 @@ struct Sight: Sendable {
 
     /// Sights come from Apple, a square of the map at a time, each asked for once; one question at once, as it allows about 50 a minute.
     private func look() {
-        guard search == nil, let v = view, let a = asked, a.labels != .few, v.metresPerPoint <= NameSource.sightsUpTo else { return }
+        guard search == nil, let v = view, let a = asked, a.labels.sights, v.metresPerPoint <= NameSource.sightsUpTo else { return }
         let side = pow(2, (log2(v.scale)).rounded(.up) + 10), half = max(v.width, v.height) / 2 * v.scale
         var cells: [(key: String, rect: MKMapRect, far: Double)] = []
         for i in Int((v.x - half) / side)...Int((v.x + half) / side) {
@@ -124,19 +124,20 @@ struct Sight: Sendable {
 
 /// Reads names from the downloaded map and the diary, and keeps the streets of the last tiles.
 actor NameSource {
-    static let sightsUpTo = 9.0, cityUpTo = 40.0   // metres in a screen point
+    static let sightsUpTo = 9.0, cityUpTo = 40.0, mineUpTo = 20.0   // metres in a screen point
     private struct Street: Sendable { var id: Int64, name: String, first, last: Int64, line: [(x: Double, y: Double)] }
     private struct Part { var streets: [Street], stations: [(x: Double, y: Double)] }
     private var parts: [Tile: Part] = [:]
+    private var mine: [(street: Street, passes: Int)]?
     private var files: [MapFile]?, looked = Date.distantPast
 
     func names(_ v: NameView, labels: MapLabels, satellite: Bool, sights: [Sight], pins: [Place], old: [MapName], diary: Diary) -> (names: [MapName], apple: Bool) {
-        if files == nil || Date().timeIntervalSince(looked) > 60 { files = MapStore.files(); looked = Date() }   // a map can come or go
+        if files == nil || Date().timeIntervalSince(looked) > 60 { files = MapStore.files(); mine = nil; looked = Date() }   // a map can come or go, and new trips come in
         let metres = v.metresPerPoint, half = v.reach * v.scale
         let a = MKMapPoint(x: v.x - half, y: v.y + half).coordinate, b = MKMapPoint(x: v.x + half, y: v.y - half).coordinate
-        let streetsUpTo = labels == .few ? 0 : labels == .some ? 4.0 : 6.0
+        let streetsUpTo = labels == .some ? 4.0 : labels == .all ? 6.0 : 0
         var streets: [Int64: Street] = [:], stations: [(x: Double, y: Double)] = [], known = false
-        if metres <= max(streetsUpTo, NameSource.sightsUpTo) {
+        if labels.sights, metres <= NameSource.sightsUpTo {
             let low = Tile(lat: a.latitude, lon: a.longitude), high = Tile(lat: b.latitude, lon: b.longitude)
             if parts.count > 150 { parts = parts.filter { (low.x...high.x).contains($0.key.x) && (low.y...high.y).contains($0.key.y) } }
             for x in low.x...high.x {
@@ -164,7 +165,7 @@ actor NameSource {
         }
         let near = { (p: MapNames.Point) in v.near(p) }
 
-        if metres <= NameSource.sightsUpTo, labels != .few {
+        if metres <= NameSource.sightsUpTo, labels.sights {
             // Of all the stops Apple knows only the one at each railway station.
             var stops: [Int: Double] = [:]
             for s in stations {
@@ -180,6 +181,22 @@ actor NameSource {
                     spots: [.init(x: p.x + side, y: p.y), .init(x: p.x - side, y: p.y, variant: 1)])
             }
         }
+        let before = Dictionary(grouping: old.filter { $0.kind == .street }, by: \.text)
+        func kept(_ name: String) -> [MapNames.Point] { (before[name] ?? []).map { v.screen($0.x, $0.y) } }
+        func lines(_ all: [Street]) -> [[MapNames.Point]] {
+            MapNames.joined(all.sorted { $0.id < $1.id }.map { ($0.first, $0.last, $0.line.map { v.screen($0.x, $0.y) }) }).filter { $0.contains(where: near) }
+        }
+        if labels == .mine, metres <= NameSource.mineUpTo {
+            if mine == nil { mine = used(diary) }
+            // The most often taken first; the others where there is room left.
+            let here = (mine ?? []).filter { $0.street.line.contains { near(v.screen($0.x, $0.y)) } }
+            let ranked = Dictionary(grouping: here, by: \.street.name).map { (name: $0.key, all: $0.value.map(\.street), passes: $0.value.map(\.passes).max() ?? 0) }
+            for s in ranked.sorted(by: { ($0.passes, $1.name) > ($1.passes, $0.name) }) {
+                let size = NameLook.size(s.name, .street)
+                add(MapName(id: "s\(s.name)", text: s.name, kind: .street, x: 0, y: 0, angle: 0, left: false), size, gap: 8,
+                    spots: lines(s.all).flatMap { MapNames.along($0, width: size.width, kept: kept(s.name)) }.filter { near(($0.x, $0.y)) }, again: 450)
+            }
+        }
         if !apple {
             let sized = areas.values.map { n -> (n: AreaName, x: Double, y: Double, across: Double) in
                 let p = MKMapPoint(CLLocationCoordinate2D(latitude: (n.minLat + n.maxLat) / 2, longitude: (n.minLon + n.maxLon) / 2))
@@ -193,20 +210,18 @@ actor NameSource {
                     spots: [(0, 0), (0, -24), (0, 24), (-40, 0), (40, 0), (0, -48), (0, 48)].map { .init(x: p.x + $0.0, y: p.y + $0.1) })
             }
             if satellite {
-                let before = Dictionary(grouping: old.filter { $0.kind == .street }, by: \.text)
-                var lines: [(name: String, line: [MapNames.Point], length: Double)] = []
+                var long: [(name: String, line: [MapNames.Point], length: Double)] = []
                 for (name, all) in Dictionary(grouping: streets.values, by: \.name) {
-                    for l in MapNames.joined(all.sorted { $0.id < $1.id }.map { ($0.first, $0.last, $0.line.map { v.screen($0.x, $0.y) }) }) where l.contains(where: near) {
-                        lines.append((name, l, zip(l, l.dropFirst()).reduce(0) { $0 + hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y) }))
+                    for l in lines(all) {
+                        long.append((name, l, zip(l, l.dropFirst()).reduce(0) { $0 + hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y) }))
                     }
                 }
-                for l in lines.sorted(by: { ($0.length, $0.name) > ($1.length, $1.name) }) {   // long streets are the ones you steer by
+                for l in long.sorted(by: { ($0.length, $0.name) > ($1.length, $1.name) }) {   // long streets are the ones you steer by
                     if Task.isCancelled { break }
                     let size = NameLook.size(l.name, .street)
                     guard l.length >= size.width * (labels == .all ? 1 : 1.5) else { continue }
-                    let kept = (before[l.name] ?? []).map { v.screen($0.x, $0.y) }
                     add(MapName(id: "s\(l.name)", text: l.name, kind: .street, x: 0, y: 0, angle: 0, left: false), size, gap: labels == .all ? 5 : 14,
-                        spots: MapNames.along(l.line, width: size.width, kept: kept).filter { near(($0.x, $0.y)) }, again: 450)
+                        spots: MapNames.along(l.line, width: size.width, kept: kept(l.name)).filter { near(($0.x, $0.y)) }, again: 450)
                 }
             }
         }
@@ -243,14 +258,24 @@ actor NameSource {
             for f in files ?? [] { if let p = try? f.tile(t) { ways = p.ways; stops = p.stops; found = true; break } }
             guard found else { return nil }
         }
-        func point(_ c: (lat: Double, lon: Double)) -> (x: Double, y: Double) {
-            let p = MKMapPoint(CLLocationCoordinate2D(latitude: c.lat, longitude: c.lon)); return (p.x, p.y)
-        }
-        let p = Part(streets: ways.compactMap { w in
-            guard [.road, .foot, .cycle].contains(w.kind), let name = w.name, !name.isEmpty, let first = w.nodes.first, let last = w.nodes.last, w.coords.count > 1 else { return nil }
-            return Street(id: w.id, name: name, first: first, last: last, line: w.coords.map { point(($0.lat, $0.lon)) })
-        }, stations: stops.filter { $0.kind == .rail }.map { point(($0.lat, $0.lon)) })
+        let p = Part(streets: ways.compactMap(Self.street), stations: stops.filter { $0.kind == .rail }.map { Self.point($0.lat, $0.lon) })
         parts[t] = p
         return p
+    }
+
+    /// Every street a trip used and on how many trips.
+    private func used(_ diary: Diary) -> [(street: Street, passes: Int)] {
+        guard let passes = try? diary.streetPasses(), let ways = try? diary.ways(ids: Array(passes.keys)) else { return [] }
+        return ways.compactMap { w in Self.street(w).map { ($0, passes[w.id] ?? 0) } }
+    }
+
+    private static func point(_ lat: Double, _ lon: Double) -> (x: Double, y: Double) {
+        let p = MKMapPoint(CLLocationCoordinate2D(latitude: lat, longitude: lon))
+        return (p.x, p.y)
+    }
+
+    private static func street(_ w: Way) -> Street? {
+        guard [.road, .foot, .cycle].contains(w.kind), let name = w.name, !name.isEmpty, let first = w.nodes.first, let last = w.nodes.last, w.coords.count > 1 else { return nil }
+        return Street(id: w.id, name: name, first: first, last: last, line: w.coords.map { point($0.lat, $0.lon) })
     }
 }
