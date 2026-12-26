@@ -13,7 +13,7 @@ enum NameLook {
     private static func font(_ k: MapName.Kind) -> UIFont {
         let f: UIFont = switch k {
         case .area: .systemFont(ofSize: 10.5, weight: .semibold)
-        case .street: .systemFont(ofSize: 10.5, weight: .medium)
+        case .street: .systemFont(ofSize: 9.5, weight: .medium)
         case .sight: .systemFont(ofSize: 12, weight: .semibold)
         }
         return UIFontMetrics(forTextStyle: .caption1).scaledFont(for: f, maximumPointSize: f.pointSize * 1.6)

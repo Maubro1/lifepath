@@ -189,26 +189,28 @@ actor NameSource {
         }
         if labels == .mine, metres <= NameSource.mineUpTo {
             // Counted on the lines as drawn, not on the streets they were matched to: a trip is matched only where that is certain, which
-            // left out most of the busiest streets (owner, 26 Dec). The most often taken first; the others where there is room left.
+            // left out most of the busiest streets (owner, 26 Dec). The most often taken first.
             var ranked: [(name: String, size: CGSize, spots: [MapNames.Spot], passes: Int)] = []
             for (name, all) in Dictionary(grouping: streets.values.filter { passes.near($0.line) }, by: \.name) {
                 let size = NameLook.size(name, .street), whole = lines(all), stood = kept(name)
-                var most = 0
                 // A name may stick out a little past a short or curved street, and further where nothing better is left.
-                let spots = [(0.35, 5.0), (0.2, 7.0)].flatMap { (part, bend) -> [MapNames.Spot] in
+                let spots = [(0.35, 5.0), (0.2, 7.0)].flatMap { (part, bend) -> [(spot: MapNames.Spot, passes: Int)] in
                     let half = size.width * part
-                    return whole.flatMap { MapNames.along($0, width: 2 * half, kept: stood, bend: bend, step: 12) }.filter { s in
-                        guard near((s.x, s.y)) else { return false }
-                        let from = v.map((s.x - cos(s.angle) * half, s.y - sin(s.angle) * half)), to = v.map((s.x + cos(s.angle) * half, s.y + sin(s.angle) * half))
-                        let n = passes.along(from, to)
-                        most = max(most, n)
-                        return n > 0
+                    return whole.flatMap { MapNames.along($0, width: 2 * half, kept: stood, bend: bend, step: 12) }.compactMap { s in
+                        guard near((s.x, s.y)) else { return nil }
+                        let dx = cos(s.angle) * half, dy = sin(s.angle) * half
+                        return (s, passes.along(v.map((s.x - dx, s.y - dy)), v.map((s.x + dx, s.y + dy))))
                     }
                 }
-                if !spots.isEmpty { ranked.append((name, size, spots, most)) }
+                // Only on the part of the street you take most: a canal can run on for a kilometre past it.
+                guard let most = spots.map(\.passes).max(), most > 0 else { continue }
+                ranked.append((name, size, spots.filter { $0.passes * 10 >= most * 7 }.map(\.spot), most))
             }
+            // Compared with the busiest street around: one you took once is not among the most visited where you took another thirty times.
+            let top = ranked.map(\.passes).max() ?? 0
+            ranked.removeAll { $0.passes * 12 < top }
             for s in ranked.sorted(by: { ($0.passes, $1.name) > ($1.passes, $0.name) }) {
-                add(MapName(id: "s\(s.name)", text: s.name, kind: .street, x: 0, y: 0, angle: 0, left: false), s.size, gap: 3, spots: s.spots, again: 450)
+                add(MapName(id: "s\(s.name)", text: s.name, kind: .street, x: 0, y: 0, angle: 0, left: false), s.size, gap: 1, spots: s.spots, again: 450)
             }
         }
         if !apple {
