@@ -22,6 +22,9 @@ public enum Bundles {
     public static let full = 40.0
     /// Times the width of a street passed once, at full thickness (owner's pick from drawings of 2, 2.5 and 3).
     public static let thickest = 2.5
+    /// The zoom (a screen point is 2^5 map points, about 3 m in the Netherlands) whose lines closer zooms show enlarged: more detail than
+    /// this looked messy. Measured from the owner's own screenshot (26 Dec).
+    public static let closest = 5
 
     public static func level(_ passes: Int) -> Int { min(steps, Int((Double(steps) * pow(Double(max(1, passes) - 1) / (full - 1), 0.7)).rounded())) }
     public static func width(level: Int) -> Double { 1 + (thickest - 1) * Double(level) / Double(steps) }

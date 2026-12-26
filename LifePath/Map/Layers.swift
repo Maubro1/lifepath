@@ -246,6 +246,9 @@ struct LinesContent: LayerContent {
         zooms = Set(lines.compactMap(\.zoom)).sorted()
     }
 
+    /// The scale whose detail and width a tile shows: its own, up close that of `Bundles.closest`, so the lines grow along with the map.
+    private func shape(_ scale: MKZoomScale) -> MKZoomScale { Swift.min(scale, 1 / CGFloat(1 << Bundles.closest)) }
+
     private let zooms: [Int]   // the zooms the thicker stretches were worked out for
     /// Tile scales go in powers of two: the zoom is how often a screen point doubles from one map point, held to the zooms at hand.
     private func zoom(_ scale: MKZoomScale) -> Int? {
@@ -265,8 +268,8 @@ struct LinesContent: LayerContent {
 
     func draw(_ rect: MKMapRect, scale: MKZoomScale, in ctx: CGContext, renderer: MKOverlayRenderer) {
         ctx.setLineCap(.round); ctx.setLineJoin(.round)
-        let near = rect.insetBy(dx: -10 / scale, dy: -10 / scale)   // also covers the shadow's reach across tile seams
-        let z = zoom(scale), lines = self.lines.filter { ($0.line.zoom == nil || $0.line.zoom == z) && $0.rect.intersects(near) }
+        let near = rect.insetBy(dx: -10 / shape(scale), dy: -10 / shape(scale))   // also covers the shadow's reach across tile seams
+        let z = zoom(shape(scale)), lines = self.lines.filter { ($0.line.zoom == nil || $0.line.zoom == z) && $0.rect.intersects(near) }
         if shadowed {
             // Shadows are set in device pixels: convert 1.5 pt down and 2 pt of blur through the tile's transform (flip included).
             // 1 pt / 2.5 pt / 35% was invisible on the dark map in the v0.9.24 screenshots; a dark map needs a stronger shadow.
@@ -302,9 +305,9 @@ struct LinesContent: LayerContent {
     /// where a single line keeps its own width.
     private func outline(_ lines: [(rect: MKMapRect, line: MapLine)], _ rect: MKMapRect, scale: MKZoomScale, pixels device: CGFloat, renderer: MKOverlayRenderer) -> CGImage? {
         let middle = MKMapPoint(x: rect.midX, y: rect.midY).coordinate.latitude
-        let metres: Double = 1 / (Double(scale) * pointsPerMetre(middle))
+        let like = Double(shape(scale)), metres: Double = 1 / (like * pointsPerMetre(middle))
         // Zoomed out the blur is only a pixel or two, which left slits between lines half see-through: drawn up to three times finer there.
-        let blur: Double = 1.5 * thin(metres) * Double(device) / Double(scale)
+        let blur: Double = 1.5 * thin(metres) * Double(device) / like
         let fine: Double = Swift.max(1, Swift.min(3, (4 / blur).rounded(.up))), times = Int(fine)
         let r = renderer.rect(for: rect), across = Int((r.width * device).rounded(.up)), down = Int((r.height * device).rounded(.up))
         let w = across * times, h = down * times
@@ -316,7 +319,7 @@ struct LinesContent: LayerContent {
         guard reach > 0 else { return mask.makeImage() }
         var src = vImage_Buffer(data: data, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: w)
         var soft = [UInt8](repeating: 0, count: w * h)
-        let cut: Double = 0.5 * erf(2.0.squareRoot()), slope: Double = 3.75 * Double(device) / Double(scale)   // half of 3 pt over 1.5 pt of blur
+        let cut: Double = 0.5 * erf(2.0.squareRoot()), slope: Double = 3.75 * Double(device) / like   // half of 3 pt over 1.5 pt of blur
         // The edge of a full line is one pixel soft, of thinner ones less. The map draws at 1 pixel per point and enlarges it up to three times
         // (measured, 26 Dec: a mask any finer than its pixels is only sampled), so a harder edge shows as steps and a softer one makes thin lines pale.
         let table = (0..<256).map { (i: Int) -> UInt8 in
@@ -328,8 +331,8 @@ struct LinesContent: LayerContent {
             _ = vImageTentConvolve_Planar8(&src, &dst, nil, 0, 0, size, size, 0, vImage_Flags(kvImageEdgeExtend))
             _ = vImageTableLookUp_Planar8(&dst, &src, table, vImage_Flags(kvImageNoFlags))
         }
-        // Zoomed out, gaps narrower than a line and tiny holes fill up; the colour strokes above reach their middle. Up close they are real:
-        // the two sides of a street, or walks up and down it.
+        // Zoomed out, gaps narrower than a line and tiny holes fill up; the colour strokes above reach their middle. From 2 m per point they are
+        // real: the two sides of a street, or walks up and down it.
         let out: Double = Swift.max(0, Swift.min(1, (metres - 2) / 3))
         SmallGaps.fill(data.assumingMemoryBound(to: UInt8.self), width: w, height: h, radius: sigma * out)
         // Back to the screen's pixels as averages: Core Graphics would pick one of the finer pixels and leave steps (owner, 26 Dec).
@@ -342,14 +345,15 @@ struct LinesContent: LayerContent {
 
     private func stroke(_ l: MapLine, scale: MKZoomScale, extra: Double = 0, white: Bool = false, in ctx: CGContext, renderer: MKOverlayRenderer) {
         // Only vertices whose Visvalingam area beats this zoom's pixel² (nested sets: zooming never reshapes a line).
-        let px = 1 / (Double(scale) * pointsPerMetre(l.coords[0].lat)), cut = px * px
+        let like = Double(l.rough ? scale : shape(scale)), px = 1 / (like * pointsPerMetre(l.coords[0].lat)), cut = px * px
         let k = thin(px)
-        let width: Double = (l.rough ? 2.0 : 3.0) * k / Double(scale), more: Double = extra * k / Double(scale)
+        let width: Double = (l.rough ? 2.0 : 3.0) * k / like, more: Double = extra * k / like
         ctx.setLineDash(phase: 0, lengths: l.rough ? [4 / scale, 4 / scale] : [])
         let shown = l.importance.count == l.coords.count ? l.coords.indices.filter { l.importance[$0] >= cut } : Array(l.coords.indices)
         func level(_ i: Int) -> Int { l.levels.isEmpty ? 0 : l.levels[i] }
         // Runs of one colour and thickness as one line, corners rounded by at most 12 pt: the spline used before bulged off the road
-        // (over 10 m in 38 of 99 trips in a real backup) and plain straight lines looked jagged (owner, 30 Nov).
+        // (over 10 m in 38 of 99 trips in a real backup) and plain straight lines looked jagged (owner, 30 Nov). At this zoom's own scale,
+        // so up close a wide corner stays on its street.
         var a = 0
         guard shown.count > 1 else { return }
         for b in 1..<shown.count where b == shown.count - 1 || (!white && hex(l, shown[b]) != hex(l, shown[a])) || level(shown[b]) != level(shown[a]) {

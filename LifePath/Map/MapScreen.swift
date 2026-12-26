@@ -482,11 +482,11 @@ struct MapOptions: Equatable {
     private nonisolated static func bundled(_ lines: [MapLine], _ q: Query) -> [MapLine] {
         let solid = lines.filter { !$0.rough && $0.coords.count > 1 }.sorted { $0.dateFraction > $1.dateFraction }   
         // Only lines that touch on screen are one line: 2.5 screen points (5 merged both sides of a canal; owner, 25 Dec), at least 9 m
-        // so both sides of a small road stay one zoomed in. Worked out for the zooms around this one too, and each drawn tile takes its
+        // so both sides of a small road stay one. Worked out for the zooms around this one too, and each drawn tile takes its
         // own: roads that part while you zoom are thin at once, not only after the next load (owner, 25 Dec).
         // shortcut: five zooms per load, about 0.12 s with a month of trips and 1.6 s with ten times that (on a PC)
         let top = q.area.step, perMetre: Double = pow(2, Double(top - 1)) / q.metresPerPoint
-        return lines + (top - 3...top + 1).flatMap { (z: Int) -> [MapLine] in
+        return lines + (max(Bundles.closest, top - 3)...max(Bundles.closest, top + 1)).flatMap { (z: Int) -> [MapLine] in
             Task.isCancelled ? [] : thicker(solid, q, zoom: z, metresPerPoint: pow(2, Double(z)) / perMetre)
         }
     }
