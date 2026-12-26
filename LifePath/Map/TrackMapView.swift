@@ -183,7 +183,7 @@ struct TrackMapView: UIViewRepresentable {
         func mapView(_ map: MKMapView, didUpdate userLocation: MKUserLocation) {
             guard !centered, let loc = userLocation.location else { return }
             centered = true
-            map.setRegion(MKCoordinateRegion(center: loc.coordinate, latitudinalMeters: 1500, longitudinalMeters: 1500), animated: false)
+            map.setRegion(MKCoordinateRegion(center: loc.coordinate, latitudinalMeters: Double(DemoData.argument("-span") ?? "") ?? 1500, longitudinalMeters: Double(DemoData.argument("-span") ?? "") ?? 1500), animated: false)
         }
 
         func mapView(_ map: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
@@ -234,6 +234,8 @@ final class CreditedMapView: MKMapView {
             v.transform = CGAffineTransform(translationX: x + f.width * small / 2 - f.midX, y: floor - f.height * small / 2 - f.midY).scaledBy(x: small, y: small)
             x += f.width * small + 5
         }
+        let all = subviews.map { "\(type(of: $0)) \($0.frame) \($0.subviews.map { "\(type(of: $0)) \($0.frame)" })" }.joined(separator: "\n") + "\npanel \(panel) safe \(safeAreaInsets) bounds \(bounds)"
+        try? all.write(to: URL.documentsDirectory.appending(path: "views.txt"), atomically: true, encoding: .utf8)
     }
 }
 

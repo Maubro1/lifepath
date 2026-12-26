@@ -18,7 +18,7 @@ enum DemoData {
 
     static let origin = (lat: 52.0860, lon: 5.1640)   // Utrecht Science Park area
     static func at(_ north: Double, _ east: Double) -> (lat: Double, lon: Double) {
-        Geo.offset(lat: origin.lat, lon: origin.lon, north: north, east: east)
+        Geo.offset(lat: origin.lat, lon: origin.lon, north: north * 0.94 + east * 0.34, east: east * 0.94 - north * 0.34)
     }
 
     /// A fresh diary in the temporary folder filled with a week of data.
@@ -47,7 +47,7 @@ enum DemoData {
         func square(_ id: Int64, _ level: Int, _ name: String, _ s: Double, _ w: Double, _ n: Double, _ e: Double) -> Area {
             Area(id: id, level: level, name: name, rings: [[at(s, w), at(s, e), at(n, e), at(n, w), at(s, w)]], holes: [])
         }
-        try diary.saveAreas([square(1, 8, "Utrecht", -600, -3200, 1500, 4200), square(2, 10, "Science Park", -100, -100, 1300, 650),
+        try diary.saveAreas([square(1, 8, "Utrecht", -600, -3200, 1500, 4200), square(2, 10, "Lange Elisabethstraat, Mariaplaats en omgeving", -100, -100, 1300, 650),
                              square(3, 10, "Rijnsweerd", -100, 650, 1300, 1300)], tile: Tile(lat: origin.lat, lon: origin.lon))
         try diary.saveProgress([AreaProgress(areaId: 1, covered: 8, total: 18), AreaProgress(areaId: 2, covered: 7, total: 11),
                                 AreaProgress(areaId: 3, covered: 1, total: 7)], covered: Dictionary(uniqueKeysWithValues: walked.map {
