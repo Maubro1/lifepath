@@ -27,6 +27,17 @@ final class MapAreaTests: XCTestCase {
         XCTAssertTrue(MapArea(around: world, width: 393).covers(world, width: 393))   // zoomed out all the way: no endless loading
     }
 
+    func testUpCloseNothingLoadsAgain() {   // the lines keep the shape of step 5 there, so zooming in must not bring other ones
+        let far = view(1.4e8, 9e7, scale: 30), area = MapArea(around: far, width: 393, closest: 5)
+        XCTAssertEqual(area, MapArea(around: far, width: 393))
+        for scale in [15.0, 7, 3, 1, 0.3] {
+            let near = view(1.4e8 + 393 * 15, 9e7 + 852 * 15, scale: scale)
+            XCTAssertTrue(area.covers(near, width: 393, closest: 5))
+            let direct = MapArea(around: near, width: 393, closest: 5)
+            XCTAssertEqual(direct.step, 5); XCTAssertTrue(direct.holds(far, margin: 0))   // coming from elsewhere: as much around it
+        }
+    }
+
     func testFarChangesStayApart() {
         let a = MapArea.Box(minX: 0, minY: 0, maxX: 10, maxY: 10), b = MapArea.Box(minX: 5, minY: 0, maxX: 15, maxY: 10)
         let far = MapArea.Box(minX: 1000, minY: 1000, maxX: 1010, maxY: 1010)

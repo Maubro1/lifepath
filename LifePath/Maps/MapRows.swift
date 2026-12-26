@@ -188,14 +188,16 @@ private struct SnapDrawing: View {
 /// The streets, rails and borders come from OpenStreetMap; its licence asks for this line with the map. Beside Apple's own "Legal".
 struct MapCredit: View {
     let satellite: Bool
+    static let gap: CGFloat = 12   // to the side of the screen and to the panel below, for Apple's credits too
+    @ScaledMetric(relativeTo: .caption2) private var size = 8.0
 
     var body: some View {
         Link(destination: URL(string: "https://www.openstreetmap.org/copyright")!) {
             Text("© OpenStreetMap contributors")
-                .font(.caption2)
+                .font(.system(size: size))
                 .foregroundStyle(satellite ? Color.white : Color.muted)
                 .shadow(color: satellite ? .black.opacity(0.6) : .clear, radius: 2)
-                .padding(.vertical, 12).padding(.leading, 12)   // easier to tap than to see
+                .padding(.top, 16).padding(.leading, 16).padding([.bottom, .trailing], Self.gap)   // easier to tap than to see
                 .contentShape(.rect)
         }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)

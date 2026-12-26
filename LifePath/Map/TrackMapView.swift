@@ -39,7 +39,7 @@ struct TrackMapView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> MKMapView {
-        let map = MKMapView()
+        let map = CreditedMapView()
         map.delegate = context.coordinator
         // The three layers live as long as the map; only their content changes.
         let c = context.coordinator
@@ -87,7 +87,7 @@ struct TrackMapView: UIViewRepresentable {
         c.parent = self
         // Compared with what we last set, never with the map's own margins: iOS reports them with the safe area added, so that
         // comparison never matched, and re-setting margins on every update re-laid out the map, which reloaded and redrew the lines.
-        if c.inset != bottomInset { c.inset = bottomInset; map.directionalLayoutMargins.bottom = bottomInset }
+        if c.inset != bottomInset { c.inset = bottomInset; map.directionalLayoutMargins.bottom = bottomInset + 8; (map as? CreditedMapView)?.panel = bottomInset }
         if map.showsUserLocation != visible { map.showsUserLocation = visible }   // location only while on screen
         if let target, !(c.flown.map { MKMapRectEqualToRect($0, target) } ?? false) {
             c.flown = target
@@ -97,14 +97,16 @@ struct TrackMapView: UIViewRepresentable {
             c.style = (satellite, labels)
             map.preferredConfiguration = style
         }
-        guard let data, data.generation != c.shownGeneration || colour != c.shownColour || lineWidth != c.shownWidth || dark != c.shownDark else { return }
+        guard let data, data.generation != c.shownGeneration || colour != c.shownColour || lineWidth != c.shownWidth || dark != c.shownDark || satellite != c.shownSatellite else { return }
         c.shownGeneration = data.generation
         c.shownColour = colour
         c.shownWidth = lineWidth
         c.shownDark = dark
+        c.shownSatellite = satellite
         c.fogRenderer.set(mode == .fog ? FogContent(data.fog, fills: data.fogFills, dark: dark) : nil, area: data.rect, changed: data.changed)
         c.heatRenderer.set(mode == .heat ? HeatContent(data.heatLines, places: data.heatPlaces, max: data.heatMax, dark: dark) : nil, area: data.rect, changed: data.changed)
-        c.linesRenderer.set(mode == .streets ? LinesContent(data.lines, colour: colour, width: lineWidth, shadowed: true, dark: dark) : nil, area: data.rect, changed: data.changed)
+        // A dark map or a photo hides a light shadow.
+        c.linesRenderer.set(mode == .streets ? LinesContent(data.lines, colour: colour, width: lineWidth, shadow: dark || satellite ? 0.7 : 0.45, dark: dark) : nil, area: data.rect, changed: data.changed)
         // Overlays are keyed: unchanged ones stay on the map, new ones are added before stale ones go, so nothing blinks.
         var wanted: [(key: String, level: MKOverlayLevel, make: () -> MKOverlay)] = []
         for (id, cells) in data.outlines {
@@ -155,6 +157,7 @@ struct TrackMapView: UIViewRepresentable {
         var shownColour = LineColour.plain
         var shownWidth = 0.0
         var shownDark = false
+        var shownSatellite = false
         var style: (satellite: Bool, labels: MapLabels)?   // the map style last set
         var flown: MKMapRect?
         var inset: CGFloat = -1   // the bottom margin last set
@@ -211,6 +214,25 @@ struct TrackMapView: UIViewRepresentable {
             }
             if overlay === heat { return heatRenderer }
             return MKOverlayRenderer(overlay: overlay)
+        }
+    }
+}
+
+/// The map with Apple's logo and its Legal link small, as far from the side of the screen as from the panel below (owner, 26 Dec).
+final class CreditedMapView: MKMapView {
+    var panel: CGFloat = 0 { didSet { setNeedsLayout() } }   // the floating panel's height above the safe area
+
+    override func layoutSubviews() {
+        // Found by name, as MapKit has no way to size them: under another name they stay as Apple draws them.
+        let credits = subviews.filter { v in ["Logo", "Attribution"].contains { String(describing: type(of: v)).contains($0) } }
+        for v in credits { v.transform = .identity }   // MapKit places them unscaled
+        super.layoutSubviews()
+        let small: CGFloat = 0.7, floor = bounds.height - safeAreaInsets.bottom - panel - MapCredit.gap
+        var x = safeAreaInsets.left + MapCredit.gap
+        for v in credits.sorted(by: { $0.frame.minX < $1.frame.minX }) where v.frame.width > 0 {
+            let f = v.frame
+            v.transform = CGAffineTransform(translationX: x + f.width * small / 2 - f.midX, y: floor - f.height * small / 2 - f.midY).scaledBy(x: small, y: small)
+            x += f.width * small + 5
         }
     }
 }

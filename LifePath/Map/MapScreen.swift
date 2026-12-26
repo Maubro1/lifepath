@@ -165,14 +165,17 @@ struct MapOptions: Equatable {
     private func follow() {
         guard let r = region else { return }
         let view = Self.box(r)
-        if let d = data, !changed, still ? d.area.covers(view, width: width) && d.street == Self.street(r) : d.area.holds(view) { return }
+        if let d = data, !changed, still ? d.area.covers(view, width: width, closest: closest) && d.street == Self.street(r) : d.area.holds(view) { return }
         if loading {   // a load that still brings what is on screen goes on, however far the map moves meanwhile
-            guard let p = pending, !p.holds(view, margin: 0) || (still && p.step != MapArea.step(view, width: width)) else { return }
+            guard let p = pending, !p.holds(view, margin: 0) || (still && p.step != MapArea.step(view, width: width, closest: closest)) else { return }
         }
         start(wait: true)
     }
 
     func reload() { changed = true; start(wait: false) }
+
+    /// Streets keep one shape up close; Fog and Heat go on in detail.
+    private var closest: Int { options.mode == .streets ? Bundles.closest : .min }
 
     private static func street(_ r: MKCoordinateRegion) -> Bool { r.span.latitudeDelta * 111_000 < 2000 }
 
@@ -186,7 +189,9 @@ struct MapOptions: Equatable {
     }
 
     private func query(_ r: MKCoordinateRegion) -> Query {
-        let area = MapArea(around: Self.box(r), width: width), range = options.range(now: Date())
+        // The area already there while it will do: which lines run together depends a little on what is loaded.
+        let view = Self.box(r), kept = data?.area, range = options.range(now: Date())
+        let area = kept?.covers(view, width: width, closest: closest) == true ? kept! : MapArea(around: view, width: width, closest: closest)
         let a = MKMapPoint(x: area.box.minX, y: area.box.maxY).coordinate, b = MKMapPoint(x: area.box.maxX, y: area.box.minY).coordinate
         let metresPerPoint: Double = pow(2, Double(area.step - 1)) / pointsPerMetre((a.latitude + b.latitude) / 2)
         return Query(minLat: a.latitude, maxLat: b.latitude, minLon: a.longitude, maxLon: b.longitude,
@@ -548,11 +553,11 @@ struct MapScreen: View {
         TrackMapView(data: loader.data, mode: mode, colour: colour, lineWidth: lineWidth, dark: scheme == .dark, satellite: satellite, labels: labels,
                      visible: visible, onRegion: { region, width, still in loader.regionChanged(region, width: width, still: still) },
                      onPlace: { id in openPlace = loader.data?.places.first { $0.id == id } },
-                     target: target, onLayers: { choosingLayers = true }, bottomInset: panelHeight + 8)
+                     target: target, onLayers: { choosingLayers = true }, bottomInset: panelHeight)
         .ignoresSafeArea()   // behind the status bar and the tab bar
         }
         .overlay(alignment: .topLeading) { chip }
-        .overlay(alignment: .bottomTrailing) { MapCredit(satellite: satellite).padding(.trailing, 12).padding(.bottom, panelHeight) }
+        .overlay(alignment: .bottomTrailing) { MapCredit(satellite: satellite).padding(.bottom, panelHeight) }
         .overlay(alignment: .bottom) { bottom.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 } }
         .onAppear { onScreen = true; if DemoData.argument("-layers") != nil { choosingLayers = true }; if DemoData.argument("-progress") != nil { Processing.shared.sample() } }   // screenshots of the panel
         .onDisappear { onScreen = false }
@@ -603,11 +608,12 @@ struct MapScreen: View {
         if let h = loader.here {
             Button { openCity = CityRef(id: h.cityId) } label: {
                 HStack(spacing: 6) {
-                    Text(h.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(h.name).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
                     Text(h.share.formatted(.percent.precision(.fractionLength(0))))
                         .font(.display(17, relativeTo: .headline))
                         .foregroundStyle(Color.satsuma)
                         .contentTransition(.numericText(value: h.share))
+                        .fixedSize()
                 }
                 .padding(.horizontal, 14)
                 .frame(minHeight: 44)
@@ -617,6 +623,7 @@ struct MapScreen: View {
             .foregroundStyle(Color.ink)
             .animation(.snappy, value: h)
             .padding(.leading, 8)
+            .padding(.trailing, 8 + 44 + 8)   // a long name stops before the layers and locate buttons
             .padding(.top, 8)
             .accessibilityLabel("\(h.name), \(Int((h.share * 100).rounded())) percent of streets walked")
             .accessibilityHint("Shows progress per neighbourhood")

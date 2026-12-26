@@ -20,14 +20,16 @@ public struct MapArea: Equatable, Sendable {
     public let step: Int   // the screen's zoom: a screen point is 2^(step - 1) to 2^step map points
     public let box: Box
 
-    public static func step(_ view: Box, width: Double) -> Int {
-        Int((log2((view.maxX - view.minX) / width) - 0.01).rounded(.up))   // a hair of slack: the same zoom never flips between two steps
+    /// `closest`: the step whose lines closer ones show enlarged; there is nothing more to load for those.
+    public static func step(_ view: Box, width: Double, closest: Int = .min) -> Int {
+        max(closest, Int((log2((view.maxX - view.minX) / width) - 0.01).rounded(.up)))   // a hair of slack: the same zoom never flips between two steps
     }
 
-    /// The area to load for a view `width` screen points wide: the view's longer side more on every side.
-    public init(around view: Box, width: Double) {
-        step = Self.step(view, width: width)
-        let g = pow(2, Double(step + 8)), b = view.grown(by: view.side)   // a grid of 256 to 512 screen points
+    /// The area to load for a view `width` screen points wide: the view's longer side more on every side (as long as it is at step `closest`).
+    public init(around view: Box, width: Double, closest: Int = .min) {
+        step = Self.step(view, width: width, closest: closest)
+        let side = view.side * pow(2, Double(step - Self.step(view, width: width)))
+        let g = pow(2, Double(step + 8)), b = view.grown(by: side)   // a grid of 256 to 512 screen points
         box = Box(minX: (b.minX / g).rounded(.down) * g, minY: (b.minY / g).rounded(.down) * g,
                   maxX: min(Self.world, (b.maxX / g).rounded(.up) * g), maxY: min(Self.world, (b.maxY / g).rounded(.up) * g))
     }
@@ -36,7 +38,7 @@ public struct MapArea: Equatable, Sendable {
     public func holds(_ view: Box, margin: Double = 0.5) -> Bool { box.holds(view.grown(by: view.side * margin)) }
 
     /// Whether nothing needs loading once the map stands still: also the same zoom step, which sets the thickness and detail.
-    public func covers(_ view: Box, width: Double) -> Bool { step == Self.step(view, width: width) && holds(view) }
+    public func covers(_ view: Box, width: Double, closest: Int = .min) -> Bool { step == Self.step(view, width: width, closest: closest) && holds(view) }
 
     /// Changed rects joined where that hardly redraws more than they do apart; at most `most`, so the map gets a few calls, not hundreds.
     public static func joined(_ rects: [Box], most: Int = 12) -> [Box] {
