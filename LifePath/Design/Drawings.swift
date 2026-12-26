@@ -119,6 +119,47 @@ struct ThickerDrawing: View {
     }
 }
 
+/// Line thickness: a few streets with your lines on them, as thick as on the map when a few blocks fill the screen.
+struct LinesDrawing: View {
+    let width: Double
+    let thicker: Bool
+
+    var body: some View {
+        Canvas { g, size in
+            let w = size.width, h = size.height
+            func street(_ points: [(CGFloat, CGFloat)]) -> Path {   // in shares of the drawing, corners rounded
+                let p = points.map { CGPoint(x: $0.0 * w, y: $0.1 * h) }
+                var path = Path()
+                path.move(to: p[0])
+                for i in 1..<(p.count - 1) { path.addArc(tangent1End: p[i], tangent2End: p[i + 1], radius: 14) }
+                path.addLine(to: p[p.count - 1])
+                return path
+            }
+            func draw(_ path: Path, _ colour: Color, _ line: CGFloat) {
+                g.stroke(path, with: .color(colour), style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round))
+            }
+            let main = street([(-0.05, 0.42), (0.3, 0.34), (0.68, 0.44), (1.05, 0.3)])
+            let side = street([(0.24, 0.355), (0.3, 0.8), (0.62, 0.74), (0.56, 0.41)])
+            for other in [main, side, street([(0.62, 0.74), (0.8, 0.7), (1.05, 0.78)]), street([(0.8, 0.7), (0.77, 0.415), (0.72, -0.1)]),
+                          street([(0.3, 0.8), (0.31, 0.9), (0.33, 1.1)]), street([(0.42, 0.37), (0.44, 0.2), (0.41, -0.1)]),
+                          street([(-0.05, 0.86), (0.1, 0.84), (0.3, 0.8)]), street([(0.1, 0.4), (0.12, 0.2), (0.1, -0.1)])] {
+                draw(other, .inset, 10)
+            }
+            let once = 6 * CGFloat(width)
+            g.addFilter(.shadow(color: .black.opacity(0.3), radius: 2, y: 1.5))
+            g.drawLayer { l in   // one shadow under both
+                let style = { (line: CGFloat) in StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round) }
+                l.stroke(side, with: .color(.tripLine), style: style(once))
+                l.stroke(main, with: .color(.tripLine), style: style(once * CGFloat(thicker ? Bundles.thickest : 1)))
+            }
+        }
+        .frame(height: 130)
+        .background(Color.page)
+        .clipShape(.rect(cornerRadius: 14, style: .continuous))
+        .accessibilityHidden(true)   // the slider says how thick
+    }
+}
+
 /// What Apple's map names: lit when shown.
 struct LabelsDrawing: View {
     let labels: MapLabels

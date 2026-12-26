@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-26 (update this line and the sections below whenever the handoff is refreshed).
 
-## Open after v0.9.43
+## Open after v0.9.44
 
 - **Map of the Netherlands: publish it once.** The app downloads from the release `maps`, which does not exist until the Maps workflow has run from `main` (Actions > Maps > Run workflow, by the owner; no `gh` here).
 - To check on the phone: panning, a fast fling, a pinch out to Europe, switching period or mode; heat glows of places. Fog pockets still appear only once the map stops.
@@ -23,6 +23,7 @@ Last updated: 2026-12-26 (update this line and the sections below whenever the h
 | v0.1.0-preview.1 / .2 | Stage 1: the recorder. IMM Kalman filter with Doppler, motion engine (moving/settling/still, wander backoff, fidget-proof wakes, tunnels, indoor fallback), deep-sleep automatic mix (thermal fair only counts off the charger), diary, status box, health report, onboarding, SideStore reminder. |
 | v0.2.0-preview.1 | Stage 2a: map tab (lines by date or speed, time filters, satellite, heat map, rest dots, locate-me), offline RTS trip smoothing (open or charging only). |
 | v0.2.1-preview.1 | Life-long map: per-trip level-of-detail line cache; every trip shown at every zoom; chunked reads instead of any cap; heat and rest dots from all points. |
+| v0.9.44-preview.1-intel | **Line thickness:** a slider in Settings (Your lines) with a live drawing; the standard is 80% of what it was. Slimmer lines keep the merged shapes: the full-width shape, cut higher, is added to the slim lines (`LinesContent.outline`). |
 | v0.9.43-preview.2-intel (GitHub timed out storing preview 1) | **Calm lines up close** (owner, 26 Dec): from about 3 m per screen point (`Bundles.closest`) closer zooms show the same line shapes enlarged instead of more and more separate strands, so lines grow along with the map. The zoom was measured by matching the owner's screenshot with the stored lines. Side effect: walks up and down one street are one line at every zoom. |
 | v0.9.42-preview.1-intel | **Softer line edges** still: one map pixel instead of a third, since MapKit enlarges its tiles. Screenshots use the release build and wait longer on an Intel Mac: the debug build took 34 s per tile there, so lines were missing from them. |
 | v0.9.41-preview.1-intel | **Soft edges:** lines and fog are worked out as one grey mask per tile and painted through it once. Painting every trip through the soft edge added up to hard steps in busy streets, and the finer mask used when zoomed out is now averaged down (`SmallGaps.shrink`) instead of sampled. Also for lines coloured by date or speed. |

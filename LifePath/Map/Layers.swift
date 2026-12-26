@@ -234,14 +234,15 @@ struct FogContent: LayerContent {
 struct LinesContent: LayerContent {
     var lines: [(rect: MKMapRect, line: MapLine)]
     var colour: LineColour
+    var width: Double   // thickness, from Settings (`Bundles.widths`)
     var shadowed: Bool   // a soft drop shadow lifts the lines off the map (owner, 30 Nov: no hard outline)
     var dark: Bool
 
-    var style: String { "lines\(colour)\(shadowed)\(dark)" }
+    var style: String { "lines\(colour)\(width)\(shadowed)\(dark)" }
     var items: [String: MKMapRect] { Dictionary(lines.map { ($0.line.key, $0.rect) }, uniquingKeysWith: { a, _ in a }) }
 
-    init(_ lines: [MapLine], colour: LineColour, shadowed: Bool, dark: Bool) {
-        self.colour = colour; self.shadowed = shadowed; self.dark = dark
+    init(_ lines: [MapLine], colour: LineColour, width: Double, shadowed: Bool, dark: Bool) {
+        self.colour = colour; self.width = width; self.shadowed = shadowed; self.dark = dark
         self.lines = lines.map { ($0.rect, $0) }
         zooms = Set(lines.compactMap(\.zoom)).sorted()
     }
@@ -277,7 +278,7 @@ struct LinesContent: LayerContent {
             ctx.setShadow(offset: CGSize(width: 0, height: down), blur: 2 * a, color: UIColor(white: 0, alpha: dark ? 0.85 : 0.5).cgColor)
             ctx.beginTransparencyLayer(auxiliaryInfo: nil)   // one shadow under all lines: crossings and colour runs don't shadow each other
         }
-        for (r, l) in lines where l.rough && r.intersects(near) && l.coords.count > 1 { stroke(l, scale: scale, in: ctx, renderer: renderer) }
+        for (r, l) in lines where l.rough && r.intersects(near) && l.coords.count > 1 { stroke(l, by: width, scale: scale, in: ctx, renderer: renderer) }
         if lines.contains(where: { !$0.line.rough && $0.rect.intersects(near) && $0.line.coords.count > 1 }) {
             let smooth = lines.filter { !$0.line.rough && $0.line.coords.count > 1 }
             if let shape = outline(lines, near, scale: scale, pixels: abs(ctx.ctm.a), renderer: renderer) {
@@ -286,11 +287,11 @@ struct LinesContent: LayerContent {
                 } else if let paint = renderer.canvas(near, width: shape.width, height: shape.height, colour: true) {
                     // The colours a little wider than the outline so they reach all of it: 7 reaches the middle of a filled hole;
                     // then drawn again just over their own line, so none covers its neighbour.
-                    for extra in [7.0, 3.0] { for (_, l) in smooth { stroke(l, scale: scale, extra: extra, in: paint, renderer: renderer) } }
+                    for extra in [7.0, 3.0] { for (_, l) in smooth { stroke(l, by: Swift.max(1, width), scale: scale, extra: extra, in: paint, renderer: renderer) } }
                     renderer.paint(near, through: shape, image: paint.makeImage(), in: ctx)
                 }
             } else {
-                for (_, l) in smooth { stroke(l, scale: scale, in: ctx, renderer: renderer) }
+                for (_, l) in smooth { stroke(l, by: width, scale: scale, in: ctx, renderer: renderer) }
             }
         }
         if shadowed { ctx.endTransparencyLayer() }
@@ -299,6 +300,9 @@ struct LinesContent: LayerContent {
 
     /// Thinner zoomed out (3 pt in the street, ~1.5 pt over a city, 1 pt over a region), so trips side by side stay lines.
     private func thin(_ metresPerPoint: Double) -> Double { Swift.max(1 / 3, Swift.min(1, 1 - 0.47 * log10(Swift.max(metresPerPoint, 2) / 2))) }
+
+    /// Never under 1 pt.
+    private static func held(_ k: Double) -> Double { Swift.max(1 / 3, k) }
 
     /// All solid lines as one shape with its edge smoothed: bumps and slits between passes of one street go, nothing drawn disappears
     /// (owner, 25 Dec: a visual filter at the end, when the lines are already together). Blurred by half a line's width and cut
@@ -311,42 +315,54 @@ struct LinesContent: LayerContent {
         let fine: Double = Swift.max(1, Swift.min(3, (4 / blur).rounded(.up))), times = Int(fine)
         let r = renderer.rect(for: rect), across = Int((r.width * device).rounded(.up)), down = Int((r.height * device).rounded(.up))
         let w = across * times, h = down * times
-        guard let mask = renderer.canvas(rect, width: w, height: h) else { return nil }
-        for (box, l) in lines where !l.rough && box.intersects(rect) && l.coords.count > 1 { stroke(l, scale: scale, white: true, in: mask, renderer: renderer) }
-        guard let data = mask.data else { return nil }
         let sigma: Double = blur * fine   // pixels
-        let reach = Int((sqrt(6 * sigma * sigma + 1) - 1).rounded()), size = UInt32(2 * reach + 1)   // a tent of this size spreads as much
-        guard reach > 0 else { return mask.makeImage() }
-        var src = vImage_Buffer(data: data, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: w)
-        var soft = [UInt8](repeating: 0, count: w * h)
-        let cut: Double = 0.5 * erf(2.0.squareRoot()), slope: Double = 3.75 * Double(device) / like   // half of 3 pt over 1.5 pt of blur
+        let half: Double = 0.5 * erf(2.0.squareRoot()), slope: Double = 3.75 * Double(device) / like   // half of 3 pt over 1.5 pt of blur
         // The edge of a full line is one pixel soft, of thinner ones less. The map draws at 1 pixel per point and enlarges it up to three times
         // (measured, 26 Dec: a mask any finer than its pixels is only sampled), so a harder edge shows as steps and a softer one makes thin lines pale.
-        let table = (0..<256).map { (i: Int) -> UInt8 in
-            let v: Double = (Double(i) / 255 - cut) * slope + 0.5
-            return UInt8(255 * Swift.max(0, Swift.min(1, v)))
+        func drawn(by share: Double, cut: Double) -> (owner: CGContext, data: UnsafeMutablePointer<UInt8>)? {
+            guard let mask = renderer.canvas(rect, width: w, height: h), let data = mask.data else { return nil }
+            for (box, l) in lines where !l.rough && box.intersects(rect) && l.coords.count > 1 { stroke(l, by: share, scale: scale, white: true, in: mask, renderer: renderer) }
+            let spread: Double = sigma * share, reach = Int((sqrt(6 * spread * spread + 1) - 1).rounded()), size = UInt32(2 * reach + 1)   // a tent of this size spreads as much
+            let bytes = data.assumingMemoryBound(to: UInt8.self)
+            guard reach > 0 else { return (mask, bytes) }
+            var src = vImage_Buffer(data: data, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: w)
+            var soft = [UInt8](repeating: 0, count: w * h)
+            let table = (0..<256).map { (i: Int) -> UInt8 in
+                let v: Double = (Double(i) / 255 - cut) * slope + 0.5
+                return UInt8(255 * Swift.max(0, Swift.min(1, v)))
+            }
+            soft.withUnsafeMutableBytes { t in
+                var dst = vImage_Buffer(data: t.baseAddress, height: src.height, width: src.width, rowBytes: w)
+                _ = vImageTentConvolve_Planar8(&src, &dst, nil, 0, 0, size, size, 0, vImage_Flags(kvImageEdgeExtend))
+                _ = vImageTableLookUp_Planar8(&dst, &src, table, vImage_Flags(kvImageNoFlags))
+            }
+            return (mask, bytes)
         }
-        soft.withUnsafeMutableBytes { t in
-            var dst = vImage_Buffer(data: t.baseAddress, height: src.height, width: src.width, rowBytes: w)
-            _ = vImageTentConvolve_Planar8(&src, &dst, nil, 0, 0, size, size, 0, vImage_Flags(kvImageEdgeExtend))
-            _ = vImageTableLookUp_Planar8(&dst, &src, table, vImage_Flags(kvImageNoFlags))
+        let k = thin(metres), share: Double = Self.held(k * width) / k
+        guard let own = drawn(by: share, cut: half) else { return nil }
+        let data = own.data
+        // Slimmer lines alone would come apart where they lie together. So the full-width shape is added, cut higher so its edge moves in
+        // by as much as a line loses: what is merged stays merged and slims along (single lines are thinner in it than their own).
+        if share < 0.999 {
+            guard let full = drawn(by: 1, cut: half + 0.5 * erf((1 - share) / 2.0.squareRoot())) else { return nil }
+            withExtendedLifetime(full.owner) { for i in 0..<(w * h) { data[i] = Swift.max(data[i], full.data[i]) } }
         }
         // Zoomed out, gaps narrower than a line and tiny holes fill up; the colour strokes above reach their middle. From 2 m per point they are
         // real: the two sides of a street, or walks up and down it.
         let out: Double = Swift.max(0, Swift.min(1, (metres - 2) / 3))
-        SmallGaps.fill(data.assumingMemoryBound(to: UInt8.self), width: w, height: h, radius: sigma * out)
+        SmallGaps.fill(data, width: w, height: h, radius: sigma * out)
         // Back to the screen's pixels as averages: Core Graphics would pick one of the finer pixels and leave steps (owner, 26 Dec).
-        SmallGaps.shrink(data.assumingMemoryBound(to: UInt8.self), width: w, height: h, by: times)
-        return withExtendedLifetime(mask) {   // it owns the memory of `data`
+        SmallGaps.shrink(data, width: w, height: h, by: times)
+        return withExtendedLifetime(own.owner) {   // it owns the memory of `data`
             CGContext(data: data, width: across, height: down, bitsPerComponent: 8, bytesPerRow: across, space: CGColorSpaceCreateDeviceGray(),
                       bitmapInfo: CGImageAlphaInfo.none.rawValue)?.makeImage()
         }
     }
 
-    private func stroke(_ l: MapLine, scale: MKZoomScale, extra: Double = 0, white: Bool = false, in ctx: CGContext, renderer: MKOverlayRenderer) {
+    private func stroke(_ l: MapLine, by share: Double, scale: MKZoomScale, extra: Double = 0, white: Bool = false, in ctx: CGContext, renderer: MKOverlayRenderer) {
         // Only vertices whose Visvalingam area beats this zoom's pixel² (nested sets: zooming never reshapes a line).
         let like = Double(l.rough ? scale : shape(scale)), px = 1 / (like * pointsPerMetre(l.coords[0].lat)), cut = px * px
-        let k = thin(px)
+        let k = Self.held(thin(px) * share)
         let width: Double = (l.rough ? 2.0 : 3.0) * k / like, more: Double = extra * k / like
         ctx.setLineDash(phase: 0, lengths: l.rough ? [4 / scale, 4 / scale] : [])
         let shown = l.importance.count == l.coords.count ? l.coords.indices.filter { l.importance[$0] >= cut } : Array(l.coords.indices)

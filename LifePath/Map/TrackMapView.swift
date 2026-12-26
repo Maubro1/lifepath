@@ -12,6 +12,7 @@ struct TrackMapView: UIViewRepresentable {
     let data: MapData?
     let mode: MapMode
     let colour: LineColour
+    let lineWidth: Double
     let dark: Bool
     let satellite: Bool
     let labels: MapLabels
@@ -96,13 +97,14 @@ struct TrackMapView: UIViewRepresentable {
             c.style = (satellite, labels)
             map.preferredConfiguration = style
         }
-        guard let data, data.generation != c.shownGeneration || colour != c.shownColour || dark != c.shownDark else { return }
+        guard let data, data.generation != c.shownGeneration || colour != c.shownColour || lineWidth != c.shownWidth || dark != c.shownDark else { return }
         c.shownGeneration = data.generation
         c.shownColour = colour
+        c.shownWidth = lineWidth
         c.shownDark = dark
         c.fogRenderer.set(mode == .fog ? FogContent(data.fog, fills: data.fogFills, dark: dark) : nil, area: data.rect, changed: data.changed)
         c.heatRenderer.set(mode == .heat ? HeatContent(data.heatLines, places: data.heatPlaces, max: data.heatMax, dark: dark) : nil, area: data.rect, changed: data.changed)
-        c.linesRenderer.set(mode == .streets ? LinesContent(data.lines, colour: colour, shadowed: true, dark: dark) : nil, area: data.rect, changed: data.changed)
+        c.linesRenderer.set(mode == .streets ? LinesContent(data.lines, colour: colour, width: lineWidth, shadowed: true, dark: dark) : nil, area: data.rect, changed: data.changed)
         // Overlays are keyed: unchanged ones stay on the map, new ones are added before stale ones go, so nothing blinks.
         var wanted: [(key: String, level: MKOverlayLevel, make: () -> MKOverlay)] = []
         for (id, cells) in data.outlines {
@@ -151,6 +153,7 @@ struct TrackMapView: UIViewRepresentable {
         var parent: TrackMapView
         var shownGeneration = -1
         var shownColour = LineColour.plain
+        var shownWidth = 0.0
         var shownDark = false
         var style: (satellite: Bool, labels: MapLabels)?   // the map style last set
         var flown: MKMapRect?
