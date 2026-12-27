@@ -47,7 +47,8 @@ struct Sight: Sendable {
     private var view: NameView?
     private var asked: Asked?
     private var pins: [Place] = []
-    private var done: (view: NameView, asked: Asked)?
+    private var done: (view: NameView, asked: Asked, calm: Bool)?
+    private var resting = true
     private var names: [MapName] = []
     private var task: Task<Void, Never>?
     private var again = false
@@ -60,11 +61,12 @@ struct Sight: Sendable {
     func update(_ v: NameView, labels: MapLabels, satellite: Bool, places: [Place], still: Bool) {
         var h = Hasher()
         for p in places { h.combine(p.id); h.combine(p.name); h.combine(p.pin?.lat); h.combine(p.pin?.lon) }
-        view = v; asked = Asked(labels: labels, satellite: satellite, pins: h.finalize()); pins = places
+        view = v; resting = still; asked = Asked(labels: labels, satellite: satellite, pins: h.finalize()); pins = places
         if let d = done, d.asked == asked {
             let zoom = v.scale / d.view.scale, moved = hypot(v.x - d.view.x, v.y - d.view.y) / d.view.scale
             let turned = abs(remainder(v.heading - d.view.heading, 2 * .pi))
-            let fine = moved < NameView.margin / 2 && (still ? abs(zoom - 1) < 0.02 && turned < 0.02 : zoom > 0.7 && zoom < 1.25)
+            // Zooming in pulls names apart, zooming out pushes them into each other.
+            let fine = moved < NameView.margin / 2 && (still ? abs(zoom - 1) < 0.02 && turned < 0.02 && !d.calm : zoom > 0.3 && zoom < 1.15)
             if fine { if still { look() }; return }
         }
         start()
@@ -75,9 +77,11 @@ struct Sight: Sendable {
         guard task == nil else { again = true; return }
         guard let v = view, let a = asked, let diary = Recorder.shared.readDiary else { return }
         let old = names, known = Array(sights.values), pins = pins, source = source
+        // While you zoom, names only leave; new ones come once the map rests (owner, 27 Dec: keep it calm).
+        let calm = !resting && done.map { $0.asked == a && abs(v.scale / $0.view.scale - 1) > 0.03 } ?? false
         task = Task {
-            let found = await source.names(v, labels: a.labels, satellite: a.satellite, sights: known, pins: pins, old: old, diary: diary)
-            names = found.names; done = (v, a); task = nil
+            let found = await source.names(v, labels: a.labels, satellite: a.satellite, sights: known, pins: pins, old: old, calm: calm, diary: diary)
+            names = found.names; done = (v, a, calm); task = nil
             show(found.names, found.apple)
             if again { again = false; start() }
         }
@@ -131,7 +135,7 @@ actor NameSource {
     private var passes = MapPasses(), counted = Set<Tile>(), countedTo: Date?
     private var files: [MapFile]?, looked = Date.distantPast
 
-    func names(_ v: NameView, labels: MapLabels, satellite: Bool, sights: [Sight], pins: [Place], old: [MapName], diary: Diary) -> (names: [MapName], apple: Bool) {
+    func names(_ v: NameView, labels: MapLabels, satellite: Bool, sights: [Sight], pins: [Place], old: [MapName], calm: Bool, diary: Diary) -> (names: [MapName], apple: Bool) {
         if labels == .off { return ([], false) }
         if files == nil || Date().timeIntervalSince(looked) > 60 { files = MapStore.files(); looked = Date() }   // a map can come or go
         let metres = v.metresPerPoint, half = v.reach * v.scale
@@ -161,9 +165,17 @@ actor NameSource {
         let apple = satellite && !known
 
         var wanted: [MapName] = [], boxes: [MapNames.Name] = []
+        let standing = Dictionary(grouping: old, by: \.id)
         func add(_ n: MapName, _ size: CGSize, gap: Double, spots: [MapNames.Spot], again: Double = .infinity) {
             guard !spots.isEmpty else { return }
-            wanted.append(n); boxes.append(MapNames.Name(width: size.width, height: size.height, gap: gap, spots: spots, again: again))
+            let held = (standing[n.id] ?? []).compactMap { o -> MapNames.Spot? in
+                if n.kind == .sight { return spots.first { ($0.variant == 1) == o.left } }
+                let p = v.screen(o.x, o.y), angle = n.kind == .street ? MapNames.upright(o.angle - v.heading) : 0
+                // A street name only while it still lies along its street.
+                if n.kind == .street, !spots.contains(where: { hypot($0.x - p.x, $0.y - p.y) < 6 && abs(remainder($0.angle - angle, .pi)) < 0.15 }) { return nil }
+                return v.near(p) ? .init(x: p.x, y: p.y, angle: angle) : nil
+            }
+            wanted.append(n); boxes.append(MapNames.Name(width: size.width, height: size.height, gap: gap, spots: spots, again: again, held: held))
         }
         let near = { (p: MapNames.Point) in v.near(p) }
 
@@ -205,11 +217,11 @@ actor NameSource {
                 }
                 // Only on the part of the street you take most: a canal can run on for a kilometre past it.
                 guard let most = spots.map(\.passes).max(), most > 0 else { continue }
-                ranked.append((name, size, spots.filter { $0.passes * 10 >= most * 7 }.map(\.spot), most))
+                ranked.append((name, size, spots.filter { s in s.passes * 10 >= most * (stood.contains { hypot($0.x - s.spot.x, $0.y - s.spot.y) < 6 } ? 4 : 7) }.map(\.spot), most))
             }
             // Compared with the busiest street around: one you took once is not among the most visited where you took another thirty times.
             let top = ranked.map(\.passes).max() ?? 0
-            ranked.removeAll { $0.passes * 12 < top }
+            ranked.removeAll { $0.passes * (before[$0.name] == nil ? 12 : 24) < top }   // one that stands there goes less easily
             for s in ranked.sorted(by: { ($0.passes, $1.name) > ($1.passes, $0.name) }) {
                 add(MapName(id: "s\(s.name)", text: s.name, kind: .street, x: 0, y: 0, angle: 0, left: false), s.size, gap: 1, spots: s.spots, again: 450)
             }
@@ -227,18 +239,18 @@ actor NameSource {
                     spots: [(0, 0), (0, -24), (0, 24), (-40, 0), (40, 0), (0, -48), (0, 48)].map { .init(x: p.x + $0.0, y: p.y + $0.1) })
             }
             if satellite, labels != .mine {
-                var long: [(name: String, line: [MapNames.Point], length: Double)] = []
-                for (name, all) in Dictionary(grouping: streets.values, by: \.name) {
-                    for l in lines(all) {
-                        long.append((name, l, zip(l, l.dropFirst()).reduce(0) { $0 + hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y) }))
-                    }
+                // One entry for all parts of a street: every street gets a name before any gets a second one.
+                let long = Dictionary(grouping: streets.values, by: \.name).compactMap { name, all -> (name: String, lines: [[MapNames.Point]], length: Double)? in
+                    let l = lines(all).map { l in (l, zip(l, l.dropFirst()).reduce(0) { $0 + hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y) }) }.sorted { $0.1 > $1.1 }
+                    return l.first.map { (name, l.map(\.0), $0.1) }
                 }
                 for l in long.sorted(by: { ($0.length, $0.name) > ($1.length, $1.name) }) {   // long streets are the ones you steer by
                     if Task.isCancelled { break }
-                    let size = NameLook.size(l.name, .street)
-                    guard l.length >= size.width else { continue }
+                    let size = NameLook.size(l.name, .street), stood = kept(l.name)
+                    // Every street gets its name once there is room (owner, 27 Dec): zoomed in, it may stick out past a short or winding one.
+                    let ways = [(part: 1.0, bend: 3.0, below: Double.infinity), (0.7, 5, 1.5), (0.4, 7, 0.7)].filter { metres < $0.below }
                     add(MapName(id: "s\(l.name)", text: l.name, kind: .street, x: 0, y: 0, angle: 0, left: false), size, gap: 5,
-                        spots: MapNames.along(l.line, width: size.width, kept: kept(l.name)).filter { near(($0.x, $0.y)) }, again: 450)
+                        spots: ways.flatMap { w in l.lines.flatMap { MapNames.along($0, width: size.width * w.part, kept: stood, bend: w.bend) } }.filter { near(($0.x, $0.y)) }, again: 450)
                 }
             }
         }
@@ -248,7 +260,7 @@ actor NameSource {
             let m = MKMapPoint(CLLocationCoordinate2D(latitude: pin.lat, longitude: pin.lon)), s = v.screen(m.x, m.y)
             return MapNames.Name(width: max(16, Double(p.name?.count ?? 0) * 6.5), height: 32, gap: 0, spots: [.init(x: s.x, y: s.y + 9)])
         }
-        let out = MapNames.placed(boxes, taken: taken).map { r -> MapName in
+        let out = MapNames.placed(boxes, taken: taken, onlyHeld: calm).map { r -> MapName in
             var n = wanted[r.name]
             switch n.kind {
             case .sight: n.left = r.spot.variant == 1
@@ -257,7 +269,8 @@ actor NameSource {
                 n.x = m.x; n.y = m.y
                 n.angle = r.spot.angle + v.heading
             }
-            return n
+            // One that stays is the very same, not one a hair away.
+            return standing[n.id]?.first { $0.left == n.left && hypot($0.x - n.x, $0.y - n.y) < 0.01 * v.scale } ?? n
         }
         return (out, apple)
     }

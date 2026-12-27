@@ -15,18 +15,30 @@ public enum MapNames {
         public var width, height, gap: Double   // gap: kept free around it
         public var spots: [Spot]                // best first
         public var again: Double                // how far apart the same name may stand twice; infinity: once
-        public init(width: Double, height: Double, gap: Double, spots: [Spot], again: Double = .infinity) {
-            self.width = width; self.height = height; self.gap = gap; self.spots = spots; self.again = again
+        public var held: [Spot]                 // where it stands now: it stays there until something touches it
+        public init(width: Double, height: Double, gap: Double, spots: [Spot], again: Double = .infinity, held: [Spot] = []) {
+            self.width = width; self.height = height; self.gap = gap; self.spots = spots; self.again = again; self.held = held
         }
     }
 
     /// The names that fit, the most important first in `names`; `taken`: what already stands on the map. At most `most` in all.
-    /// Every name gets its first spot before any stands twice.
-    public static func placed(_ names: [Name], taken: [Name] = [], most: Int = 250) -> [(name: Int, spot: Spot)] {
+    /// Names already on the map come first and never move aside for a new one; then every name gets its first spot before any stands twice.
+    /// `onlyHeld`: nothing new, for a map that is being zoomed.
+    public static func placed(_ names: [Name], taken: [Name] = [], most: Int = 250, onlyHeld: Bool = false) -> [(name: Int, spot: Spot)] {
         var boxes = taken.flatMap { n in n.spots.map { Box($0, n.width, n.height) } }, out: [(name: Int, spot: Spot)] = []
         var own = [[Spot]](repeating: [], count: names.count)
+        for (i, n) in names.enumerated() {
+            for s in n.held where out.count < most {
+                // Closer to its double and to others than a new name may come, so a small zoom takes nothing away.
+                if own[i].contains(where: { hypot($0.x - s.x, $0.y - s.y) < n.again / 2 }) { continue }
+                let b = Box(s, n.width, n.height)
+                if boxes.contains(where: { $0.touches(b) }) { continue }
+                boxes.append(b); own[i].append(s); out.append((i, s))
+            }
+        }
+        if onlyHeld { return out }
         for twice in [false, true] {
-            for (i, n) in names.enumerated() where !twice || n.again < .infinity && !own[i].isEmpty {
+            for (i, n) in names.enumerated() where twice ? n.again < .infinity && !own[i].isEmpty : own[i].isEmpty {
                 for s in n.spots {
                     if out.count >= most { return out }
                     if own[i].contains(where: { hypot($0.x - s.x, $0.y - s.y) < n.again }) { continue }
