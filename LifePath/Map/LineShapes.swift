@@ -35,7 +35,7 @@ import MapKit
     private var near: (lines: LinesContent, box: MKMapRect)?, far: (lines: LinesContent, whole: Bool)?
     private var levels: [Level] = [], making: Task<Void, Never>?, link: CADisplayLink?, round = 0
     private weak var shown: Level?   // the one step on the map, since `since`
-    private var since: CFTimeInterval = 0
+    private var since: CFTimeInterval = 0, frames = 0
     var onFailed: @MainActor () -> Void = {}   // too much to trace: the picture has to do it
 
     init(below: MKOverlay) { self.below = below }
@@ -93,7 +93,7 @@ import MapKit
     private func make() {
         guard making == nil, let map else { return }
         let view = map.visibleMapRect, d = depth(map), low = Int(d)
-        for step in [low, low + 1, low + 2, low - 1] where step >= LineLook.closest && step <= 21 {
+        for step in [low, low + 1, low - 1, low + 2] where step >= LineLook.closest && step <= 21 {
             guard let w = wanted(step, view) else { continue }
             let edge = -200 * pow(2, Double(step)), room = view.insetBy(dx: edge, dy: edge).intersection(.world)
             if levels.contains(where: { l in
@@ -127,8 +127,10 @@ import MapKit
             return rank(a).lexicographicallyPrecedes(rank(b))
         }?.element
         guard let best = first else { return }
-        if best !== shown { shown = best; since = now; for r in best.renderers { r.alpha = 1 } }
-        guard now - since > 0.2 else { return }   // the step before stays, solid, until the map has drawn this one: no blink
+        if best !== shown { shown = best; since = now; frames = 0; for r in best.renderers { r.alpha = 1 } }
+        frames += 1
+        // The step before stays, solid, until the map has drawn this one. In frames too: a busy device shows few in that time (filmed, 27 Dec: no lines for a moment).
+        guard now - since > 0.2, frames > 12 else { return }
         for l in levels where l !== best { for r in l.renderers where r.alpha != 0 { r.alpha = 0 } }
         let gone = levels.filter { l in
             l !== best && (l.stale || abs(l.step - low) > 2 || levels.contains { $0 !== l && $0.step == l.step && !$0.stale && $0.box.contains(view) && !l.box.contains(view) })
