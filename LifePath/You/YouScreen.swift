@@ -20,7 +20,7 @@ struct YouScreen: View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    status
+                    if health.level == .problem { status(health.headline) }   // spelled out; otherwise one word at the top
                     if let d = data {
                         facts(d)
                         places(d)
@@ -33,8 +33,16 @@ struct YouScreen: View {
             .background(Color.page)
             .navigationTitle("You")
             .toolbar {
-                NavigationLink { SettingsView() } label: { Image(systemName: "gearshape") }
-                    .accessibilityLabel("Settings")
+                if health.level != .problem {
+                    ToolbarItem(placement: .topBarLeading) {
+                        status(String(health.headline.prefix { $0 != ":" })).fixedSize().accessibilityLabel(health.headline)
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink { SettingsView() } label: { Image(systemName: "gearshape") }
+                        .accessibilityLabel("Settings")
+                }
             }
             .refreshable {
                 if let diary = Recorder.shared.readDiary { await DayService.run(diary) }
@@ -58,15 +66,19 @@ struct YouScreen: View {
 
     // MARK: sections
 
-    private var status: some View {
+    private var health: TrackingStatus {
         let r = Recorder.shared
-        let s = TrackingStatus.evaluate(authorization: r.authorization, preciseLocation: r.preciseLocation, state: r.state,
-                                        stillSince: r.stillSince, lastCheckIn: r.lastCheckIn, notSavingSince: r.notSavingSince,
-                                        signingExpiry: SigningReminder.expiry, now: Date(), paused: r.paused)
+        return TrackingStatus.evaluate(authorization: r.authorization, preciseLocation: r.preciseLocation, state: r.state,
+                                       stillSince: r.stillSince, lastCheckIn: r.lastCheckIn, notSavingSince: r.notSavingSince,
+                                       signingExpiry: SigningReminder.expiry, now: Date(), paused: r.paused)
+    }
+
+    private func status(_ text: String) -> some View {
+        let s = health
         let colour: Color = s.level == .problem ? Color(UIColor(Palette.cherry)) : s.level == .resting ? Color.muted : Color(UIColor(Palette.mode(.bike)))
         return HStack(spacing: 8) {
             Circle().fill(colour).frame(width: 8, height: 8)
-            Text(s.headline).font(.subheadline).foregroundStyle(Color.ink)
+            Text(text).font(.subheadline).foregroundStyle(Color.ink)
         }
         .padding(.horizontal, 14).frame(minHeight: 36)
         .background(Color.card, in: .capsule)   // a pill, like the place chip on the map
@@ -95,33 +107,51 @@ struct YouScreen: View {
 
     @ViewBuilder private func places(_ d: YouData) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            header("Your places")
-            if let b = Processing.shared.borders { gettingBorders(b) }
-            if d.newThisWeek > 0 {
-                Text("+\(d.newThisWeek) new \(d.newThisWeek == 1 ? "street" : "streets") this week")
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(Color.satsuma)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline) { header("Your places"); Spacer(minLength: 12); newStreets(d) }
+                VStack(alignment: .leading, spacing: 4) { header("Your places"); newStreets(d) }
             }
+            if let b = Processing.shared.borders { gettingBorders(b) }
             if d.cities.isEmpty {
                 Text("Progress per city appears once street maps and borders are downloaded.").font(.subheadline).foregroundStyle(Color.muted)
-            }
+            } else {
             // Just passed through: folded away, unless there is nothing else yet.
+            VStack(spacing: 0) {
             let little = d.cities.filter { $0.share < 0.015 }, all = little.count == d.cities.count
-            ForEach(all ? d.cities : d.cities.filter { $0.share >= 0.015 }) { city($0) }
+            let main = all ? d.cities : d.cities.filter { $0.share >= 0.015 }
+            ForEach(main) { c in
+                if c.id != main.first?.id { line }
+                city(c)
+            }
             if !all, !little.isEmpty {
+                line
                 DisclosureGroup(isExpanded: $showLittle) {
-                    VStack(spacing: 10) { ForEach(little) { city($0) } }.padding(.top, 10)
+                    VStack(spacing: 0) { ForEach(little) { c in line; city(c) } }.padding(.horizontal, -16)
                 } label: {
                     HStack {
                         Text("\(little.count) more \(little.count == 1 ? "place" : "places")").foregroundStyle(Color.ink)
                         Spacer()
                         Text("0 to 1%").font(.subheadline).foregroundStyle(Color.muted)
                     }
-                    .frame(minHeight: 44)
+                    .frame(minHeight: 48)
                     .contentShape(.rect)
                 }
                 .tint(Color.satsuma)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 16)
             }
+            }
+            .background(Color.card, in: .rect(cornerRadius: 22, style: .continuous))
+            .clipShape(.rect(cornerRadius: 22, style: .continuous))
+            }
+        }
+    }
+
+    private var line: some View { Rectangle().fill(Color.inset).frame(height: 1).padding(.horizontal, 16).accessibilityHidden(true) }
+
+    @ViewBuilder private func newStreets(_ d: YouData) -> some View {
+        if d.newThisWeek > 0 {
+            Text("+\(d.newThisWeek) new \(d.newThisWeek == 1 ? "street" : "streets") this week")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(Color.satsuma)
         }
     }
 
@@ -151,7 +181,7 @@ struct YouScreen: View {
                     }
                     bar(c.share)
                 }
-                .padding(12)
+                .padding(.horizontal, 16).padding(.vertical, 12)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -162,12 +192,10 @@ struct YouScreen: View {
                 VStack(spacing: 0) {
                     ForEach(c.districts) { district($0) }
                 }
-                .padding(.horizontal, 12).padding(.bottom, 8)
+                .padding(.horizontal, 16).padding(.bottom, 8)
                 .transition(.opacity)
             }
         }
-        .background(Color.card, in: .rect(cornerRadius: 22, style: .continuous))
-        .clipShape(.rect(cornerRadius: 22, style: .continuous))
     }
 
     private func onMap(_ c: YouData.City) { AppNav.shared.showArea = c.id; AppNav.shared.tab = 0 }
@@ -211,8 +239,9 @@ struct YouScreen: View {
     }
 
     private func year(_ d: YouData) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             header("Your year")
+            VStack(spacing: 6) {
             // 52 weeks, oldest left: empty paper for still weeks, deeper satsuma for more walking.
             let most = max(d.weeks.max() ?? 0, 1)
             HStack(spacing: 2) {
@@ -222,9 +251,16 @@ struct YouScreen: View {
             }
             .accessibilityElement()
             .accessibilityLabel("Walked in \(d.weeks.filter { $0 > 0 }.count) of the last 52 weeks")
+            HStack {
+                Text((Calendar.current.date(byAdding: .weekOfYear, value: -51, to: Date()) ?? Date()).formatted(.dateTime.month(.wide).year()))
+                Spacer()
+                Text("This week")
+            }
+            .font(.caption).foregroundStyle(Color.muted).accessibilityHidden(true)
+            }
+            .padding(16)
+            .background(Color.card, in: .rect(cornerRadius: 22, style: .continuous))
         }
-        .padding(16)
-        .background(Color.card, in: .rect(cornerRadius: 22, style: .continuous))
     }
 
     private func days(_ d: YouData) -> some View {

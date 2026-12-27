@@ -638,7 +638,7 @@ struct MapScreen: View {
 
     private var dates: some View {
         NavigationStack {
-            Form {   // only days you have recorded: from the first recording up to today
+            PaperList {   // only days you have recorded: from the first recording up to today
                 DatePicker("From", selection: $loader.options.customFrom, in: firstDay...Date(), displayedComponents: .date)
                     .accessibilityLabel("From date")
                 DatePicker("To", selection: $loader.options.customTo, in: min(max(firstDay, loader.options.customFrom), Date())...Date(), displayedComponents: .date)
@@ -649,6 +649,7 @@ struct MapScreen: View {
                 firstDay = Calendar.current.startOfDay(for: min(first, Date()))
             }
             .navigationTitle("Custom range")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { choosingDates = false }.accessibilityLabel("Done choosing dates") }
         }
         .presentationDetents([.medium])

@@ -82,12 +82,13 @@ extension InfoRow where Value == Text {
 /// Two buttons beside each other in a card: the main one filled, the other calm.
 struct PillButton: ButtonStyle {
     let main: Bool
+    var danger = false
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.body.weight(.semibold)).lineLimit(1)
             .foregroundStyle(main ? Color.page : Color.ink)
             .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 46)
-            .background(main ? Color.satsuma : Color.inset, in: .capsule)
+            .background(danger ? Color(UIColor(Palette.cherry)) : main ? Color.satsuma : Color.inset, in: .capsule)
             .contentShape(.capsule)
             .opacity(enabled ? configuration.isPressed ? 0.7 : 1 : 0.5)
     }

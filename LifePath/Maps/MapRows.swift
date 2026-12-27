@@ -49,9 +49,12 @@ private struct MapRow: View {
                     }
                 }
                 .accessibilityElement(children: .combine)
+                if ready(state) {
+                    Spacer(minLength: 0)
+                    Button("Delete", role: .destructive) { deleting = true }.buttonStyle(.borderless)
+                }
             }
-            if !ready(state) { SnapDrawing() }
-            buttons(state, size)
+            if !ready(state) { SnapDrawing(); buttons(state, size) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .fullSeparator()
@@ -77,8 +80,7 @@ private struct MapRow: View {
                     Button("Use mobile data (\(size))") { store.download(region, onMobile: true) }
                 }
                 Button("Stop") { store.stop(region) }
-            case .checking: EmptyView()
-            case .ready: Button("Delete", role: .destructive) { deleting = true }
+            case .checking, .ready: EmptyView()
             }
         }
         .buttonStyle(.borderless)   // each button by itself, not the whole row

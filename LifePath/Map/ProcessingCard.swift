@@ -108,7 +108,7 @@ struct ProcessingCard: View {
             }
             if work.redrawing, !work.finished {
                 RedrawDrawing(share: work.share)
-                Text("Your saved points are safe. Close or update LifePath any time, no backup needed.")
+                Text(open ? "Your saved points are safe. Close or update LifePath any time, no backup needed." : "Your points are safe, even if you close LifePath.")
                     .font(.footnote).foregroundStyle(Color.muted)
             } else if !open, let step = work.current { bar(step) }
             if open {

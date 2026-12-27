@@ -134,25 +134,28 @@ struct SettingsView: View {
             Picker("Recording detail", selection: settings.$quality) {
                 ForEach(Quality.allCases, id: \.self) { Text(Self.label($0)).tag($0) }
             }
-            .listRowSeparator(.hidden)
-            DetailDrawing(quality: settings.quality)
-        } header: { Text("Recording") } footer: {
-            Text("Precise and Maximum go one step lower while your phone is hot or in Low Power Mode.")
-        }
-        Section {
-            Toggle("Save extra battery", isOn: settings.$deepSleep).listRowSeparator(.hidden)
-            ChecksDrawing(saving: settings.deepSleep)
-        } footer: {
-            Text(settings.deepSleep ? "The first minutes of a trip can be missed."
-                 : "Turns on by itself when your battery is low, your phone is warm, in Low Power Mode, and at night at your places.")
-        }
-        Section {
-            Toggle("Show blue location bar", isOn: settings.$showsIndicator).listRowSeparator(.hidden)
-            BlueBarDrawing(shown: settings.showsIndicator)
-        } footer: {
-            Text(settings.showsIndicator ? "The bar helps your iPhone keep LifePath running." : "Recording may stop more often without the bar.")
-        }
+            .listRowSeparator(.hidden, edges: .bottom)
+            VStack(alignment: .leading, spacing: 8) {
+                DetailDrawing(quality: settings.quality)
+                if settings.quality == .precise || settings.quality == .max { note("One step lower while your phone is hot or in Low Power Mode.") }
+            }
+            .fullSeparator()
+            Toggle("Save extra battery", isOn: settings.$deepSleep).listRowSeparator(.hidden, edges: .bottom)
+            VStack(alignment: .leading, spacing: 8) {
+                ChecksDrawing(saving: settings.deepSleep)
+                note(settings.deepSleep ? "The first minutes of a trip can be missed."
+                     : "Turns on by itself when your battery is low, your phone is warm, in Low Power Mode, and at night at your places.")
+            }
+            .fullSeparator()
+            Toggle("Show blue location bar", isOn: settings.$showsIndicator).listRowSeparator(.hidden, edges: .bottom)
+            VStack(alignment: .leading, spacing: 8) {
+                BlueBarDrawing(shown: settings.showsIndicator)
+                note(settings.showsIndicator ? "The bar helps your iPhone keep LifePath running." : "Recording may stop more often without the bar.")
+            }
+        } header: { Text("Recording") }
     }
+
+    private func note(_ text: String) -> some View { Text(text).font(.footnote).foregroundStyle(Color.muted) }
 
     @ViewBuilder private var dataSection: some View {
         Section {
@@ -241,7 +244,7 @@ struct SettingsView: View {
         }
         .buttonStyle(PillButton(main: true))
         .disabled(savingBackup)
-        RestoreButton(title: "Restore", pill: true)
+        RestoreButton(title: "Restore", pill: PillButton(main: false))
             .disabled(savingBackup)
     }
 

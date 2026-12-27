@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 /// Picks a backup file, previews it and merges it into the diary, with progress in a sheet.
 struct RestoreButton: View {
     let title: String
-    var pill = false   // styled here: from outside, the style would reach the buttons in the sheet too
+    var pill: PillButton?   // styled here: from outside, the style would reach the buttons in the sheet too
     @State private var picking = false
     private var service: ImportService { ImportService.shared }
 
@@ -26,7 +26,7 @@ struct RestoreButton: View {
     }
 
     @ViewBuilder private var button: some View {
-        if pill { Button(title) { picking = true }.buttonStyle(PillButton(main: false)) } else { Button(title) { picking = true } }
+        if let pill { Button(title) { picking = true }.buttonStyle(pill) } else { Button(title) { picking = true } }
     }
 
     @ViewBuilder private var content: some View {

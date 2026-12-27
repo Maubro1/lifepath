@@ -35,7 +35,8 @@ struct DeletePeriodSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form { Group {
+            Form {
+                Group {
                 Section {
                     DatePicker("From", selection: $from, in: ...Date(), displayedComponents: .date)
                     DatePicker("To", selection: $to, in: ...Date(), displayedComponents: .date)
@@ -47,13 +48,16 @@ struct DeletePeriodSheet: View {
                 } header: { Text("What goes") } footer: {
                     Text("Places you only visited on these days are forgotten too. This cannot be undone.")
                 }
+                }
+                .listRowBackground(Color.card)
                 Section {
                     Button(count == 1 ? "Delete 1 day" : "Delete \(count.formatted()) days", role: .destructive) { confirming = true }
-                    if failed { Text(Self.failed).foregroundStyle(Color.muted) }
-                    if let done { Text("Deleted. \(done.formatted()) saved locations removed.").foregroundStyle(Color.muted) }
+                        .buttonStyle(PillButton(main: true, danger: true))
+                        .withoutCard()
+                } footer: {
+                    if failed { Text(Self.failed) } else if let done { Text("Deleted. \(done.formatted()) saved locations removed.") }
                 }
             }
-            .listRowBackground(Color.card) }
             .scrollContentBackground(.hidden)
             .background(Color.page)
             .navigationTitle("Delete days")
