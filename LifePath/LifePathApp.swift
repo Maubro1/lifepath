@@ -15,7 +15,12 @@ struct LifePathApp: App {
             if let s = DemoData.argument("-screen"), let m = MapMode.allCases.first(where: { $0.rawValue.lowercased() == s }) { d.set(m.rawValue, forKey: "mapMode") }
             Recorder.shared.openDemo()
             AppNav.shared.tab = ["you", "day", "settings"].contains(DemoData.argument("-screen") ?? "") ? 1 : 0
-            AppNav.shared.showArea = DemoData.argument("-area").flatMap(Int64.init)
+            if let wait = DemoData.argument("-tap").flatMap(Double.init) {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(wait)); AppNav.shared.tab = 1
+                    try? await Task.sleep(for: .seconds(8)); AppNav.shared.showArea = DemoData.argument("-area").flatMap(Int64.init); AppNav.shared.tab = 0
+                }
+            } else { AppNav.shared.showArea = DemoData.argument("-area").flatMap(Int64.init) }
             return
         }
         SmoothingService.register()

@@ -112,7 +112,8 @@ struct TrackMapView: UIViewRepresentable {
             // Straight there: a flight zooms out on the way, and a panel that changed meanwhile left the map far out (owner, 27 Dec). The map
             // adds its own margins, the panel among them; a tall panel (the opened list of steps) takes no more than a third of the screen.
             let tall = max(0, map.layoutMargins.bottom - map.bounds.height / 3)
-            map.setVisibleMapRect(target.rect, edgePadding: UIEdgeInsets(top: 60, left: 16, bottom: 20 - tall, right: 16), animated: false)
+            if DemoData.argument("-old") != nil { map.setVisibleMapRect(target.rect, edgePadding: UIEdgeInsets(top: 60, left: 20, bottom: 160, right: 20), animated: true) } else {
+            map.setVisibleMapRect(target.rect, edgePadding: UIEdgeInsets(top: 60, left: 16, bottom: 20 - tall, right: 16), animated: false) }
             if let a = target.area { c.spotlight.show(a, on: map) } else { c.spotlight.leave() }
         }
         if c.style?.satellite != satellite || c.style?.names != (satellite && c.appleNames) {
