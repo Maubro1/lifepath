@@ -157,6 +157,13 @@ final class AreasTests: XCTestCase {
         let dutch = [box(1, 8, 0, 0, 10, 10), box(2, 10, 0, 0, 10, 7), box(3, 10, 0, 7, 10, 10), box(4, 12, 0, 0, 5, 7), box(5, 12, 5, 0, 10, 7), box(6, 12, 1, 1, 2, 2), box(7, 8, 0, 10, 10, 20)]
         XCTAssertEqual(Areas.districts(of: dutch[0], in: dutch).map(\.id), [3, 4, 5])
         XCTAssertEqual(Areas.cities(in: dutch).map(\.id), [1, 7])
+        // The smallest parts, through every layer between; a district with one part, or none, has nothing to open.
+        let deep = dutch + [box(8, 12, 1, 1, 1.5, 2), box(9, 12, 1.5, 1, 2, 2), box(10, 12, 3, 1, 4, 2)]
+        XCTAssertEqual(Areas.neighbourhoods(of: deep[3], in: deep).map(\.id), [8, 9, 10])
+        XCTAssertTrue(Areas.neighbourhoods(of: dutch[3], in: dutch).isEmpty)
+        // A town that is the only district, though small beside its harbour, makes way for its own.
+        let port = [box(1, 8, 0, 0, 10, 10), box(2, 10, 0, 0, 4, 10), box(3, 12, 0, 0, 4, 5), box(4, 12, 0, 5, 4, 10)]
+        XCTAssertEqual(Areas.districts(of: port[0], in: port).map(\.id), [3, 4])
         // Two equal towns stay; London has its boroughs, the one beside it is a city.
         let london = [box(1, 7, 0, 0, 10, 10), box(2, 7, 0, 0, 10, 5), box(3, 8, 0, 5, 10, 10), box(4, 10, 0, 0, 1, 1), box(5, 8, 0, 10, 10, 20)]
         XCTAssertEqual(Areas.districts(of: london[0], in: london).map(\.id), [2, 3])

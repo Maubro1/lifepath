@@ -7,7 +7,7 @@ struct YouScreen: View {
     @State private var data: YouData?
     @State private var onScreen = false
     @State private var showLittle = DemoData.argument("-little") != nil   // open in a screenshot
-    @State private var opened: Set<Int64> = DemoData.argument("-districts") != nil ? [1] : []   // cities showing their districts
+    @State private var opened: Set<Int64> = DemoData.argument("-districts") != nil ? [1] : []   // cities showing their districts, districts showing their neighbourhoods
     @State private var path = NavigationPath()
     @AppStorage("countCycling") private var countCycling = false
     @Environment(\.scenePhase) private var scenePhase
@@ -191,7 +191,16 @@ struct YouScreen: View {
             .accessibilityHint(some ? "Shows its districts" : "Shows it on the map")
             if open, some {
                 VStack(spacing: 0) {
-                    ForEach(c.districts) { district($0) }
+                    ForEach(c.districts) { d in
+                        district(d)
+                        if opened.contains(d.id) {
+                            VStack(spacing: 0) { ForEach(d.districts) { district($0) } }
+                                .padding(.leading, 12)
+                                .overlay(alignment: .leading) { Capsule().fill(Color.inset).frame(width: 3) }
+                                .padding(.bottom, 8)
+                                .transition(.opacity)
+                        }
+                    }
                 }
                 .padding(.horizontal, 16).padding(.bottom, 8)
                 .transition(.opacity)
@@ -212,20 +221,38 @@ struct YouScreen: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// A tap shows it on the map; the arrow down opens its neighbourhoods.
     private func district(_ d: YouData.City) -> some View {
+        let open = opened.contains(d.id), some = !d.districts.isEmpty
+        return HStack(spacing: 0) {
         Button { onMap(d) } label: { HStack(spacing: 12) {
-            Text(d.name).font(.subheadline).foregroundStyle(d.covered > 0 ? Color.ink : Color.muted)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(d.name).font(.subheadline).foregroundStyle(d.covered > 0 ? Color.ink : Color.muted).multilineTextAlignment(.leading)
+                if some { Text("\(d.districts.count) neighbourhoods").font(.footnote).foregroundStyle(Color.muted) }
+            }
             Spacer(minLength: 0)
             bar(d.share).clipShape(.capsule).frame(width: 84)
             Text(d.share.formatted(.percent.precision(.fractionLength(0)))).font(.subheadline.monospacedDigit()).foregroundStyle(Color.muted)
                 .frame(minWidth: 40, alignment: .trailing)
-            arrow
+            if !some { arrow }
         }
         .frame(minHeight: 44)
         .contentShape(.rect) }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityHint("Shows it on the map")
+        if some {
+            Button { withAnimation(still ? nil : .snappy) { opened.formSymmetricDifference([d.id]) } } label: {
+                Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.satsuma)
+                    .rotationEffect(.degrees(open ? 180 : 0))
+                    .frame(width: 44, height: 44, alignment: .trailing)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Neighbourhoods of \(d.name)")
+            .accessibilityValue(open ? "Open" : "Closed")
+        }
+        }
     }
 
     private func bar(_ share: Double) -> some View {
@@ -339,7 +366,7 @@ private struct DayRow: View {
 /// What the You tab shows, read off the main actor in one go.
 struct YouData: Sendable {
     struct Day: Sendable { var key: String; var distance: Double; var moving: TimeInterval; var steps: Int?; var new: Int }
-    struct City: Sendable, Identifiable { var id: Int64; var name: String; var share: Double; var covered: Int; var districts: [City] }
+    struct City: Sendable, Identifiable { var id: Int64; var name: String; var share: Double; var covered: Int; var districts: [City] }   // a district's are its neighbourhoods
     var life: LifeStats
     var streets: Int
     var neighbourhoods: Int
@@ -358,7 +385,7 @@ struct YouData: Sendable {
             }.sorted { ($0.share, $0.covered, $1.name) > ($1.share, $1.covered, $0.name) }
         }
         let tops = Areas.cities(in: areas)
-        let cities = listed(tops) { listed(Areas.districts(of: $0, in: areas)) { _ in [] } }
+        let cities = listed(tops) { listed(Areas.districts(of: $0, in: areas)) { listed(Areas.neighbourhoods(of: $0, in: areas)) { _ in [] } } }
         // Neighbourhoods walked in; an area holding finer ones is left out, as in the place card.
         let top = Set(tops.map(\.id)), fine = areas.filter { !top.contains($0.id) && progress[$0.id]!.covered > 0 }
         let explored = fine.filter { a in !fine.contains { $0.id != a.id && a.contains(lat: $0.middle.lat, lon: $0.middle.lon) } }.count

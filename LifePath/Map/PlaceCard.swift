@@ -74,9 +74,7 @@ struct PlaceCard: View {
                   let city = all.first(where: { $0.id == id }) else { return nil }
             func share(_ a: Area) -> Double { progress[a.id].map { $0.total > 0 ? Double($0.covered) / Double($0.total) : 0 } ?? 0 }
             // Neighbourhoods with streets inside this city, best first.
-            let inCity = Areas.parts(of: city, in: all).filter { progress[$0.id] != nil }
-            // Of an area holding finer ones: the finer ones.
-            let parts = inCity.filter { a in !inCity.contains { $0.id != a.id && a.contains(lat: $0.middle.lat, lon: $0.middle.lon) } }
+            let parts = Areas.neighbourhoods(of: city, in: all.filter { progress[$0.id] != nil })
             return ((city, share(city), progress[city.id]), parts.map { ($0, share($0)) }.sorted { $0.1 > $1.1 })
         }.value
         guard let read else { return }

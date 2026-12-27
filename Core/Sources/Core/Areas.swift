@@ -114,7 +114,8 @@ public enum Areas {
 
     /// The districts of a city: its largest parts that lie in no other part. Countries number them differently, so only where they lie counts.
     /// A part that fills more than half the city is the town itself (Utrecht in Utrecht, beside three villages): the parts inside it instead.
-    /// So is one that a single part fills: New York County is Manhattan. One that is the whole city again is no district either.
+    /// So is the only one there is (Rotterdam in Rotterdam, beside a harbour larger than itself), and one that a single part fills: New York
+    /// County is Manhattan. One that is the whole city again is no district either.
     public static func districts(of city: Area, in areas: [Area]) -> [Area] {
         var left = parts(of: city, in: areas).map { (area: $0, size: $0.size) }
         func inside(_ a: (area: Area, size: Double), _ b: (area: Area, size: Double)) -> Bool {
@@ -124,10 +125,17 @@ public enum Areas {
             let top = left.filter { a in !left.contains { inside(a, $0) } }
             guard let town = top.first(where: { t in
                 let within = left.filter { inside($0, t) }
-                return t.size > 0.85 * city.size || within.count > 1 && t.size > city.size / 2 || within.contains { $0.size > 0.85 * t.size }
+                return t.size > 0.85 * city.size || within.count > 1 && (t.size > city.size / 2 || top.count == 1) || within.contains { $0.size > 0.85 * t.size }
             }) else { return top.map(\.area) }
             left.removeAll { $0.area.id == town.area.id }
         }
+    }
+
+    /// The smallest parts of a city or a district, those that hold no other part; none when it is a single one.
+    public static func neighbourhoods(of area: Area, in areas: [Area]) -> [Area] {
+        let all = parts(of: area, in: areas).map { (area: $0, size: $0.size) }
+        let fine = all.filter { a in !all.contains { b in (a.size, b.area.id) > (b.size, a.area.id) && a.area.contains(lat: b.area.middle.lat, lon: b.area.middle.lon) } }
+        return fine.count > 1 ? fine.map(\.area) : []
     }
 
     /// Whether most of a city shows no districts: fewer than 4 in 5 of its streets (`total` per area) lie in one. The town itself is none.
