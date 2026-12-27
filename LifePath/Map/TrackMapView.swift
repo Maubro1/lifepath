@@ -140,10 +140,9 @@ struct TrackMapView: UIViewRepresentable {
         c.shownSatellite = satellite
         if mode == .fog {
             let pockets = data.fogFills.reduce(into: Hasher()) { h, f in for r in f.rects { h.combine(r.minLat); h.combine(r.minLon); h.combine(r.maxLat); h.combine(r.maxLon) } }.finalize()
-            c.fogShapes.set(near: FogContent(data.fog, fills: data.fogFills, dark: dark), box: data.rect, far: data.far.map { (FogContent($0.fog, dark: dark) as any ShapeContent, false) },
-                            changed: data.changed || restyled || pockets != c.shownPockets, on: map)
+            c.fog.set(data, dark: dark, changed: data.changed || restyled || pockets != c.shownPockets, on: map)
             c.shownPockets = pockets
-        } else { c.fogShapes.clear() }
+        } else { c.fog.clear() }
         c.heatRenderer.set(mode == .heat ? HeatContent(data.heatLines, places: data.heatPlaces, max: data.heatMax, dark: dark) : nil, area: data.rect, changed: data.changed)
         // A dark map or a photo hides a light shadow.
         c.showLines(mode == .streets ? LinesContent(data.lines, colour: colour, width: lineWidth, often: lineOften, shadow: dark || satellite ? 0.7 : 0.45, dark: dark) : nil, data, restyled: restyled, on: map)
@@ -213,7 +212,7 @@ struct TrackMapView: UIViewRepresentable {
         lazy var linesRenderer = LayerRenderer(overlay: lines)
         var shown: [String: MKOverlay] = [:]   // overlays on the map by key
         lazy var shapes = MapShapes(below: lines)
-        lazy var fogShapes = MapShapes(below: lines, closest: FogContent.closest, fades: true)
+        let fog = FogCover()
         var centered = false
 
         init(_ parent: TrackMapView) { self.parent = parent }
@@ -299,7 +298,7 @@ struct TrackMapView: UIViewRepresentable {
         /// Many times a second while the map moves: only checks whether the next part must be loaded.
         func mapViewDidChangeVisibleRegion(_ map: MKMapView) {
             parent.onRegion(map.region, Double(map.bounds.width), false)
-            shapes.moved(); fogShapes.moved(); spotlight.moved(map.visibleMapRect)
+            shapes.moved(); fog.moved(); spotlight.moved(map)
             findNames(map, still: false)
         }
 
@@ -337,7 +336,7 @@ struct TrackMapView: UIViewRepresentable {
 
         func mapView(_ map: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             if overlay === lines { return linesRenderer }
-            if let r = shapes.renderer(for: overlay) ?? fogShapes.renderer(for: overlay) ?? spotlight.renderer(for: overlay) { return r }
+            if let r = shapes.renderer(for: overlay) { return r }
             if let shape = overlay as? MKMultiPolygon {
                 let r = MKMultiPolygonRenderer(multiPolygon: shape)
                 r.fillColor = UIColor(Palette.text).withAlphaComponent(0.12)

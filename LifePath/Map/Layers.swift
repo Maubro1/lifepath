@@ -147,11 +147,12 @@ extension MKOverlayRenderer {
 // MARK: - fog
 
 /// The paper over the map, cleared along trips and at places.
-struct FogContent: ShapeContent {
+struct FogContent: Sendable {
     private var strokes: [(rect: MKMapRect, points: [MKMapPoint], half: Double, soft: Double)]   // widths in map points
     private var fills: [MKMapRect]
     let dark: Bool
-    static let closest = 3     // zoom step: closer in, its shape is enlarged (a point is 0.7 m)
+    static let closest = 3     // zoom step: closer in, the same trips will do
+    static let finest = 4.0    // map points per pixel, about 0.4 m: closer in, the picture is enlarged
     static let feather = 4.0   // m
     static let opacity = 0.8   // see-through paper
 
@@ -164,47 +165,65 @@ struct FogContent: ShapeContent {
         }
     }
 
-    /// The fog around the wide, half cleared edge, and that around the cleared bands themselves.
-    func traced(_ box: MKMapRect, step: Int) async -> [[Contours.Shape]]? {
-        let pixel = pow(2, Double(step)), w = Int((box.width / pixel).rounded()), h = Int((box.height / pixel).rounded())
-        guard w > 8, h > 8 else { return nil }
-        let near = box.insetBy(dx: -2 * pixel, dy: -2 * pixel)   // a cleared band is never under 2 points wide
-        let strokes = self.strokes.filter { $0.rect.intersects(near) }, fills = self.fills.filter { $0.intersects(near) }
-        var out: [[Contours.Shape]] = []
-        for wide in [true, false] {
-            guard !Task.isCancelled,
-                  let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
-                                    bitmapInfo: CGImageAlphaInfo.none.rawValue), let data = c.data else { return nil }
-            c.clear(CGRect(x: 0, y: 0, width: w, height: h))
-            c.translateBy(x: 0, y: CGFloat(h)); c.scaleBy(x: 1 / pixel, y: -1 / pixel); c.translateBy(x: -box.minX, y: -box.minY)
-            c.setLineCap(.round); c.setLineJoin(.round); c.setStrokeColor(gray: 1, alpha: 1); c.setFillColor(gray: 1, alpha: 1)
-            for s in strokes {
-                let width = Swift.max(2 * (s.half + (wide ? s.soft : 0)), 2 * pixel)
-                if s.points.count == 1 {
-                    c.fillEllipse(in: CGRect(x: s.points[0].x - width / 2, y: s.points[0].y - width / 2, width: width, height: width))
-                } else {
-                    c.setLineWidth(width); c.addLines(between: s.points.map { CGPoint(x: $0.x, y: $0.y) }); c.strokePath()
-                }
-            }
-            for r in fills { c.fill(CGRect(x: r.minX, y: r.minY, width: r.width, height: r.height)) }   // closed pockets between trips, cleared whole
-            // Many trips over each other leave stepped edges: softened a little.
-            let soft = withExtendedLifetime(c) { LinesContent.softened(data.assumingMemoryBound(to: UInt8.self), w, h, by: 0.8) }
-            func place(_ r: [Contours.Point]) -> [Contours.Point] { r.map { (box.minX + ($0.x + 0.5) * pixel, box.minY + ($0.y + 0.5) * pixel) } }
-            out.append(Contours.around(soft, width: w, height: h, cut: 127.5, within: 0.08, least: 2).map { (place($0.outer), $0.holes.map(place)) })
+    /// A picture as plain numbers, so it may cross from the thread that made it.
+    struct Pixels: Sendable {
+        let data: Data, width: Int, height: Int, hex: Hex, dark: Bool
+        var colour: CGColor { cgColor(hex, dark: dark) }
+        var image: CGImage? {
+            guard let p = CGDataProvider(data: data as CFData) else { return nil }
+            return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 4 * width, space: CGColorSpaceCreateDeviceRGB(),
+                           bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+                           provider: p, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
         }
-        return out
     }
 
-    func painted(_ shapes: [[Contours.Shape]], box: MKMapRect, step: Int) -> [MKMultiPolygonRenderer] {
-        // Half the fog lies over the soft edge; the other half makes it full beyond that edge.
-        let half = Self.opacity / 2
-        return zip(shapes, [1 - (1 - Self.opacity) / (1 - half), half]).compactMap { fog, alpha in
-            guard let edge = fog.last else { return nil }
-            let r = MKMultiPolygonRenderer(multiPolygon: MKMultiPolygon(fog.dropLast().map { MapShapes.ring($0.outer, $0.holes.map { MapShapes.ring($0) }) }
-                                                                        + [MapShapes.ground(around: box, holes: edge.holes.map { MapShapes.ring($0) })]))
-            r.fillColor = UIColor(cgColor: cgColor(Palette.fog, dark: dark, alpha: alpha))
-            return r
+    /// The fog over `box`, solid with soft openings. nil: stopped, or no room for it.
+    static func picture(_ contents: [FogContent], _ box: MKMapRect, pixel: Double) -> Pixels? {
+        let w = Int((box.width / pixel).rounded()), h = Int((box.height / pixel).rounded())
+        guard let dark = contents.first?.dark, w > 8, h > 8, w * h < 16_000_000,
+              let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
+                                bitmapInfo: CGImageAlphaInfo.none.rawValue), let data = c.data else { return nil }
+        c.clear(CGRect(x: 0, y: 0, width: w, height: h))
+        c.translateBy(x: 0, y: CGFloat(h)); c.scaleBy(x: 1 / pixel, y: -1 / pixel); c.translateBy(x: -box.minX, y: -box.minY)
+        c.setLineCap(.round); c.setLineJoin(.round); c.setStrokeColor(gray: 1, alpha: 1); c.setFillColor(gray: 1, alpha: 1)
+        let near = box.insetBy(dx: -3 * pixel, dy: -3 * pixel)   // a cleared band is never under 2 screen points, 3 pixels, wide
+        var sigma = 0.8   // pixels; many trips over each other leave stepped edges otherwise
+        for content in contents {
+            for s in content.strokes where s.rect.intersects(near) {
+                if Task.isCancelled { return nil }
+                sigma = Swift.max(sigma, 0.35 * s.soft / pixel)
+                let width = Swift.max(2 * s.half + s.soft, 3 * pixel)
+                var kept: [CGPoint] = []   // no two within a pixel: nobody sees the difference
+                for (i, p) in s.points.enumerated() {
+                    if let l = kept.last, i < s.points.count - 1, abs(l.x - p.x) < pixel, abs(l.y - p.y) < pixel { continue }
+                    kept.append(CGPoint(x: p.x, y: p.y))
+                }
+                if kept.count == 1 {
+                    c.fillEllipse(in: CGRect(x: kept[0].x - width / 2, y: kept[0].y - width / 2, width: width, height: width))
+                } else {
+                    c.setLineWidth(width); c.addLines(between: kept); c.strokePath()
+                }
+            }
+            for r in content.fills where r.intersects(near) { c.fill(CGRect(x: r.minX, y: r.minY, width: r.width, height: r.height)) }   // closed pockets between trips, cleared whole
         }
+        let clear = withExtendedLifetime(c) { LinesContent.softened(data.assumingMemoryBound(to: UInt8.self), w, h, by: sigma) }
+        let fog = dark ? Palette.fog.dark : Palette.fog.light
+        let shades = (0..<256).map { v -> UInt32 in   // by how clear a spot is
+            let a = UInt32(255 - v)
+            func part(_ shift: Int) -> UInt32 { (UInt32(fog >> shift & 0xFF) * a + 127) / 255 }
+            return a << 24 | part(16) << 16 | part(8) << 8 | part(0)
+        }
+        var out = Data(count: 4 * w * h)
+        out.withUnsafeMutableBytes { raw in
+            let to = raw.bindMemory(to: UInt32.self)
+            clear.withUnsafeBufferPointer { from in
+                shades.withUnsafeBufferPointer { shades in
+                    // Solid at the very edge, where the plain fog around the picture begins.
+                    for y in 0..<h { for x in 0..<w { to[y * w + x] = shades[x < 2 || y < 2 || x > w - 3 || y > h - 3 ? 0 : Int(from[y * w + x])] } }
+                }
+            }
+        }
+        return Pixels(data: out, width: w, height: h, hex: Palette.fog, dark: dark)
     }
 }
 

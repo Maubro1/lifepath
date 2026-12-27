@@ -7,7 +7,7 @@ protocol ShapeContent: Sendable {
     @MainActor func painted(_ shapes: [[Contours.Shape]], box: MKMapRect, step: Int) -> [MKMultiPolygonRenderer]
 }
 
-/// The one-colour lines or the fog as shapes the map draws itself: sharp at every size, with nothing to redraw while it moves. Each zoom step
+/// The one-colour lines as shapes the map draws itself: sharp at every size, with nothing to redraw while it moves. Each zoom step
 /// has its own shape, made ahead for the steps around the screen's. Only one step shows: blended by zoom (0.9.47 to 0.9.49), the next
 /// step stayed half see-through wherever the zoom stopped (owner, 27 Dec: "make it normal steps again").
 @MainActor final class MapShapes {
@@ -20,15 +20,7 @@ protocol ShapeContent: Sendable {
             self.step = step; self.box = box; self.coarse = coarse; self.renderers = renderers
             for r in renderers { r.alpha = 0 }
         }
-        var shows: Bool { renderers.contains { $0.alpha != 0 } }
         func show(_ part: CGFloat) { for r in renderers where r.alpha != part { r.alpha = part } }
-        /// Fades out while its successor is at `part`, so that the two together stay exactly as see-through as one.
-        func makeWay(_ part: CGFloat) {
-            for r in renderers {
-                let o = r.fillColor?.cgColor.alpha ?? 1
-                r.alpha = part >= 1 ? 0 : (1 - (1 - o) / (1 - o * part)) / o
-            }
-        }
     }
 
     static func polygons(_ shapes: [Contours.Shape], down d: Double = 0) -> MKMultiPolygon {
@@ -40,23 +32,16 @@ protocol ShapeContent: Sendable {
         return MKPolygon(points: p, count: p.count, interiorPolygons: holes)
     }
 
-    /// Everything around `box` with these openings, so far out that no zoom reaches its edge before the next shape is there. Not the whole
-    /// world: from there the map's own numbers are too coarse for a street.
-    static func ground(around box: MKMapRect, holes: [MKPolygon]) -> MKPolygon {
-        let r = box.insetBy(dx: -256 * box.width, dy: -256 * box.height).intersection(.world)
-        return ring([(r.minX, r.minY), (r.maxX, r.minY), (r.maxX, r.maxY), (r.minX, r.maxY)], holes)
-    }
-
     private weak var map: MKMapView?
     private let below: MKOverlay   // the picture layer: shapes lie right above it
-    private let closest: Int, fades: Bool   // the finest step; whether a new shape fades in over the old one, for see-through ones
+    private let closest = LineLook.closest   // the finest step
     private var near: (content: any ShapeContent, box: MKMapRect)?, far: (content: any ShapeContent, whole: Bool)?
     private var levels: [Level] = [], making: Task<Void, Never>?, link: CADisplayLink?, round = 0
     private weak var shown: Level?   // the one step on the map, since `since`
-    private var since: CFTimeInterval = 0, frames = 0, fadeFrom: CFTimeInterval?, settled = true
+    private var since: CFTimeInterval = 0, frames = 0
     var onFailed: @MainActor () -> Void = {}   // too much to trace: the picture has to do it
 
-    init(below: MKOverlay, closest: Int = LineLook.closest, fades: Bool = false) { self.below = below; self.closest = closest; self.fades = fades }
+    init(below: MKOverlay) { self.below = below }
 
     func renderer(for overlay: MKOverlay) -> MKOverlayRenderer? {
         for l in levels { if let r = l.renderers.first(where: { $0.overlay === overlay }) { return r } }
@@ -73,14 +58,13 @@ protocol ShapeContent: Sendable {
     func clear() {
         making?.cancel(); making = nil; near = nil; far = nil; round += 1
         link?.invalidate(); link = nil
-        map?.removeOverlays(levels.flatMap(\.overlays)); levels = []; shown = nil; settled = true
+        map?.removeOverlays(levels.flatMap(\.overlays)); levels = []; shown = nil
     }
 
     /// The zoom in steps; the whole part is the step that shows.
-    /// Up close it stays at `closest`; for lines from there half a step on, so they keep the thickness they had.
+    /// Up close it stays at `closest`; from there half a step on, so the lines keep the thickness they had.
     private func depth(_ map: MKMapView) -> Double {
         let t = log2(map.visibleMapRect.width / Swift.max(1, Double(map.bounds.width))), c = Double(closest)
-        if fades { return Swift.min(20, Swift.max(c, t)) }
         return Swift.min(20, Swift.max(c, t + 0.5 * Swift.max(0, Swift.min(1, (t - c) / 2))))
     }
 
@@ -143,21 +127,11 @@ protocol ShapeContent: Sendable {
             }
             return rank(a).lexicographicallyPrecedes(rank(b))
         }?.element
-        guard var best = first else { return }
-        if fades, !settled, let shown { best = shown }   // a fade always ends first
-        if best !== shown { shown = best; since = now; frames = 0; fadeFrom = nil; settled = false; best.show(fades ? 0.01 : 1) }
+        guard let best = first else { return }
+        if best !== shown { shown = best; since = now; frames = 0; best.show(1) }
         frames += 1
         // The step before stays, solid, until the map has drawn this one. In frames too: a busy device shows few in that time (filmed, 27 Dec: no lines for a moment).
         guard now - since > 0.2, frames > 12 else { return }
-        if fades, !settled {
-            if fadeFrom == nil { fadeFrom = now }
-            let part = Swift.min(1, (now - fadeFrom!) / 0.3)
-            best.show(part)
-            for l in levels where l !== best && l.shows { l.makeWay(part) }
-            guard part == 1 else { return }
-            settled = true
-            if first !== best { return }   // a better one came meanwhile: its turn
-        }
         for l in levels where l !== best { l.show(0) }
         let gone = levels.filter { l in
             l !== best && (l.stale || abs(l.step - low) > 2 || levels.contains { $0 !== l && $0.step == l.step && !$0.stale && $0.box.contains(view) && !l.box.contains(view) })
