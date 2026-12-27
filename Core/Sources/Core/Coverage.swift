@@ -103,7 +103,7 @@ public enum Coverage {
         return ways.indices.map(root)
     }
 
-    /// Streets walked per city and neighbourhood, and the start of the trip that first made each street walked.
+    /// Streets walked per city and every part of it, and the start of the trip that first made each street walked.
     /// A street belongs to the areas holding the middle of its longest way; `covered` is keyed by the street's lowest way id.
     public static func progress(ways all: [Way], hits: [(hit: SegmentHit, tripStart: Date)], areas: [Area], bike: Bool)
         -> (areas: [AreaProgress], covered: [String: Date]) {
@@ -132,7 +132,7 @@ public enum Coverage {
             let longest = idx.max { lens[$0] < lens[$1] }!
             guard let mid = ways[longest].slice(fromM: lens[longest] / 2, toM: lens[longest] / 2).first else { continue }
             let place = Areas.locate(lat: mid.lat, lon: mid.lon, in: areas)
-            for a in Set([place.city?.id, place.neighbourhood?.id].compactMap { $0 }) {
+            for a in [place.city].compactMap({ $0?.id }) + place.parts.map(\.id) {
                 totals[a, default: (0, 0)].total += 1
                 if done != nil { totals[a, default: (0, 0)].covered += 1 }
             }

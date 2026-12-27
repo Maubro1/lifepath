@@ -66,7 +66,7 @@ final class AreasTests: XCTestCase {
         ]}
         """
         let r = try OSM.parseAreas(Data(index.utf8))
-        XCTAssertEqual(Set(r.missing), [10, 11])
+        XCTAssertEqual(Set(r.missing.keys), [10, 11])
         XCTAssertEqual(r.areas.map(\.id), [-7])
         XCTAssertEqual(r.areas.first?.level, 12)
         XCTAssertEqual(r.areas.first?.name, "Uithof")
@@ -88,13 +88,57 @@ final class AreasTests: XCTestCase {
         XCTAssertTrue(OSM.areaIndexQuery(minLat: 52, minLon: 5, maxLat: 52.1, maxLon: 5.1).contains("(52.0,5.0,52.1,5.1)"))
     }
 
-    /// One rule worldwide: the municipality, or the smallest border above it where there is none.
-    func testCityWithoutAMunicipality() throws {
-        func doc(_ levels: [Int]) -> Data {
-            Data("{\"elements\":[\(levels.map { "{\"type\":\"relation\",\"id\":\($0),\"tags\":{\"boundary\":\"administrative\",\"admin_level\":\"\($0)\",\"name\":\"a\"},\"members\":[{\"type\":\"way\",\"role\":\"outer\",\"geometry\":[{\"lat\":0,\"lon\":0},{\"lat\":0,\"lon\":2},{\"lat\":2,\"lon\":2},{\"lat\":0,\"lon\":0}]}]}" }.joined(separator: ","))]}".utf8)
+    /// The city is the finest border that holds its point and has its name, at whatever level its country draws it.
+    func testCityByItsPoint() throws {
+        typealias Border = (id: Int64, level: Int, name: String, size: Double)
+        func levels(_ borders: [Border], _ points: [(kind: String, name: String, at: Double)]) throws -> [Int64: Int] {
+            let b = borders.map { "{\"type\":\"relation\",\"id\":\($0.id),\"bounds\":{\"minlat\":0,\"minlon\":0,\"maxlat\":\($0.size),\"maxlon\":\($0.size)},\"tags\":{\"boundary\":\"administrative\",\"admin_level\":\"\($0.level)\",\"name\":\"\($0.name)\"}}" }
+            let p = points.map { "{\"type\":\"node\",\"id\":1,\"lat\":\($0.at),\"lon\":\($0.at),\"tags\":{\"place\":\"\($0.kind)\",\"name\":\"\($0.name)\"}}" }
+            return try OSM.parseAreas(Data("{\"elements\":[\((b + p).joined(separator: ","))]}".utf8)).missing.mapValues(\.level)
         }
-        XCTAssertEqual(try OSM.parseAreas(doc([4, 6, 7, 10])).areas.map { [Int($0.id), $0.level] }, [[7, 8], [10, 10]])
-        XCTAssertEqual(try OSM.parseAreas(doc([7, 8])).areas.map { Int($0.id) }, [8])
-        XCTAssertFalse(try OSM.parseAreas(doc([9, 10])).city)
+        // A province with the city's name is not the city.
+        XCTAssertEqual(try levels([(4, 4, "Utrecht", 9), (8, 8, "Utrecht", 5), (10, 10, "Utrecht", 3)], [("city", "Utrecht", 1)]), [8: 8, 10: 10])
+        XCTAssertEqual(try levels([(4, 4, "England", 90), (5, 5, "Greater London", 9), (8, 8, "City of Westminster", 2)], [("city", "London", 1)]), [5: 7, 8: 8])
+        // In the City of London, which does not hold London's point.
+        XCTAssertEqual(try levels([(5, 5, "Greater London", 9), (6, 6, "City of London", 1)], [("city", "London", 2)]), [5: 7, 6: 8])
+        XCTAssertEqual(try levels([(4, 4, "陕西省", 90), (5, 5, "西安市", 9), (6, 6, "莲湖区", 3), (8, 8, "北院门街道", 1)], [("city", "西安", 1)]), [5: 7, 6: 8, 8: 8])
+        XCTAssertEqual(try levels([(4, 4, "Île-de-France", 90), (8, 8, "Sao Paulo", 5)], [("city", "São Paulo", 1)]), [8: 8])
+        XCTAssertEqual(try levels([(2, 2, "Singapore", 9), (6, 6, "Downtown Core", 1)], [("city", "Singapore", 1)]), [2: 7, 6: 8])
+        // A county is not the town in its name, and a village has its municipality.
+        XCTAssertEqual(try levels([(4, 4, "New York", 90), (6, 6, "Essex County", 9), (8, 8, "Keene", 2)], [("town", "Essex", 1)]), [8: 8])
+    }
+
+    /// Westerkwartier, beside Groningen: the tile does not hold the city's own border, only the province with its name.
+    func testCityBesideTheTile() throws {
+        func border(_ id: Int, _ level: Int, _ name: String, _ from: Double, _ to: Double) -> String {
+            "{\"type\":\"relation\",\"id\":\(id),\"bounds\":{\"minlat\":\(from),\"minlon\":\(from),\"maxlat\":\(to),\"maxlon\":\(to)},\"tags\":{\"boundary\":\"administrative\",\"admin_level\":\"\(level)\",\"name\":\"\(name)\"}}"
+        }
+        func doc(_ e: String...) -> Data { Data("{\"elements\":[\(e.joined(separator: ","))]}".utf8) }
+        let point = "{\"type\":\"node\",\"id\":1,\"lat\":1,\"lon\":1,\"tags\":{\"place\":\"city\",\"name\":\"Groningen\"}}"
+        let tile = doc(border(4, 4, "Groningen", 0, 9), border(8, 8, "Westerkwartier", 3, 4), point)
+        let first = try OSM.parseAreas(tile)
+        XCTAssertEqual(first.doubts.map(\.lat), [1])
+        let r = try OSM.parseAreas(tile, around: doc(border(4, 4, "Groningen", 0, 9), border(9, 8, "Groningen", 0, 2)))
+        XCTAssertEqual(r.missing.mapValues(\.level), [8: 8])
+        XCTAssertTrue(r.doubts.isEmpty)
+    }
+
+    func testDistricts() {
+        func box(_ id: Int64, _ level: Int, _ a: Double, _ b: Double, _ c: Double, _ d: Double) -> Area {
+            Area(id: id, level: level, name: "\(id)", rings: [[(a, b), (a, d), (c, d), (c, b), (a, b)]], holes: [])
+        }
+        // A municipality with a town and a village; the town has two districts, one with a neighbourhood.
+        let dutch = [box(1, 8, 0, 0, 10, 10), box(2, 10, 0, 0, 10, 7), box(3, 10, 0, 7, 10, 10), box(4, 12, 0, 0, 5, 7), box(5, 12, 5, 0, 10, 7), box(6, 12, 1, 1, 2, 2), box(7, 8, 0, 10, 10, 20)]
+        XCTAssertEqual(Areas.districts(of: dutch[0], in: dutch).map(\.id), [3, 4, 5])
+        XCTAssertEqual(Areas.cities(in: dutch).map(\.id), [1, 7])
+        // Two equal towns stay; London has its boroughs, the one beside it is a city.
+        let london = [box(1, 7, 0, 0, 10, 10), box(2, 7, 0, 0, 10, 5), box(3, 8, 0, 5, 10, 10), box(4, 10, 0, 0, 1, 1), box(5, 8, 0, 10, 10, 20)]
+        XCTAssertEqual(Areas.districts(of: london[0], in: london).map(\.id), [2, 3])
+        XCTAssertEqual(Areas.cities(in: london).map(\.id), [1, 5])
+        XCTAssertEqual(Areas.locate(lat: 0.5, lon: 0.5, in: london).parts.map(\.id), [4, 2])
+        XCTAssertEqual(Areas.locate(lat: 0.5, lon: 0.5, in: london).city?.id, 1)
+        // A horseshoe: its middle lies in it.
+        let u = Area(id: 9, level: 9, name: "u", rings: [[(0, 0), (0, 9), (9, 9), (9, 6), (3, 6), (3, 3), (9, 3), (9, 0), (0, 0)]], holes: [])
+        XCTAssertTrue(u.contains(lat: u.middle.lat, lon: u.middle.lon))
     }
 }

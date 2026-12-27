@@ -83,9 +83,15 @@ public enum OSM {
     private struct Doc: Decodable {
         struct El: Decodable {
             struct P: Decodable { var lat: Double; var lon: Double }
+            struct Box: Decodable {
+                var minlat, minlon, maxlat, maxlon: Double
+                func holds(_ lat: Double, _ lon: Double) -> Bool { lat >= minlat && lat <= maxlat && lon >= minlon && lon <= maxlon }
+                func holds(_ b: Box) -> Bool { holds(b.minlat, b.minlon) && holds(b.maxlat, b.maxlon) }
+            }
             struct M: Decodable { var type: String; var ref: Int64?; var role: String?; var geometry: [P]?; var lat: Double?; var lon: Double? }
             var type: String; var id: Int64; var lat: Double?; var lon: Double?; var nodes: [Int64]?; var geometry: [P]?; var tags: [String: String]?
             var members: [M]?
+            var bounds: Box?
         }
         var elements: [El]
     }
@@ -146,39 +152,92 @@ public enum OSM {
         return "[out:json][timeout:60];(rel[\"boundary\"=\"administrative\"][\"admin_level\"~\"^(8|9|10|11)$\"]\(b);rel[\"boundary\"=\"place\"][\"place\"~\"^(suburb|quarter|neighbourhood)$\"]\(b););out tags;way[\"place\"~\"^(suburb|quarter|neighbourhood)$\"]\(b);out tags geom;"
     }
 
-    /// The borders around a tile's middle, for a tile no city border crosses: deep inside a city, or where the map draws cities at level
-    /// 4 to 7 instead of 8 (Berlin, New York, Tokyo, Sydney).
-    public static func cityIndexQuery(minLat: Double, minLon: Double, maxLat: Double, maxLon: Double) -> String {
-        "[out:json][timeout:60];is_in(\((minLat + maxLat) / 2),\((minLon + maxLon) / 2))->.a;rel(pivot.a)[\"boundary\"=\"administrative\"][\"admin_level\"~\"^[4-8]$\"];out tags;"
+    /// What the app asks for a tile: `areaIndexQuery`; what holds the tile's middle, as no border crosses a tile deep inside a city, at every
+    /// level a country may draw its cities; and the cities and towns around, which tell which of those borders is one (`cityBorders`).
+    public static func areaQuery(minLat: Double, minLon: Double, maxLat: Double, maxLon: Double) -> String {
+        let middle = "\((minLat + maxLat) / 2),\((minLon + maxLon) / 2)"
+        return areaIndexQuery(minLat: minLat, minLon: minLon, maxLat: maxLat, maxLon: maxLon)
+            + "is_in(\(middle))->.a;(rel(pivot.a)[\"boundary\"=\"administrative\"][\"admin_level\"~\"^[2-8]$\"];"
+            + "rel[\"boundary\"=\"administrative\"][\"admin_level\"~\"^[4-8]$\"](\(minLat),\(minLon),\(maxLat),\(maxLon)););out tags bb;"
+            + "(node[\"place\"=\"city\"](around:70000,\(middle));node[\"place\"=\"town\"](around:25000,\(middle)););out;"
+    }
+
+    /// What holds each of these points: for the cities whose own border may lie outside the tile (`parseAreas`, `doubts`).
+    public static func pointsQuery(_ points: [(lat: Double, lon: Double)]) -> String {
+        "[out:json][timeout:60];" + points.map {
+            "is_in(\($0.lat),\($0.lon))->.a;rel(pivot.a)[\"boundary\"=\"administrative\"][\"admin_level\"~\"^[4-8]$\"];out tags bb;"
+        }.joined()
+    }
+
+    /// The borders that are a city, wherever a country draws them: every city and town is also a point with a name, and its border is the finest
+    /// that holds the point and has its name; for a city also one with its name in it (Greater London, City of Edinburgh). No list of cities or
+    /// countries (owner, 27 Dec 2026): tried on 100 cities, only Jakarta came out as its central district.
+    private static func cityBorders(_ borders: [Doc.El], _ points: [Doc.El], _ admin: (Doc.El) -> Int) -> [Int64: (level: Int, lat: Double, lon: Double)] {
+        func names(_ e: Doc.El) -> [String] {
+            ["name", "name:en"].compactMap { e.tags?[$0] }.map { n in
+                n.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+            }.filter { !$0.isEmpty }
+        }
+        let named = borders.filter { (2...8).contains(admin($0)) && $0.bounds != nil }.map { (id: $0.id, level: admin($0), box: $0.bounds!, names: names($0)) }
+        var out: [Int64: (level: Int, lat: Double, lon: Double)] = [:]
+        for p in points {
+            guard let lat = p.lat, let lon = p.lon else { continue }
+            let mine = names(p), holding = named.filter { $0.box.holds(lat, lon) }
+            let same = holding.filter { !Set($0.names).isDisjoint(with: mine) }
+            let found = !same.isEmpty || p.tags?["place"] != "city" ? same : holding.filter { b in
+                b.level > 3 && b.names.contains { b in mine.contains { n in
+                    " \(b) ".contains(" \(n) ") || n.count > 1 && !n.contains { $0.isASCII && $0.isLetter } && b.contains(n)   // no spaces between Chinese words
+                } }
+            }
+            if let b = found.max(by: { ($0.level, $0.id) < ($1.level, $1.id) }) { out[b.id] = (b.level, lat, lon) }
+        }
+        return out
     }
 
     public static func areaGeometryQuery(ids: [Int64]) -> String {
         "[out:json][timeout:90];rel(id:\(ids.map(String.init).joined(separator: ",")));out geom;"   // not "out tags geom": that leaves the members, and so every shape, out
     }
 
-    /// Areas with a shape, and the relation ids whose shape still has to be fetched. The city is level 8, the same rule everywhere: the
-    /// municipality, or the smallest border above it where the answer holds none (`cityIndexQuery`), which becomes level 8. `city`: there is one.
-    public static func parseAreas(_ data: Data) throws -> (areas: [Area], missing: [Int64], city: Bool) {
-        var areas: [Area] = [], missing: [Int64] = []
+    /// Areas with a shape, and the relations whose shape still has to be fetched, with their level (`Area`) and name: hand them on as `known`
+    /// with the shapes, as only the first answer tells which are cities. `doubts`: points of cities found above level 8, which may have a finer
+    /// border outside this tile. Seen from the village beside it, the province of Groningen is the finest that holds Groningen: ask `pointsQuery`
+    /// and parse again with its answer as `around`.
+    public static func parseAreas(_ data: Data, known: [Int64: AreaLabel]? = nil, around: Data? = nil) throws
+        -> (areas: [Area], missing: [Int64: AreaLabel], doubts: [(lat: Double, lon: Double)]) {
+        var areas: [Area] = [], missing: [Int64: AreaLabel] = [:]
         let elements = try JSONDecoder().decode(Doc.self, from: data).elements
-        func admin(_ e: Doc.El) -> Int? { e.tags?["boundary"] == "administrative" ? Int(e.tags?["admin_level"] ?? "") ?? 0 : nil }
-        let city = elements.compactMap { e in e.type == "relation" ? admin(e) : nil }.filter { (4...8).contains($0) }.max()
+        func admin(_ e: Doc.El) -> Int { e.tags?["boundary"] == "administrative" ? Int(e.tags?["admin_level"] ?? "") ?? 0 : 12 }
+        // Boxes come with the second mention of a border.
+        var boxed: [Int64: Doc.El] = [:]
+        for e in try elements + (around.map { try JSONDecoder().decode(Doc.self, from: $0).elements } ?? []) where e.type == "relation" && (boxed[e.id] == nil || e.bounds != nil) { boxed[e.id] = e }
+        let borders = Array(boxed.values), cities = cityBorders(borders, elements.filter { $0.type == "node" && $0.tags?["place"] != nil }, admin)
+        let whole = borders.filter { cities[$0.id] != nil && admin($0) < 8 }
+        // Where no border has a city's or town's name: the finest one, so every village has its municipality.
+        let finest = elements.filter { $0.type == "relation" }.map(admin).filter((4...8).contains).max()
+        func level(_ e: Doc.El) -> Int? {
+            let own = admin(e)
+            guard own <= 8 else { return own }
+            if cities[e.id] != nil { return own == 8 ? 8 : 7 }
+            guard own > 3 else { return nil }
+            return own == finest || whole.contains { w in admin(w) < own && boxed[e.id]?.bounds.map { w.bounds?.holds($0) ?? false } ?? false } ? 8 : nil
+        }
         for e in elements {
-            guard let t = e.tags, let name = t["name"] else { continue }
-            let own = admin(e) ?? 12, level = own == city ? 8 : own
+            guard let t = e.tags, var name = t["name"] else { continue }
+            // A name in another script only where the map has no English one.
+            if let english = t["name:en"], !name.unicodeScalars.contains(where: { $0.properties.isAlphabetic && $0.value < 0x250 }) { name = english }
             if e.type == "relation" {
-                guard (8...12).contains(level) else { continue }
-                guard let members = e.members else { missing.append(e.id); continue }
+                guard let label = known.map({ $0[e.id] }) ?? level(e).map({ AreaLabel(level: $0, name: name) }) else { continue }
+                guard let members = e.members else { missing[e.id] = label; continue }
                 let r = Areas.assemble(members.compactMap { m in
                     m.type == "way" ? m.geometry.map { (m.role ?? "outer", $0.map { ($0.lat, $0.lon) }) } : nil
                 })
-                if !r.outer.isEmpty { areas.append(Area(id: e.id, level: level, name: name, rings: r.outer, holes: r.inner)) }
+                if !r.outer.isEmpty { areas.append(Area(id: e.id, level: label.level, name: label.name, rings: r.outer, holes: r.inner)) }
             } else if e.type == "way", t["place"] != nil, let g = e.geometry, g.count >= 4,
                       g.first!.lat == g.last!.lat, g.first!.lon == g.last!.lon {
                 areas.append(Area(id: -e.id, level: 12, name: name, rings: [g.map { ($0.lat, $0.lon) }], holes: []))
             }
         }
-        return (areas, missing, city != nil)
+        return (areas, missing, cities.values.filter { (4..<8).contains($0.level) }.map { ($0.lat, $0.lon) })
     }
 
     /// Public-transport routes (train, metro, tram, bus, ferry) passing within 400 m of both ends of one ride, with their shapes: a

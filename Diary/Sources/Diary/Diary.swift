@@ -146,6 +146,10 @@ public final class Diary: Sendable {
             // City borders arrived without shapes until now, so nothing was stored for the tiles ticked off: ask for them again.
             try db.execute(sql: "DELETE FROM areaTile")
         }
+        migrator.registerMigration("v16") { db in
+            // Cities have their districts, and a border at every level a country draws them: ask again. Stored shapes stay until then.
+            try db.execute(sql: "DELETE FROM areaTile")
+        }
         return migrator
     }
 
@@ -770,12 +774,12 @@ public final class Diary: Sendable {
         }
     }
 
-    /// Which of these relation ids already have a stored shape.
-    public func storedAreaIds(_ ids: [Int64]) throws -> Set<Int64> {
-        guard !ids.isEmpty else { return [] }
+    /// The level and name of those of these areas that already have a stored shape.
+    public func storedAreas(_ ids: [Int64]) throws -> [Int64: AreaLabel] {
+        guard !ids.isEmpty else { return [:] }
         return try pool.read { db in
-            Set(try Int64.fetchAll(db, sql: "SELECT id FROM area WHERE id IN (\(ids.map { _ in "?" }.joined(separator: ",")))",
-                                   arguments: StatementArguments(ids)))
+            Dictionary(uniqueKeysWithValues: try Row.fetchAll(db, sql: "SELECT id, level, name FROM area WHERE id IN (\(ids.map { _ in "?" }.joined(separator: ",")))",
+                                                              arguments: StatementArguments(ids)).map { ($0["id"], AreaLabel(level: $0["level"], name: $0["name"])) })
         }
     }
 

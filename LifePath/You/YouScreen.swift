@@ -7,11 +7,12 @@ struct YouScreen: View {
     @State private var data: YouData?
     @State private var onScreen = false
     @State private var showLittle = DemoData.argument("-little") != nil   // open in a screenshot
+    @State private var opened: Set<Int64> = DemoData.argument("-districts") != nil ? [1] : []   // cities showing their districts
     @State private var path = NavigationPath()
     @AppStorage("countCycling") private var countCycling = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var scheme
-
+    @Environment(\.accessibilityReduceMotion) private var still
 
     private var visible: Bool { onScreen && scenePhase == .active }
 
@@ -104,10 +105,10 @@ struct YouScreen: View {
             }
             // Just passed through: folded away, unless there is nothing else yet.
             let little = d.cities.filter { $0.share < 0.015 }, all = little.count == d.cities.count
-            ForEach(all ? d.cities : d.cities.filter { $0.share >= 0.015 }, id: \.name) { city($0) }
+            ForEach(all ? d.cities : d.cities.filter { $0.share >= 0.015 }) { city($0) }
             if !all, !little.isEmpty {
                 DisclosureGroup(isExpanded: $showLittle) {
-                    VStack(spacing: 10) { ForEach(little, id: \.name) { city($0) } }.padding(.top, 10)
+                    VStack(spacing: 10) { ForEach(little) { city($0) } }.padding(.top, 10)
                 } label: {
                     HStack {
                         Text("\(little.count) more \(little.count == 1 ? "place" : "places")").foregroundStyle(Color.ink)
@@ -123,18 +124,61 @@ struct YouScreen: View {
         }
     }
 
-    private func city(_ c: (name: String, share: Double)) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(c.name).foregroundStyle(Color.ink)
-                Spacer()
-                Text(c.share.formatted(.percent.precision(.fractionLength(0)))).font(.display(17, relativeTo: .headline))
-                    .foregroundStyle(Color.satsuma)
+    /// A city's name, percentage and bar; a tap opens its districts below it.
+    private func city(_ c: YouData.City) -> some View {
+        let open = opened.contains(c.id), some = !c.districts.isEmpty
+        return VStack(spacing: 0) {
+            Button {
+                withAnimation(still ? nil : .snappy) { opened.formSymmetricDifference([c.id]) }
+            } label: {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(c.name).foregroundStyle(Color.ink).multilineTextAlignment(.leading)
+                            if some {
+                                Text("\(c.districts.count) \(c.districts.count == 1 ? "district" : "districts")").font(.footnote).foregroundStyle(Color.muted)
+                            }
+                        }
+                        Spacer()
+                        Text(c.share.formatted(.percent.precision(.fractionLength(0)))).font(.display(17, relativeTo: .headline))
+                            .foregroundStyle(Color.satsuma)
+                        if some {
+                            Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.muted)
+                                .rotationEffect(.degrees(open ? 180 : 0))
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    bar(c.share)
+                }
+                .padding(12)
+                .contentShape(.rect)
             }
-            bar(c.share)
+            .buttonStyle(.plain)
+            .allowsHitTesting(some)
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(some ? open ? "Open" : "Closed" : "")
+            .accessibilityHint(some ? "Shows its districts" : "")
+            if open, some {
+                VStack(spacing: 0) {
+                    ForEach(c.districts) { district($0) }
+                }
+                .padding(.horizontal, 12).padding(.bottom, 8)
+                .transition(.opacity)
+            }
         }
-        .padding(12)
         .background(Color.card, in: .rect(cornerRadius: 22, style: .continuous))
+        .clipShape(.rect(cornerRadius: 22, style: .continuous))
+    }
+
+    private func district(_ d: YouData.City) -> some View {
+        HStack(spacing: 12) {
+            Text(d.name).font(.subheadline).foregroundStyle(d.covered > 0 ? Color.ink : Color.muted)
+            Spacer(minLength: 0)
+            bar(d.share).clipShape(.capsule).frame(width: 84)
+            Text(d.share.formatted(.percent.precision(.fractionLength(0)))).font(.subheadline.monospacedDigit()).foregroundStyle(Color.muted)
+                .frame(minWidth: 40, alignment: .trailing)
+        }
+        .frame(minHeight: 36)
         .accessibilityElement(children: .combine)
     }
 
@@ -241,23 +285,29 @@ private struct DayRow: View {
 /// What the You tab shows, read off the main actor in one go.
 struct YouData: Sendable {
     struct Day: Sendable { var key: String; var distance: Double; var moving: TimeInterval; var steps: Int?; var new: Int }
+    struct City: Sendable, Identifiable { var id: Int64; var name: String; var share: Double; var covered: Int; var districts: [City] }
     var life: LifeStats
     var streets: Int
     var neighbourhoods: Int
     var newThisWeek: Int
-    var cities: [(name: String, share: Double)]
+    var cities: [City]
     var weeks: [Double]                 // metres walked per week, 52, oldest first
     var months: [(title: String, days: [Day])]
 
     static func read(_ diary: Diary, bike: Bool, now: Date, calendar cal: Calendar) throws -> YouData {
-        let progress = try diary.areaProgress(bike: bike), names = try diary.areaNames()
-        let cities = progress.filter { names[$0.areaId]?.level == 8 && $0.total > 0 }
-            .map { (name: names[$0.areaId]!.name, share: Double($0.covered) / Double($0.total), covered: $0.covered) }
-            .sorted { ($0.share, $0.covered) > ($1.share, $1.covered) }.map { (name: $0.name, share: $0.share) }
+        let progress = Dictionary(uniqueKeysWithValues: try diary.areaProgress(bike: bike).filter { $0.total > 0 }.map { ($0.areaId, $0) })
+        let areas = try diary.areas(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180).filter { progress[$0.id] != nil }
+        func listed(_ areas: [Area], _ districts: (Area) -> [City]) -> [City] {
+            areas.map { a in
+                let p = progress[a.id]!
+                return City(id: a.id, name: a.name, share: Double(p.covered) / Double(p.total), covered: p.covered, districts: districts(a))
+            }.sorted { ($0.share, $0.covered, $1.name) > ($1.share, $1.covered, $0.name) }
+        }
+        let tops = Areas.cities(in: areas)
+        let cities = listed(tops) { listed(Areas.districts(of: $0, in: areas)) { _ in [] } }
         // Neighbourhoods walked in; an area holding finer ones is left out, as in the place card.
-        let walkedIn = Set(progress.filter { $0.covered > 0 }.map(\.areaId))
-        let fine = try diary.areas(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180).filter { $0.level > 8 && walkedIn.contains($0.id) }
-        let explored = fine.filter { a in !fine.contains { $0.id != a.id && a.contains(lat: $0.rings[0][0].lat, lon: $0.rings[0][0].lon) } }.count
+        let top = Set(tops.map(\.id)), fine = areas.filter { !top.contains($0.id) && progress[$0.id]!.covered > 0 }
+        let explored = fine.filter { a in !fine.contains { $0.id != a.id && a.contains(lat: $0.middle.lat, lon: $0.middle.lon) } }.count
         let weekStart = cal.dateInterval(of: .weekOfYear, for: now)?.start ?? now
         let days = try diary.days()
         var weeks = [Double](repeating: 0, count: 52)

@@ -238,8 +238,13 @@ actor NameSource {
                 let p = MKMapPoint(CLLocationCoordinate2D(latitude: (n.minLat + n.maxLat) / 2, longitude: (n.minLon + n.maxLon) / 2))
                 return (n, p.x, p.y, (n.maxLon - n.minLon) * 111_320 * cos(n.minLat * .pi / 180) / metres)
             }
+            let whole = sized.filter { $0.n.level == 7 }.map(\.n)
+            func city(_ z: (n: AreaName, x: Double, y: Double, across: Double)) -> Bool {   // a borough of London is a part of London
+                let lat = (z.n.minLat + z.n.maxLat) / 2, lon = (z.n.minLon + z.n.maxLon) / 2
+                return z.n.level <= 8 && !whole.contains { $0.id != z.n.id && $0.maxLon - $0.minLon > z.n.maxLon - z.n.minLon && $0.minLat <= lat && $0.maxLat >= lat && $0.minLon <= lon && $0.maxLon >= lon }
+            }
             // Those that fill a fair part of the screen; a city only from where the street names stop, neighbourhoods only in All (owner, 27 Dec).
-            for z in sized.filter({ $0.n.level == 8 ? metres > NameSource.streetsUpTo : labels == .all && $0.across < v.width * 2 }).sorted(by: { ($0.across, $0.n.id) > ($1.across, $1.n.id) }) {
+            for z in sized.filter({ city($0) ? metres > NameSource.streetsUpTo : labels == .all && $0.across < v.width * 2 }).sorted(by: { ($0.across, $0.n.id) > ($1.across, $1.n.id) }) {
                 let p = v.screen(z.x, z.y), size = NameLook.size(z.n.name, .area)
                 guard near(p), size.width < z.across * 1.2 else { continue }
                 add(MapName(id: "a\(z.n.id)", text: z.n.name, kind: .area, x: z.x, y: z.y, angle: 0, left: false), size, gap: 10,

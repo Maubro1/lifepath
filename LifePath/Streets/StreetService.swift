@@ -458,8 +458,8 @@ enum StreetService {
     }
 
     private static func saveAreas(_ areas: [Area], _ tile: Tile, _ diary: Diary) throws {
-        let stored = try diary.storedAreaIds(areas.map(\.id))
-        try diary.saveAreas(areas.filter { !stored.contains($0.id) }, tile: tile)
+        let stored = try diary.storedAreas(areas.map(\.id))
+        try diary.saveAreas(areas.filter { stored[$0.id] != AreaLabel(level: $0.level, name: $0.name) }, tile: tile)
         try diary.setMeta("coverageDirty", "1")   // the percentages per place are counted again with it
     }
 
@@ -484,14 +484,13 @@ enum StreetService {
     /// A tile's borders: the light index first, then the shape of each relation not stored yet, in one request.
     private static func fetchAreas(_ tile: Tile, _ session: URLSession, _ diary: Diary) async throws -> [Area] {
         let b = tile.bounds
-        var index = try OSM.parseAreas(await post(OSM.areaIndexQuery(minLat: b.minLat, minLon: b.minLon, maxLat: b.maxLat, maxLon: b.maxLon), session))
-        if !index.city {
-            index.missing += try OSM.parseAreas(await post(OSM.cityIndexQuery(minLat: b.minLat, minLon: b.minLon, maxLat: b.maxLat, maxLon: b.maxLon), session)).missing
-        }
-        let stored = try diary.storedAreaIds(index.missing)
-        let needed = index.missing.filter { !stored.contains($0) }
+        let answer = try await post(OSM.areaQuery(minLat: b.minLat, minLon: b.minLon, maxLat: b.maxLat, maxLon: b.maxLon), session)
+        var index = try OSM.parseAreas(answer)
+        if !index.doubts.isEmpty { index = try OSM.parseAreas(answer, around: await post(OSM.pointsQuery(index.doubts), session)) }
+        let stored = try diary.storedAreas(Array(index.missing.keys))
+        let needed = index.missing.filter { stored[$0.key] != $0.value }
         guard !needed.isEmpty else { return index.areas }
-        return try index.areas + OSM.parseAreas(await post(OSM.areaGeometryQuery(ids: needed), session)).areas
+        return try index.areas + OSM.parseAreas(await post(OSM.areaGeometryQuery(ids: needed.keys.sorted()), session), known: needed).areas
     }
 
     /// One query, tried on each server in turn from the last one that answered; the phone's own lack of network ends it at once.

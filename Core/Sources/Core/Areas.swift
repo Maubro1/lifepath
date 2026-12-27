@@ -1,6 +1,7 @@
 import Foundation
 
-/// A city (admin level 8) or a neighbourhood (levels 9 to 11, or 12 for place boundaries and place areas) from OSM.
+/// A city or a part of one, from OSM. `level` is LifePath's own (`OSM.parseAreas`): 8 a municipality, 7 a city drawn above that level (London),
+/// both also for one inside another 7, a borough; 9 and up the smaller parts: 12 for place boundaries and place areas.
 public struct Area: Sendable, Equatable {
     public var id: Int64          // relation id; a closed way is stored as -way id
     public var level: Int
@@ -11,6 +12,7 @@ public struct Area: Sendable, Equatable {
     public init(id: Int64, level: Int, name: String, rings: [[(lat: Double, lon: Double)]], holes: [[(lat: Double, lon: Double)]]) {
         self.id = id; self.level = level; self.name = name; self.rings = rings; self.holes = holes
         let all = rings.joined()
+        middle = Self.middle(rings.max { $0.count < $1.count } ?? [])
         bounds = (all.map(\.lat).min() ?? 0, all.map(\.lat).max() ?? 0, all.map(\.lon).min() ?? 0, all.map(\.lon).max() ?? 0)
     }
 
@@ -22,6 +24,17 @@ public struct Area: Sendable, Equatable {
     }
 
     public let bounds: (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double)   // of the outer rings
+
+    public let middle: (lat: Double, lon: Double)   // surely inside, where a corner lies on the border with the next one
+
+    /// Halfway the widest stretch across the ring at half its height.
+    private static func middle(_ r: [(lat: Double, lon: Double)]) -> (lat: Double, lon: Double) {
+        guard let low = r.map(\.lat).min(), let high = r.map(\.lat).max() else { return (0, 0) }
+        let lat = (low + high) / 2
+        let x = zip(r, r.dropFirst()).filter { ($0.lat > lat) != ($1.lat > lat) }.map { $0.lon + ($1.lon - $0.lon) * (lat - $0.lat) / ($1.lat - $0.lat) }.sorted()
+        let spans = stride(from: 0, to: x.count - 1, by: 2).map { (x[$0], x[$0 + 1]) }
+        return spans.max { $0.1 - $0.0 < $1.1 - $1.0 }.map { (lat, ($0.0 + $0.1) / 2) } ?? r[0]
+    }
 
     /// Even-odd test over all rings: inside an outer ring and not inside a hole.
     public func contains(lat: Double, lon: Double) -> Bool {
@@ -47,6 +60,12 @@ public struct Area: Sendable, Equatable {
     }
 }
 
+public struct AreaLabel: Sendable, Equatable {
+    public var level: Int
+    public var name: String
+    public init(level: Int, name: String) { self.level = level; self.name = name }
+}
+
 public enum Areas {
     /// Joins member ways end to end into closed rings, reversing as needed; chains that never close are dropped.
     public static func assemble(_ members: [(role: String, coords: [(lat: Double, lon: Double)])])
@@ -68,16 +87,46 @@ public enum Areas {
         return (rings(members.filter { $0.role != "inner" }.map(\.coords)), rings(members.filter { $0.role == "inner" }.map(\.coords)))
     }
 
-    /// The smallest city (level 8) holding the point, and the smallest finer area holding it inside that city; the city itself when there is none.
-    public static func locate(lat: Double, lon: Double, in areas: [Area]) -> (city: Area?, neighbourhood: Area?) {
+    /// The city holding the point, the parts of it holding the point, smallest first, and the smallest of those; the city itself when there is none.
+    public static func locate(lat: Double, lon: Double, in areas: [Area]) -> (city: Area?, neighbourhood: Area?, parts: [Area]) {
         let holding = areas.filter { $0.contains(lat: lat, lon: lon) }.sorted { $0.size < $1.size }
-        guard let city = holding.first(where: { $0.level == 8 }) else { return (nil, nil) }
-        // shortcut: a neighbourhood counts as inside its city when its bounding box is, upgrade to a polygon test if borders overlap oddly
+        guard let city = holding.last(where: { $0.level == 7 }) ?? holding.first(where: { $0.level == 8 }) else { return (nil, nil, []) }
+        // shortcut: a part counts as inside its city when its bounding box is, upgrade to a polygon test if borders overlap oddly
         let b = city.bounds
-        let n = holding.first { a in
+        let parts = holding.prefix { $0.id != city.id }.filter { a in
             let x = a.bounds
-            return a.level > 8 && x.minLat >= b.minLat && x.maxLat <= b.maxLat && x.minLon >= b.minLon && x.maxLon <= b.maxLon
+            return x.minLat >= b.minLat && x.maxLat <= b.maxLat && x.minLon >= b.minLon && x.maxLon <= b.maxLon
         }
-        return (city, n ?? city)
+        return (city, parts.first ?? city, parts)
+    }
+
+    /// The cities: a borough of London is a part of London.
+    public static func cities(in areas: [Area]) -> [Area] {
+        let all = areas.filter { $0.level <= 8 }.map { (area: $0, size: $0.size) }, whole = all.filter { $0.area.level == 7 }
+        return all.filter { a in !whole.contains { $0.size > a.size && $0.area.contains(lat: a.area.middle.lat, lon: a.area.middle.lon) } }.map(\.area)
+    }
+
+    /// Everything drawn inside a city.
+    public static func parts(of city: Area, in areas: [Area]) -> [Area] {
+        let size = city.size
+        return areas.filter { $0.id != city.id && city.contains(lat: $0.middle.lat, lon: $0.middle.lon) && $0.size < size }
+    }
+
+    /// The districts of a city: its largest parts that lie in no other part. Countries number them differently, so only where they lie counts.
+    /// A part that fills more than half the city is the town itself (Utrecht in Utrecht, beside three villages): the parts inside it instead.
+    /// So is one that a single part fills: New York County is Manhattan.
+    public static func districts(of city: Area, in areas: [Area]) -> [Area] {
+        var left = parts(of: city, in: areas).map { (area: $0, size: $0.size) }
+        func inside(_ a: (area: Area, size: Double), _ b: (area: Area, size: Double)) -> Bool {
+            (b.size, a.area.id) > (a.size, b.area.id) && b.area.contains(lat: a.area.middle.lat, lon: a.area.middle.lon)
+        }
+        while true {
+            let top = left.filter { a in !left.contains { inside(a, $0) } }
+            guard let town = top.first(where: { t in
+                let within = left.filter { inside($0, t) }
+                return within.count > 1 && t.size > city.size / 2 || within.contains { $0.size > 0.85 * t.size }
+            }) else { return top.map(\.area) }
+            left.removeAll { $0.area.id == town.area.id }
+        }
     }
 }
