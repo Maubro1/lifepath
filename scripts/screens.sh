@@ -27,7 +27,7 @@ xcrun simctl location "$UDID" set 52.08899,5.16457 || true
 xcrun simctl ui "$UDID" appearance dark
 for look in dark light; do
   xcrun simctl ui "$UDID" appearance $look
-  xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen streets -appearance $look -satellite $([ $look = dark ] && echo YES || echo NO) -mapLabels None -span 600 -film 40
+  xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen streets -appearance $look -satellite $([ $look = dark ] && echo YES || echo NO) -mapLabels Some -span 600 -film 40
   sleep 35
   xcrun simctl io "$UDID" screenshot "screens/still-$look.png"
   xcrun simctl io "$UDID" recordVideo --codec h264 --force "screens/film-$look.mov" & P=$!
