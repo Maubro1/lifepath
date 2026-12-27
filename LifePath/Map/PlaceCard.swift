@@ -39,6 +39,7 @@ struct PlaceCard: View {
             }
             .scrollContentBackground(.hidden)
             .background(Color.page)
+            .closeToTitle()
             .navigationTitle(city?.area.name ?? "")
             .navigationBarTitleDisplayMode(.inline)
         }

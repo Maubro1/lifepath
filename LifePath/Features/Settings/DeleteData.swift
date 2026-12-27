@@ -59,6 +59,7 @@ struct DeletePeriodSheet: View {
                 }
             }
             .scrollContentBackground(.hidden)
+            .closeToTitle()
             .background(Color.page)
             .navigationTitle("Delete days")
             .navigationBarTitleDisplayMode(.inline)

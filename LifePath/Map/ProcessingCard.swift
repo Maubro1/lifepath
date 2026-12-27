@@ -75,6 +75,7 @@ import SwiftUI
 /// One line with a bar; tap it for every step.
 struct ProcessingCard: View {
     @State private var open = DemoData.argument("-progress") == "1"
+    @State private var steps: CGFloat = 340   // how tall the list of steps is
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let work = Processing.shared
 
@@ -121,9 +122,10 @@ struct ProcessingCard: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { steps = $0 }
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: 340)
+                .frame(height: min(steps, 340))   // a scroll view by itself takes all it may, also when the steps are few
             }
         }
     }

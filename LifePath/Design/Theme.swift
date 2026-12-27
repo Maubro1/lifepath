@@ -65,10 +65,13 @@ struct PaperList<Content: View>: View {
         List { Group { content }.listRowBackground(Color.card) }
             .scrollContentBackground(.hidden)
             .background(Color.page)
+            .closeToTitle()
     }
 }
 
 extension View {
+    /// A window's first card close under its title.
+    func closeToTitle() -> some View { contentMargins(.top, 8, for: .scrollContent) }
     /// A control that is a shape of its own (a switch of two or three, a filled button) stands on the page, not in a card.
     func withoutCard() -> some View { listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden) }
     /// The line under a row starts at its left edge, also when the row begins with a picture.

@@ -115,6 +115,7 @@ struct ExportSheet: View {
                 }
             }
             .scrollContentBackground(.hidden)
+            .closeToTitle()
             .background(Color.page)
             .task {
                 let first = Recorder.shared.readDiary.flatMap { try? $0.firstPointTime() } ?? Date()

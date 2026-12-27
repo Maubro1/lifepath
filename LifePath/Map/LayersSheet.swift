@@ -55,6 +55,7 @@ struct LayersSheet: View {
                 .listRowBackground(Color.card)   // paper cards, as everywhere in LifePath
             }
             .scrollContentBackground(.hidden)
+            .closeToTitle()
             .background(Color.page)
             .navigationTitle("Layers")
             .navigationBarTitleDisplayMode(.inline)

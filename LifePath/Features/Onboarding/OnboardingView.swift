@@ -12,7 +12,7 @@ struct OnboardingView: View {
         let o = offerRestore == true ? 1 : 0
         TabView(selection: $page) {
             step("point.topleft.down.to.point.bottomright.curvepath", "What LifePath does",
-                 "LifePath keeps a private diary of where you go. Everything stays on this iPhone; nothing is sent anywhere.", nil).tag(0)
+                 "LifePath keeps a private diary of where you go. Your diary stays on this iPhone.", nil).tag(0)
             if offerRestore == true {
                 screen("archivebox.fill", "Used LifePath before?",
                        "Restore your diary from a backup file in Files or iCloud Drive. You can also do this later in Settings.") {
@@ -26,8 +26,8 @@ struct OnboardingView: View {
             step("hand.raised.fill", "Keep it running",
                  "Please don't swipe LifePath away in the app switcher. That stops it recording.", nil).tag(3 + o)
             step("figure.walk.motion", "Motion and notifications",
-                 "Motion & Fitness lets LifePath notice when you set off and save battery while you're still. Notifications remind you weekly to refresh the app's signing and tell you when recording has stopped. Both are optional.",
-                 ("Allow Motion and Notifications", {
+                 "Motion saves battery while you're still. Notifications tell you when recording has stopped or LifePath needs a refresh. Both are optional.",
+                 ("Allow both", {
                      CMMotionActivityManager().queryActivityStarting(from: .now.addingTimeInterval(-60), to: .now, to: .main) { _, _ in }
                      UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
                  })).tag(4 + o)
