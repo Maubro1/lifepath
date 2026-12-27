@@ -96,6 +96,7 @@ struct YouScreen: View {
     @ViewBuilder private func places(_ d: YouData) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             header("Your places")
+            if let b = Processing.shared.borders { gettingBorders(b) }
             if d.newThisWeek > 0 {
                 Text("+\(d.newThisWeek) new \(d.newThisWeek == 1 ? "street" : "streets") this week")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(Color.satsuma)
@@ -129,7 +130,7 @@ struct YouScreen: View {
         let open = opened.contains(c.id), some = !c.districts.isEmpty
         return VStack(spacing: 0) {
             Button {
-                withAnimation(still ? nil : .snappy) { opened.formSymmetricDifference([c.id]) }
+                if some { withAnimation(still ? nil : .snappy) { opened.formSymmetricDifference([c.id]) } } else { onMap(c) }
             } label: {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 10) {
@@ -146,7 +147,7 @@ struct YouScreen: View {
                             Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.muted)
                                 .rotationEffect(.degrees(open ? 180 : 0))
                                 .accessibilityHidden(true)
-                        }
+                        } else { arrow }
                     }
                     bar(c.share)
                 }
@@ -154,10 +155,9 @@ struct YouScreen: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .allowsHitTesting(some)
             .accessibilityElement(children: .combine)
             .accessibilityValue(some ? open ? "Open" : "Closed" : "")
-            .accessibilityHint(some ? "Shows its districts" : "")
+            .accessibilityHint(some ? "Shows its districts" : "Shows it on the map")
             if open, some {
                 VStack(spacing: 0) {
                     ForEach(c.districts) { district($0) }
@@ -170,16 +170,33 @@ struct YouScreen: View {
         .clipShape(.rect(cornerRadius: 22, style: .continuous))
     }
 
+    private func onMap(_ c: YouData.City) { AppNav.shared.showArea = c.id; AppNav.shared.tab = 0 }
+
+    private var arrow: some View { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.muted).accessibilityHidden(true) }
+
+    /// Borders and districts on their way, or a line saying they still have to come.
+    private func gettingBorders(_ b: (text: String, share: Double?)) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(b.text).font(.footnote).foregroundStyle(Color.muted).monospacedDigit()
+            if let share = b.share { ProgressView(value: min(max(share, 0), 1)).tint(Color.satsuma) }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     private func district(_ d: YouData.City) -> some View {
-        HStack(spacing: 12) {
+        Button { onMap(d) } label: { HStack(spacing: 12) {
             Text(d.name).font(.subheadline).foregroundStyle(d.covered > 0 ? Color.ink : Color.muted)
             Spacer(minLength: 0)
             bar(d.share).clipShape(.capsule).frame(width: 84)
             Text(d.share.formatted(.percent.precision(.fractionLength(0)))).font(.subheadline.monospacedDigit()).foregroundStyle(Color.muted)
                 .frame(minWidth: 40, alignment: .trailing)
+            arrow
         }
-        .frame(minHeight: 36)
+        .frame(minHeight: 44)
+        .contentShape(.rect) }
+        .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
+        .accessibilityHint("Shows it on the map")
     }
 
     private func bar(_ share: Double) -> some View {

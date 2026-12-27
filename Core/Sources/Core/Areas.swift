@@ -13,6 +13,10 @@ public struct Area: Sendable, Equatable {
         self.id = id; self.level = level; self.name = name; self.rings = rings; self.holes = holes
         let all = rings.joined()
         middle = Self.middle(rings.max { $0.count < $1.count } ?? [])
+        func shoelace(_ r: [(lat: Double, lon: Double)]) -> Double {
+            abs(zip(r, r.dropFirst()).map { $0.lon * $1.lat - $1.lon * $0.lat }.reduce(0, +)) / 2
+        }
+        size = rings.map(shoelace).reduce(0, +) - holes.map(shoelace).reduce(0, +)
         bounds = (all.map(\.lat).min() ?? 0, all.map(\.lat).max() ?? 0, all.map(\.lon).min() ?? 0, all.map(\.lon).max() ?? 0)
     }
 
@@ -52,12 +56,7 @@ public struct Area: Sendable, Equatable {
     }
 
     /// Size for picking the smallest containing area: shoelace in degrees² (outer minus holes).
-    var size: Double {
-        func shoelace(_ r: [(lat: Double, lon: Double)]) -> Double {
-            abs(zip(r, r.dropFirst()).map { $0.lon * $1.lat - $1.lon * $0.lat }.reduce(0, +)) / 2
-        }
-        return rings.map(shoelace).reduce(0, +) - holes.map(shoelace).reduce(0, +)
-    }
+    let size: Double
 }
 
 public struct AreaLabel: Sendable, Equatable {

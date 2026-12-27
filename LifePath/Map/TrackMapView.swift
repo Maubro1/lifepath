@@ -18,6 +18,12 @@ extension MKMapView {
     static let canHideNames = instancesRespond(to: Selector(("_setShowsLabels:"))) && instancesRespond(to: Selector(("_showsLabels")))
 }
 
+/// Somewhere to fly the map, once each time one is made; `area` is lit there.
+struct MapTarget {
+    let id = UUID(), rect: MKMapRect
+    var area: Area?
+}
+
 struct TrackMapView: UIViewRepresentable {
     let data: MapData?
     let mode: MapMode
@@ -29,7 +35,7 @@ struct TrackMapView: UIViewRepresentable {
     let visible: Bool
     let onRegion: @MainActor (MKCoordinateRegion, Double, Bool) -> Void   // region, view width in points, whether the map stands still
     let onPlace: @MainActor (Int64) -> Void
-    var target: MKMapRect? = nil                 // set to fly the map there once
+    var target: MapTarget? = nil                 // set to fly the map there once
     var onLayers: @MainActor () -> Void = {}
     var bottomInset: CGFloat = 0                 // the floating panel: Apple's logo and Legal link sit just above it
 
@@ -52,10 +58,9 @@ struct TrackMapView: UIViewRepresentable {
     func makeUIView(context: Context) -> MKMapView {
         let map = CreditedMapView()
         map.delegate = context.coordinator
-        // The three layers live as long as the map; only their content changes.
+        // The two pictures live as long as the map; only their content changes.
         let c = context.coordinator
         map.addOverlay(c.heat, level: .aboveRoads)
-        map.addOverlay(c.fog, level: .aboveLabels)
         map.addOverlay(c.lines, level: .aboveLabels)
         c.namer.show = { [weak c, weak map] names, apple in if let c, let map { c.show(names, apple: apple, on: map) } }
         map.showsCompass = false   // the column below owns the compass, so it never overlaps the locate button
@@ -101,9 +106,11 @@ struct TrackMapView: UIViewRepresentable {
         // comparison never matched, and re-setting margins on every update re-laid out the map, which reloaded and redrew the lines.
         if c.inset != bottomInset { c.inset = bottomInset; map.directionalLayoutMargins.bottom = bottomInset + 8; (map as? CreditedMapView)?.panel = bottomInset }
         if map.showsUserLocation != visible { map.showsUserLocation = visible }   // location only while on screen
-        if let target, !(c.flown.map { MKMapRectEqualToRect($0, target) } ?? false) {
-            c.flown = target
-            map.setVisibleMapRect(target, edgePadding: UIEdgeInsets(top: 60, left: 20, bottom: 160, right: 20), animated: true)
+        if let target, c.flown != target.id, map.bounds.width > 0 {
+            c.flown = target.id
+            c.centered = true
+            if let a = target.area { c.spotlight.show(a, on: map) } else { c.spotlight.leave() }
+            map.setVisibleMapRect(target.rect, edgePadding: UIEdgeInsets(top: 60, left: 20, bottom: 160, right: 20), animated: true)
         }
         if c.style?.satellite != satellite || c.style?.names != (satellite && c.appleNames) {
             c.style = (satellite, satellite && c.appleNames)
@@ -121,7 +128,12 @@ struct TrackMapView: UIViewRepresentable {
         c.shownOften = lineOften
         c.shownDark = dark
         c.shownSatellite = satellite
-        c.fogRenderer.set(mode == .fog ? FogContent(data.fog, fills: data.fogFills, dark: dark) : nil, area: data.rect, changed: data.changed)
+        if mode == .fog {
+            let pockets = data.fogFills.reduce(into: Hasher()) { h, f in for r in f.rects { h.combine(r.minLat); h.combine(r.minLon); h.combine(r.maxLat); h.combine(r.maxLon) } }.finalize()
+            c.fogShapes.set(near: FogContent(data.fog, fills: data.fogFills, dark: dark), box: data.rect, far: data.far.map { (FogContent($0.fog, dark: dark) as any ShapeContent, false) },
+                            changed: data.changed || restyled || pockets != c.shownPockets, on: map)
+            c.shownPockets = pockets
+        } else { c.fogShapes.clear() }
         c.heatRenderer.set(mode == .heat ? HeatContent(data.heatLines, places: data.heatPlaces, max: data.heatMax, dark: dark) : nil, area: data.rect, changed: data.changed)
         // A dark map or a photo hides a light shadow.
         c.showLines(mode == .streets ? LinesContent(data.lines, colour: colour, width: lineWidth, often: lineOften, shadow: dark || satellite ? 0.7 : 0.45, dark: dark) : nil, data, restyled: restyled, on: map)
@@ -182,15 +194,17 @@ struct TrackMapView: UIViewRepresentable {
         var ground = NameLook.Ground.paper
         var shownMode = MapMode.streets
         private var heading = 0.0
-        var flown: MKMapRect?
+        var flown: UUID?
+        let spotlight = AreaSpotlight()
+        var shownPockets = 0   // the closed pockets in the fog last set
         var inset: CGFloat = -1   // the bottom margin last set
-        let fog = LayerOverlay(), lines = LayerOverlay(), heat = LayerOverlay()
+        let lines = LayerOverlay(), heat = LayerOverlay()
         lazy var heatRenderer = LayerRenderer(overlay: heat)
-        lazy var fogRenderer = LayerRenderer(overlay: fog)
         lazy var linesRenderer = LayerRenderer(overlay: lines)
         var shown: [String: MKOverlay] = [:]   // overlays on the map by key
-        lazy var shapes = LineShapes(below: lines)
-        private var centered = false
+        lazy var shapes = MapShapes(below: lines)
+        lazy var fogShapes = MapShapes(below: lines, closest: FogContent.closest, fades: true)
+        var centered = false
 
         init(_ parent: TrackMapView) { self.parent = parent }
 
@@ -207,7 +221,7 @@ struct TrackMapView: UIViewRepresentable {
             let area = data.rect
             shapes.onFailed = { [weak self] in self?.linesRenderer.set(lines, area: area, changed: false) }
             linesRenderer.set(rough, area: area, changed: data.changed)
-            let far = data.far.map { f in (lines: LinesContent(f.lines, colour: .plain, width: lines.width, often: lines.often, shadow: lines.shadow, dark: lines.dark), whole: f.whole) }
+            let far = data.far.map { f in (content: LinesContent(f.lines, colour: .plain, width: lines.width, often: lines.often, shadow: lines.shadow, dark: lines.dark) as any ShapeContent, whole: f.whole) }
             shapes.set(near: lines, box: area, far: far, changed: data.changed || restyled, on: map)
         }
 
@@ -215,6 +229,7 @@ struct TrackMapView: UIViewRepresentable {
             let named = map.region.span.latitudeDelta < 0.15   // names from city zoom inward
             for a in map.annotations { (map.view(for: a) as? PlaceMarkerView)?.label.isHidden = !named }
             parent.onRegion(map.region, Double(map.bounds.width), true)
+            spotlight.stood(map.visibleMapRect)
             findNames(map, still: true)
         }
 
@@ -275,7 +290,7 @@ struct TrackMapView: UIViewRepresentable {
         /// Many times a second while the map moves: only checks whether the next part must be loaded.
         func mapViewDidChangeVisibleRegion(_ map: MKMapView) {
             parent.onRegion(map.region, Double(map.bounds.width), false)
-            shapes.moved()
+            shapes.moved(); fogShapes.moved(); spotlight.moved(map.visibleMapRect)
             findNames(map, still: false)
         }
 
@@ -312,9 +327,8 @@ struct TrackMapView: UIViewRepresentable {
         }
 
         func mapView(_ map: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
-            if overlay === fog { return fogRenderer }
             if overlay === lines { return linesRenderer }
-            if let r = shapes.renderer(for: overlay) { return r }
+            if let r = shapes.renderer(for: overlay) ?? fogShapes.renderer(for: overlay) ?? spotlight.renderer(for: overlay) { return r }
             if let shape = overlay as? MKMultiPolygon {
                 let r = MKMultiPolygonRenderer(multiPolygon: shape)
                 r.fillColor = UIColor(Palette.text).withAlphaComponent(0.12)

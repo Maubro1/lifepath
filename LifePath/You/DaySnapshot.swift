@@ -7,6 +7,7 @@ import UIKit
     static let shared = AppNav()
     var tab = 0          // 0 Map, 1 You
     var showDay: Date?   // set by a day page; the map takes it and clears it
+    var showArea: Int64? // a city or district tapped in the You tab, the same way
 }
 
 /// A small picture of a day: the muted map with that day's lines in orange. Made once, kept in Caches.

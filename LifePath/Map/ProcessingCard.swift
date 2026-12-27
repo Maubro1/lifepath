@@ -27,6 +27,7 @@ import SwiftUI
     var visible = false
     var redrawing = false   // old trips drawn or matched again, not only map downloads: the card then shows that the points stay
     var finished = false
+    var borders: (text: String, share: Double?)?   // for the places in the You tab; without a share nothing is running
 
     var current: Step? { Step.allCases.first { if case .running = rows[$0]?.state { true } else { false } } }
     var paused: Row? { Step.allCases.compactMap { rows[$0] }.first { $0.state == .paused } }
@@ -41,6 +42,7 @@ import SwiftUI
             if old { shared.visible = true; if step != .download { shared.redrawing = true } }
         }
     }
+    nonisolated static func borders(_ text: String?, _ share: Double? = nil) async { await MainActor.run { shared.borders = text.map { ($0, share) } } }
     /// The step that was busy went wrong.
     nonisolated static func failed(_ fallback: Step) async {
         await MainActor.run {
@@ -66,6 +68,7 @@ import SwiftUI
                 .places: Row(state: .done), .days: Row(state: .done),
                 .match: Row(state: .running(0.62), detail: "Trip 265 of 428, from 12 March")]
         visible = true; redrawing = true
+        borders = ("Getting the borders of your places, 12 of 40", 0.3)
     }
 }
 

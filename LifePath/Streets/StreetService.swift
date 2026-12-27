@@ -21,7 +21,7 @@ enum StreetService {
         catch is CancellationError {
             // Stopped when the app left the screen: log what is left, so the health report shows whether old trips are reached.
             let left = (try? diary.unmatched(version: version)) ?? []
-            await Processing.hide()
+            await Processing.hide(); await Processing.borders(nil)
             await MainActor.run {
                 Recorder.shared.log("streets", "stopped, new=\(left.filter(\.fresh).count) incomplete=\(left.filter { !$0.fresh }.count)"); Recorder.shared.flush()
             }
@@ -29,7 +29,7 @@ enum StreetService {
         }
         catch {
             detail = "failed"
-            await Processing.failed(.match)
+            await Processing.failed(.match); await Processing.borders(nil)
         }
         await MainActor.run { Recorder.shared.log("streets", detail); Recorder.shared.flush() }
     }
@@ -97,11 +97,13 @@ enum StreetService {
         await redraw(count)
         await Processing.set(.match, .done, fresh.count == 1 ? "1 trip done" : "\(fresh.count.formatted()) trips done")
         await Processing.set(.download, .running(nil))
+        // Before the volunteers' servers, which can be busy for hours: these come from another one.
+        if download { try await fetchDistricts(cellular, diary, &count) }
 
         var backoff = try diary.meta("streetsBackoff").flatMap(TimeInterval.init) ?? 0
         var retryAt = try diary.meta("streetsRetryAt").flatMap(TimeInterval.init) ?? 0, offline = false
         var left = try diary.unmatched(version: version)
-        if download, try !left.isEmpty || diary.meta("askFrom")?.isEmpty == false || !diary.tilesWithoutAreas().isEmpty || diary.meta("districtsWanted")?.isEmpty == false, now.timeIntervalSince1970 >= retryAt {
+        if download, try !left.isEmpty || diary.meta("askFrom")?.isEmpty == false || !diary.tilesWithoutAreas().isEmpty, now.timeIntervalSince1970 >= retryAt {
             // The two newest trips first, the rest in random order: pieces no server ever delivers can't keep the same trips from their turn.
             left = Array(left.prefix(2)) + left.dropFirst(2).shuffled()
             let net = Downloads(session: makeSession(cellular: cellular))
@@ -121,7 +123,9 @@ enum StreetService {
             // trip after it, waiting for days. A failure stops them for this run only.
             if !net.offline, net.failures < 3 {
                 await Processing.set(.download, .running(nil), "Getting city borders and joining train rides")
-                for tile in try diary.tilesWithoutAreas() {
+                let bare = try diary.tilesWithoutAreas()
+                for (i, tile) in bare.enumerated() {
+                    await Processing.borders("Getting the borders of your places, \((i + 1).formatted()) of \(bare.count.formatted())", Double(i) / Double(bare.count))
                     do {
                         try saveAreas(await fetchAreas(tile, net.session, diary), tile, diary); net.pieces += 1
                     } catch {
@@ -130,7 +134,8 @@ enum StreetService {
                     }
                 }
                 try finish(diary, &count)
-                if try await fetchDistricts(net.session, diary) { try finish(diary, &count) }
+                if !bare.isEmpty { await placesChanged() }
+                try await fetchDistricts(cellular, diary, &count)
             }
             // Three pieces that every server failed: the servers are struggling, so downloads pause, remembered across launches: 60 s,
             // doubling to 30 min.
@@ -143,6 +148,9 @@ enum StreetService {
             count.tiles = net.pieces; offline = net.offline
             await redraw(count)
         }
+        let bare = try !diary.tilesWithoutAreas().isEmpty || diary.meta("districtsWanted")?.isEmpty == false
+        await Processing.borders(!bare ? nil : download ? "Some borders and districts still have to come. LifePath tries again the next time you open it."
+                                 : "Some borders and districts are missing, because downloading is turned off in Settings.")
         let incomplete = try diary.unmatched(version: version).count
         if incomplete == 0 { await Processing.set(.download, .done, "All maps are in") } else {
             let need = incomplete == 1 ? "1 trip still needs its map." : "\(incomplete.formatted()) trips still need their map."
@@ -502,13 +510,16 @@ enum StreetService {
         return try index.areas + OSM.parseAreas(await post(OSM.areaGeometryQuery(ids: needed.keys.sorted()), session), known: needed).areas
     }
 
-    /// The official districts of each Dutch town that has none on the map, asked once (`DutchDistricts`). True when some came.
-    private static func fetchDistricts(_ session: URLSession, _ diary: Diary) async throws -> Bool {
+    /// The official districts of each Dutch town that has none on the map, asked once (`DutchDistricts`), then counted.
+    private static func fetchDistricts(_ cellular: Bool, _ diary: Diary, _ count: inout Count) async throws {
         let wanted = try (diary.meta("districtsWanted") ?? "").split(separator: ",")
-        guard !wanted.isEmpty else { return false }
+        guard !wanted.isEmpty else { return }
+        let session = makeSession(cellular: cellular)
+        defer { session.finishTasksAndInvalidate() }
         let cities = try diary.areas(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180).filter { wanted.contains("\($0.id)") }
-        var came = false
-        for city in cities {
+        var asked = false, came = false
+        for (i, city) in cities.enumerated() {
+            await Processing.borders("Getting the districts of \(city.name)", Double(i) / Double(cities.count))
             do {
                 var found: [Area] = []
                 for finer in [false, true] where found.count < 2 {
@@ -519,14 +530,22 @@ enum StreetService {
                 }
                 try diary.saveAreas(found)
                 try diary.setMeta("districtsAsked", (diary.meta("districtsAsked") ?? "") + "\(city.id),")
-                if !found.isEmpty { came = true; try diary.setMeta("coverageDirty", "1") }
+                asked = true
+                if !found.isEmpty { came = true }
             } catch {
                 if Task.isCancelled { throw CancellationError() }
                 break   // the next run asks again
             }
         }
-        return came
+        guard asked else { return }
+        // Also when none came: `finish` then no longer counts the town as waiting.
+        try diary.setMeta("coverageDirty", "1")
+        await Processing.borders("Counting the streets of your places", 1)
+        try finish(diary, &count)
+        if came { await placesChanged() }
     }
+
+    private static func placesChanged() async { await MainActor.run { NotificationCenter.default.post(name: DayService.changed, object: nil) } }
 
     /// One query, tried on each server in turn from the last one that answered; the phone's own lack of network ends it at once.
     private static func post(_ query: String, _ session: URLSession) async throws -> Data {

@@ -68,6 +68,14 @@ public enum Contours {
         return outers.map { ($0.ring, $0.holes) }
     }
 
+    /// Everything around what is brighter than `cut`, for a cover with openings: the last shape's ring is the picture's own edge, kept
+    /// closed all round, so whoever draws it can put it as far out as they like.
+    public static func around(_ field: [UInt8], width w: Int, height h: Int, cut: Double, within: Double, least: Double) -> [Shape] {
+        var rest = field
+        for i in rest.indices { let x = i % w, y = i / w; rest[i] = x < 3 || y < 3 || x > w - 4 || y > h - 4 ? 255 : 255 - rest[i] }
+        return rest.withUnsafeBufferPointer { shapes($0, width: w, height: h, cut: 255 - cut, within: within, least: least) }
+    }
+
     /// Positive for the outside of a shape, negative for a hole, as `shapes` walks them.
     private static func area(_ r: [Point]) -> Double {
         var sum = 0.0

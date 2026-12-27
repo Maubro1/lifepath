@@ -21,6 +21,21 @@ final class ContoursTests: XCTestCase {
         XCTAssertLessThan(s[0].outer.count, 130)   // about 240 pixel borders crossed
     }
 
+    /// A cleared ring and a band that runs off the picture: the cover has both as openings, the ring's middle is a piece of its own.
+    func testCoverWithOpenings() {
+        let w = 90, h = 70
+        let cleared = (0..<w * h).map { i -> UInt8 in
+            let x = Double(i % w), y = Double(i / w), d = hypot(x - 30, y - 35)
+            return UInt8(max(0, min(255, 127.5 + 50 * max(min(20 - d, d - 10), 4 - abs(x - 70)))))
+        }
+        let s = Contours.around(cleared, width: w, height: h, cut: 127.5, within: 0.03, least: 2)
+        XCTAssertEqual(s.map(\.holes.count), [0, 2])   // the edge comes last
+        XCTAssertEqual(s[1].outer.map(\.x).min()!, 0, accuracy: 1.1)
+        XCTAssertEqual(s[1].outer.map(\.x).max()!, Double(w - 1), accuracy: 1.1)
+        for p in s[0].outer { XCTAssertEqual(hypot(p.x - 30, p.y - 35), 10, accuracy: 0.06) }
+        XCTAssertEqual(Contours.around([UInt8](repeating: 0, count: w * h), width: w, height: h, cut: 127.5, within: 0.03, least: 2).count, 1)
+    }
+
     func testEdgeOfThePictureClosesAndSpecksGo() {
         let s = shapes(40, 40) { x, y in max(3 - abs(y - 20 - x * 0.25), 0.6 - hypot(x - 30, y - 5)) }
         XCTAssertEqual(s.count, 1)   // a band from side to side; the speck is left out

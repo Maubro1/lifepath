@@ -15,6 +15,7 @@ struct LifePathApp: App {
             if let s = DemoData.argument("-screen"), let m = MapMode.allCases.first(where: { $0.rawValue.lowercased() == s }) { d.set(m.rawValue, forKey: "mapMode") }
             Recorder.shared.openDemo()
             AppNav.shared.tab = ["you", "day", "settings"].contains(DemoData.argument("-screen") ?? "") ? 1 : 0
+            AppNav.shared.showArea = DemoData.argument("-area").flatMap(Int64.init)
             return
         }
         SmoothingService.register()

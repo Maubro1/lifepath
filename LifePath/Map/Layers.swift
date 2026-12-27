@@ -109,12 +109,6 @@ extension MKOverlayRenderer {
         }
         return p
     }
-
-    func path(_ pts: [MKMapPoint]) -> CGPath {
-        let p = CGMutablePath()
-        for (i, m) in pts.enumerated() { if i == 0 { p.move(to: point(for: m)) } else { p.addLine(to: point(for: m)) } }
-        return p
-    }
 }
 
 /// Map points per metre at a latitude (Web Mercator).
@@ -153,76 +147,71 @@ extension MKOverlayRenderer {
 // MARK: - fog
 
 /// The paper over the map, cleared along trips and at places.
-struct FogContent: LayerContent {
-    var strokes: [(key: String, rect: MKMapRect, stroke: FogStroke)]
-    var points: [[MKMapPoint]]
-    var grid: GridIndex
-    var fills: [(key: String, rect: MKMapRect, rects: [MKMapRect])]
-    var dark: Bool
+struct FogContent: ShapeContent {
+    private var strokes: [(rect: MKMapRect, points: [MKMapPoint], half: Double, soft: Double)]   // widths in map points
+    private var fills: [MKMapRect]
+    let dark: Bool
+    static let closest = 3     // zoom step: closer in, its shape is enlarged (a point is 0.7 m)
     static let feather = 4.0   // m
-    static let opacity = 0.8   // see-through paper; set here, never through the renderer's alpha (stalls tiles on iOS 18)
+    static let opacity = 0.8   // see-through paper
 
-    var style: String { "fog\(dark)" }
-    var items: [String: MKMapRect] { Dictionary(strokes.map { ($0.key, $0.rect) } + fills.map { ($0.key, $0.rect) }, uniquingKeysWith: { a, _ in a }) }
-
-    init(_ strokes: [(key: String, stroke: FogStroke)], fills: [FogFill] = [], dark: Bool) {
+    init(_ strokes: [FogStroke], fills: [FogFill] = [], dark: Bool) {
         self.dark = dark
-        self.fills = fills.map { f in
-            let rects = f.rects.map { r in mapRect([(r.minLat, r.minLon), (r.maxLat, r.maxLon)], pad: 0) }
-            let all = rects.reduce(MKMapRect.null) { $0.union($1) }
-            var h = Hasher()   // a pocket is redrawn only when its shape changes
-            for r in rects { h.combine(Int(r.minX)); h.combine(Int(r.minY)); h.combine(Int(r.maxX)); h.combine(Int(r.maxY)) }
-            return ("f\(h.finalize())", all.insetBy(dx: -400, dy: -400), rects)
-        }
+        self.fills = fills.flatMap { f in f.rects.map { r in mapRect([(r.minLat, r.minLon), (r.maxLat, r.maxLon)], pad: 0) } }
         self.strokes = strokes.map { s in
-            let lat = s.stroke.coords.first?.lat ?? 0
-            return (s.key, mapRect(s.stroke.coords, pad: (s.stroke.halfWidth + Self.feather) * pointsPerMetre(lat) + 400), s.stroke)
+            let metre = pointsPerMetre(s.coords.first?.lat ?? 0), half = s.halfWidth * metre, soft = Self.feather * metre
+            return (mapRect(s.coords, pad: half + soft), mapPoints(s.coords), half, soft)
         }
-        points = self.strokes.map { mapPoints($0.stroke.coords) }
-        grid = GridIndex(self.strokes.map(\.rect))
     }
 
-    func draw(_ rect: MKMapRect, scale: MKZoomScale, in ctx: CGContext, renderer: MKOverlayRenderer) {
-        let near = rect.insetBy(dx: -8 / scale, dy: -8 / scale)   // strokes wider than an item's padding when zoomed out
-        let minimum = 2 / scale   // a cleared band never drawn under 2 pt on screen
-        let paper = cgColor(Palette.fog, dark: dark, alpha: Self.opacity), all = renderer.rect(for: near), pixels = abs(ctx.ctm.a)
-        // How much fog is left, white to black, worked out first and painted in one go.
-        guard let left = renderer.canvas(near, width: Int((all.width * pixels).rounded(.up)), height: Int((all.height * pixels).rounded(.up))),
-              let data = left.data else { ctx.setFillColor(paper); ctx.fill(renderer.rect(for: rect)); return }
-        left.setFillColor(gray: 1, alpha: 1); left.fill(all)
-        // Soft edge first (half cleared, wider), then the band itself fully cleared.
-        for (extra, grey) in [(Self.feather, 0.5), (0, 0)] as [(Double, CGFloat)] {
-            left.setStrokeColor(gray: grey, alpha: 1); left.setFillColor(gray: grey, alpha: 1)
-            for i in grid.items(in: near) where strokes[i].rect.intersects(near) {
-                let s = strokes[i]
-                let w = max(2 * (s.stroke.halfWidth + extra) * pointsPerMetre(s.stroke.coords[0].lat), minimum)
-                if points[i].count == 1 {
-                    let c = renderer.point(for: points[i][0])
-                    left.fillEllipse(in: CGRect(x: c.x - w / 2, y: c.y - w / 2, width: w, height: w))
+    /// The fog around the wide, half cleared edge, and that around the cleared bands themselves.
+    func traced(_ box: MKMapRect, step: Int) async -> [[Contours.Shape]]? {
+        let pixel = pow(2, Double(step)), w = Int((box.width / pixel).rounded()), h = Int((box.height / pixel).rounded())
+        guard w > 8, h > 8 else { return nil }
+        let near = box.insetBy(dx: -2 * pixel, dy: -2 * pixel)   // a cleared band is never under 2 points wide
+        let strokes = self.strokes.filter { $0.rect.intersects(near) }, fills = self.fills.filter { $0.intersects(near) }
+        var out: [[Contours.Shape]] = []
+        for wide in [true, false] {
+            guard !Task.isCancelled,
+                  let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
+                                    bitmapInfo: CGImageAlphaInfo.none.rawValue), let data = c.data else { return nil }
+            c.clear(CGRect(x: 0, y: 0, width: w, height: h))
+            c.translateBy(x: 0, y: CGFloat(h)); c.scaleBy(x: 1 / pixel, y: -1 / pixel); c.translateBy(x: -box.minX, y: -box.minY)
+            c.setLineCap(.round); c.setLineJoin(.round); c.setStrokeColor(gray: 1, alpha: 1); c.setFillColor(gray: 1, alpha: 1)
+            for s in strokes {
+                let width = Swift.max(2 * (s.half + (wide ? s.soft : 0)), 2 * pixel)
+                if s.points.count == 1 {
+                    c.fillEllipse(in: CGRect(x: s.points[0].x - width / 2, y: s.points[0].y - width / 2, width: width, height: width))
                 } else {
-                    left.setLineWidth(w); left.addPath(renderer.path(points[i])); left.strokePath()
+                    c.setLineWidth(width); c.addLines(between: s.points.map { CGPoint(x: $0.x, y: $0.y) }); c.strokePath()
                 }
             }
+            for r in fills { c.fill(CGRect(x: r.minX, y: r.minY, width: r.width, height: r.height)) }   // closed pockets between trips, cleared whole
+            // Many trips over each other leave stepped edges: softened a little.
+            let soft = withExtendedLifetime(c) { LinesContent.softened(data.assumingMemoryBound(to: UInt8.self), w, h, by: 0.8) }
+            func place(_ r: [Contours.Point]) -> [Contours.Point] { r.map { (box.minX + ($0.x + 0.5) * pixel, box.minY + ($0.y + 0.5) * pixel) } }
+            out.append(Contours.around(soft, width: w, height: h, cut: 127.5, within: 0.08, least: 2).map { (place($0.outer), $0.holes.map(place)) })
         }
-        for f in fills where f.rect.intersects(near) {   // closed pockets between nearby trips, cleared whole
-            for r in f.rects where r.intersects(near) { left.fill(renderer.rect(for: r)) }
+        return out
+    }
+
+    func painted(_ shapes: [[Contours.Shape]], box: MKMapRect, step: Int) -> [MKMultiPolygonRenderer] {
+        // Half the fog lies over the soft edge; the other half makes it full beyond that edge.
+        let half = Self.opacity / 2
+        return zip(shapes, [1 - (1 - Self.opacity) / (1 - half), half]).compactMap { fog, alpha in
+            guard let edge = fog.last else { return nil }
+            let r = MKMultiPolygonRenderer(multiPolygon: MKMultiPolygon(fog.dropLast().map { MapShapes.ring($0.outer, $0.holes.map { MapShapes.ring($0) }) }
+                                                                        + [MapShapes.ground(around: box, holes: edge.holes.map { MapShapes.ring($0) })]))
+            r.fillColor = UIColor(cgColor: cgColor(Palette.fog, dark: dark, alpha: alpha))
+            return r
         }
-        // Many trips over each other leave stepped edges: softened by one pixel.
-        var src = vImage_Buffer(data: data, height: vImagePixelCount(left.height), width: vImagePixelCount(left.width), rowBytes: left.bytesPerRow)
-        var soft = [UInt8](repeating: 0, count: left.width * left.height)
-        soft.withUnsafeMutableBytes { t in
-            var dst = vImage_Buffer(data: t.baseAddress, height: src.height, width: src.width, rowBytes: left.width)
-            _ = vImageTentConvolve_Planar8(&src, &dst, nil, 0, 0, 3, 3, 0, vImage_Flags(kvImageEdgeExtend))
-            _ = vImageCopyBuffer(&dst, &src, 1, vImage_Flags(kvImageNoFlags))
-        }
-        if let mask = left.makeImage() { renderer.paint(near, through: mask, colour: paper, in: ctx) }
     }
 }
 
 // MARK: - lines
 
 /// Your own lines for the chosen period: one colour, or by travel mode, date or speed; never faded with age.
-struct LinesContent: LayerContent {
+struct LinesContent: LayerContent, ShapeContent {
     var lines: [(rect: MKMapRect, line: MapLine)]
     var colour: LineColour
     var width: Double, often: Double   // thickness of streets taken once and taken often, from Settings
@@ -404,7 +393,7 @@ struct LinesContent: LayerContent {
 
     /// The lines as outlines the map itself draws, for one zoom step: pictures come at a third of the screen's sharpness, however fine they
     /// are made (owner, 27 Dec). Your own trips, as thick as the street was taken often. nil: too much to trace, or stopped.
-    func traced(_ box: MKMapRect, step: Int) async -> [Contours.Shape]? {
+    func traced(_ box: MKMapRect, step: Int) async -> [[Contours.Shape]]? {
         let map = pow(2, Double(step)), pixel = map / 2   // map points in a screen point, and in a pixel
         let w = Int((box.width / pixel).rounded()), h = Int((box.height / pixel).rounded())
         guard w > 8, h > 8, w * h < 64_000_000 else { return nil }
@@ -421,7 +410,19 @@ struct LinesContent: LayerContent {
         let streets = CentreLines.of(trips, width: w, height: h, soft: Swift.max(2, 6 / metres), beside: 2)
         guard !Task.isCancelled, let shapes = Self.shapes(streets, width: w, height: h, metres: metres, once: width, often: often) else { return nil }
         func place(_ r: [Contours.Point]) -> [Contours.Point] { r.map { (box.minX + $0.x * pixel, box.minY + $0.y * pixel) } }
-        return shapes.map { (place($0.outer), $0.holes.map(place)) }
+        return [shapes.map { (place($0.outer), $0.holes.map(place)) }]
+    }
+
+    /// The shadow, then the lines.
+    func painted(_ shapes: [[Contours.Shape]], box: MKMapRect, step: Int) -> [MKMultiPolygonRenderer] {
+        guard let shapes = shapes.first, !shapes.isEmpty else { return [] }
+        let map = pow(2, Double(step)), lift = Self.lift(MKMetersPerMapPointAtLatitude(MKMapPoint(x: box.midX, y: box.midY).coordinate.latitude) * map)
+        let under = MKMultiPolygonRenderer(multiPolygon: MapShapes.polygons(shapes, down: 1.2 * lift.size * map))
+        under.fillColor = UIColor(white: 0, alpha: shadow * 0.6 * lift.strength)
+        under.strokeColor = UIColor(white: 0, alpha: shadow * 0.35 * lift.strength); under.lineWidth = 2 * lift.size; under.lineJoin = .round
+        let line = MKMultiPolygonRenderer(multiPolygon: MapShapes.polygons(shapes))
+        line.fillColor = UIColor(cgColor: cgColor(Palette.line, dark: dark))
+        return [under, line]
     }
 
     /// Streets as the outlines of their lines, in the pixels of a picture `w` x `h` at two pixels per point. Also draws the preview in Settings.
@@ -469,7 +470,7 @@ struct LinesContent: LayerContent {
     }
 
     /// Blurred by a tent that spreads as much as a Gaussian of `sigma` pixels.
-    private static func softened(_ data: UnsafeMutablePointer<UInt8>, _ w: Int, _ h: Int, by sigma: Double) -> [UInt8] {
+    static func softened(_ data: UnsafeMutablePointer<UInt8>, _ w: Int, _ h: Int, by sigma: Double) -> [UInt8] {
         let reach = Int((sqrt(6 * sigma * sigma + 1) - 1).rounded()), size = UInt32(2 * reach + 1)
         guard reach > 0 else { return Array(UnsafeBufferPointer(start: data, count: w * h)) }
         var out = [UInt8](repeating: 0, count: w * h)

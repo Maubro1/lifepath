@@ -38,13 +38,13 @@ struct MapData: Sendable {
     var changed = true              // false: only the area moved, the diary and the options stayed the same
     var rect: MKMapRect { MKMapRect(x: area.box.minX, y: area.box.minY, width: area.box.maxX - area.box.minX, height: area.box.maxY - area.box.minY) }
     var lines: [MapLine] = []
-    var far: (lines: [MapLine], whole: Bool)?   // every line there is, so none pops in when you move away; whole: in full detail
+    var far: (lines: [MapLine], whole: Bool, fog: [FogStroke])?   // everything there is, so nothing pops in when you move away; whole: lines in full detail
     var heatLines: [(key: String, coords: [(lat: Double, lon: Double)])] = []   // every cached trip in the region, in Heat mode
     var heatPlaces: [(lat: Double, lon: Double, count: Double)] = []   // visits plus hours in the period
     var heatMax = 0.0                                                           // the hottest spot: a place anywhere, or the busiest cell at this zoom
     var places: [Place] = []                    // every pin visible at the end of the range
     var outlines: [Int64: Set<PlaceCell>] = [:] // their regions, at street zoom only
-    var fog: [(key: String, stroke: FogStroke)] = []   // what clears the fog, in Fog mode
+    var fog: [FogStroke] = []                          // what clears the fog, in Fog mode
     var fogFills: [FogFill] = []                       // closed pockets (narrow strips, city blocks no street crosses), cleared whole
     var today: (distance: Double, steps: Int?, newStreets: Int)?
     var walked: (covered: Int, total: Int)?     // the tally; nil before the first coverage run
@@ -108,7 +108,7 @@ struct MapOptions: Equatable {
     @ObservationIgnored private var changed = true                    // the diary or the options changed since the last load shown
     @ObservationIgnored private var shownOptions: MapOptions?
     @ObservationIgnored private var settling: Task<Void, Never>?
-    @ObservationIgnored private var far: (lines: [MapLine], whole: Bool, options: MapOptions, at: Date)?
+    @ObservationIgnored private var far: (lines: [MapLine], whole: Bool, fog: [FogStroke], options: MapOptions, at: Date)?
     @ObservationIgnored private var farTask: Task<Void, Never>?
 
     private struct Query: Sendable {
@@ -168,8 +168,8 @@ struct MapOptions: Equatable {
 
     func reload() { changed = true; start(wait: false) }
 
-    /// Streets keep one shape up close; Fog and Heat go on in detail.
-    private var closest: Int { options.mode == .streets ? LineLook.closest : .min }
+    /// Streets and Fog keep one shape up close; Heat goes on in detail.
+    private var closest: Int { switch options.mode { case .streets: LineLook.closest; case .fog: FogContent.closest; case .heat: .min } }
 
     private static func street(_ r: MKCoordinateRegion) -> Bool { r.span.latitudeDelta * 111_000 < 2000 }
 
@@ -225,17 +225,18 @@ struct MapOptions: Equatable {
         generation += 1
         data = d
         data?.generation = generation
-        data?.far = far.flatMap { $0.options == shownOptions ? ($0.lines, $0.whole) : nil }
+        data?.far = far.flatMap { $0.options == shownOptions ? ($0.lines, $0.whole, $0.fog) : nil }
     }
 
-    /// Every line in the period, once per choice of options and at most every five minutes: the newest trip is in the screen's own load.
+    /// Every line in the period, or all that clears the fog, once per choice of options and at most every five minutes: the newest trip is in the screen's own load.
     private func loadFar() {
-        guard active, options.mode == .streets, farTask == nil, let r = region, let diary = Recorder.shared.readDiary else { return }
+        guard active, options.mode != .heat, farTask == nil, let r = region, let diary = Recorder.shared.readDiary else { return }
         if let far, far.options == options, Date().timeIntervalSince(far.at) < 300 { return }
         let wanted = options, w = MapArea.world
         var q = query(r)
         q.area = MapArea(around: MapArea.Box(minX: 0, minY: 0, maxX: w, maxY: w), width: width)
         q.minLat = -85; q.maxLat = 85; q.minLon = -180; q.maxLon = 180; q.street = false
+        q.metresPerPoint = 10   // the detail of the fog's edge
         let all = q
         farTask = Task {
             let work = Task.detached(priority: .utility) { try MapLoader.load(diary, all) }
@@ -243,7 +244,7 @@ struct MapOptions: Equatable {
             farTask = nil
             guard !Task.isCancelled, let found else { return }
             guard wanted == options else { loadFar(); return }
-            far = (found.lines, found.lines.reduce(0) { $0 + $1.coords.count } < Self.budget * 9 / 10, wanted, Date())
+            far = (found.lines, found.lines.reduce(0) { $0 + $1.coords.count } < Self.budget * 9 / 10, found.fog, wanted, Date())
             guard var d = data, shownOptions == wanted else { return }
             d.changed = false
             show(d)
@@ -265,7 +266,7 @@ struct MapOptions: Equatable {
             if found != here { here = found }
             guard !strokes.isEmpty else { return }
             let b = Self.fogBox(r)
-            let fills = await Task.detached(priority: .userInitiated) { try? MapLoader.pockets(diary, strokes.map(\.stroke), b) }.value
+            let fills = await Task.detached(priority: .userInitiated) { try? MapLoader.pockets(diary, strokes, b) }.value
             guard !Task.isCancelled, let fills, var d = data else { return }
             let inside: (FogFill) -> Bool = { f in f.rects.allSatisfy { $0.minLat >= b.minLat && $0.maxLat <= b.maxLat && $0.minLon >= b.minLon && $0.maxLon <= b.maxLon } }
             let before = d.fogFills.filter(inside)
@@ -438,14 +439,13 @@ struct MapOptions: Equatable {
         let cached = try diary.tripLines(minLat: q.minLat - dLat, maxLat: q.maxLat + dLat, minLon: q.minLon - dLon, maxLon: q.maxLon + dLon, from: q.from, to: q.to)   // the chosen period, like Streets
         let modes = cached.isEmpty ? [:] : try diary.modes(from: cached.map(\.start).min()!, to: q.to)
         for l in cached where q.keep(l.topSpeed) {   // the top-speed choice holds in Fog too
-            for (i, st) in Fog.strokes(line: l, modes: modes[l.start] ?? []).enumerated() {
+            for st in Fog.strokes(line: l, modes: modes[l.start] ?? []) {
                 // Thinned to half a screen point at this zoom: invisible under the soft fog edge, far lighter to draw.
                 let keep = Simplify.douglasPeucker(st.coords, tolerance: q.metresPerPoint / 2)
-                out.fog.append(("c\(l.start.timeIntervalSince1970)-\(i)-\(q.area.step)", FogStroke(coords: keep.map { st.coords[$0] }, halfWidth: st.halfWidth)))
+                out.fog.append(FogStroke(coords: keep.map { st.coords[$0] }, halfWidth: st.halfWidth))
             }
         }
-        for st in Fog.joins(cached.filter { q.keep($0.topSpeed) }) { out.fog.append(("j\(st.coords[0].lat),\(st.coords[0].lon)", st)) }
-        for st in Fog.circles(places: q.places) { out.fog.append(("p\(st.coords[0].lat),\(st.coords[0].lon)", st)) }
+        out.fog += Fog.joins(cached.filter { q.keep($0.topSpeed) }) + Fog.circles(places: q.places)
     }
 
     /// This period's live lines clear the fog too, each piece as wide as its way of travelling.
@@ -457,7 +457,7 @@ struct MapOptions: Equatable {
             }
             for b in 1..<l.coords.count where b == l.coords.count - 1 || width(l.modes[b]) != width(l.modes[a]) {
                 let w = width(l.modes[a]), run = Array(l.coords[a...b])
-                out.fog += w > 0 ? [("l\(l.key)-\(a)", FogStroke(coords: run, halfWidth: w))] : []
+                out.fog += w > 0 ? [FogStroke(coords: run, halfWidth: w)] : []
                 a = b
             }
         }
@@ -488,7 +488,7 @@ struct MapScreen: View {
     @State private var choosingLayers = false
     @State private var openPlace: Place?
     @State private var openCity: CityRef?
-    @State private var target: MKMapRect?
+    @State private var target: MapTarget?
     @State private var openToday = false
     @AppStorage("countCycling") private var countCycling = false
     @Environment(\.scenePhase) private var scenePhase
@@ -529,7 +529,7 @@ struct MapScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: PlaceService.changed)) { _ in loader.dataChanged() }
         .onReceive(NotificationCenter.default.publisher(for: Recorder.pointsSaved)) { _ in loader.pointsSaved() }   // no-op unless visible
         .sheet(item: $openPlace, onDismiss: { loader.reload() }) { PlaceSheet(place: $0) }
-        .sheet(item: $openCity) { ref in PlaceCard(cityId: ref.id) { rect in openCity = nil; target = rect } }
+        .sheet(item: $openCity) { ref in PlaceCard(cityId: ref.id) { area in openCity = nil; light(area) } }
         .sheet(isPresented: $choosingLayers) {
             LayersSheet(colour: $colour, satellite: $satellite, labels: $labels, period: $loader.options.filter, showSlow: $showSlow, showFast: $showFast,
                         chooseDates: { choosingLayers = false; choosingDates = true })
@@ -548,9 +548,24 @@ struct MapScreen: View {
             Task {
                 let lines = await Task.detached(priority: .userInitiated) { (try? diary.tripLines(from: day, to: end)) ?? [] }.value
                 let coords = lines.flatMap { $0.coords.map { (lat: $0.lat, lon: $0.lon) } }
-                if !coords.isEmpty { target = mapRect(coords, pad: 200) }
+                if !coords.isEmpty { target = MapTarget(rect: mapRect(coords, pad: 200)) }
             }
         }
+        .onChange(of: AppNav.shared.showArea, initial: true) { _, id in
+            // A place tapped in the You tab: framed and lit, whatever was open here.
+            guard let id, let diary = Recorder.shared.readDiary else { return }
+            AppNav.shared.showArea = nil
+            openToday = false; openCity = nil; openPlace = nil; choosingLayers = false
+            Task {
+                let area = await Task.detached(priority: .userInitiated) { (try? diary.areas(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180))?.first { $0.id == id } }.value
+                if let area { light(area) }
+            }
+        }
+    }
+
+    private func light(_ a: Area) {
+        let b = a.bounds
+        target = MapTarget(rect: mapRect([(b.minLat, b.minLon), (b.maxLat, b.maxLon)], pad: 0), area: a)
     }
 
     /// Top left: the area under the map centre and how much of it is walked.

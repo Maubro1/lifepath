@@ -1,11 +1,10 @@
 import Core
-import MapKit
 import SwiftUI
 
 /// A city's progress in big digits, then each of its neighbourhoods with a bar; tapping one flies the map there.
 struct PlaceCard: View {
     let cityId: Int64
-    let fly: (MKMapRect) -> Void
+    let fly: (Area) -> Void
     @State private var city: (area: Area, share: Double, counts: AreaProgress?)?
     @State private var parts: [(area: Area, share: Double)] = []
     @AppStorage("countCycling") private var countCycling = false
@@ -29,7 +28,7 @@ struct PlaceCard: View {
                     }
                     Section("Neighbourhoods") {
                         ForEach(parts, id: \.area.id) { p in
-                            Button { fly(rect(p.area)) } label: { row(p.area.name, p.share) }
+                            Button { fly(p.area) } label: { row(p.area.name, p.share) }
                                 .accessibilityHint("Shows it on the map")
                         }
                     }
@@ -63,11 +62,6 @@ struct PlaceCard: View {
             .accessibilityHidden(true)
         }
         .accessibilityElement(children: .combine)
-    }
-
-    private func rect(_ a: Area) -> MKMapRect {
-        let b = a.bounds
-        return mapRect([(b.minLat, b.minLon), (b.maxLat, b.maxLon)], pad: 0)
     }
 
     private func load() async {
