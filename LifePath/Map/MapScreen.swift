@@ -26,7 +26,7 @@ struct MapLine: Sendable {
     var speeds: [Double]      // per coord, unknowns filled with the trip median
     var modes: [TravelMode?]  // per coord; nil: unsure or unknown
     var locations: [Double]   // per coord, 0...1 along the line, for the speed gradient
-    var dateFraction: Double  // trip start within the time range
+    var dateFraction: Double  // 0 the first trip of the period, 1 the last
     var importance: [Double] = []   // Visvalingam area per coord (m²): drawn when above the screen's pixel², so shapes never jump
 }
 
@@ -439,10 +439,9 @@ struct MapOptions: Equatable {
             for st in Fog.joins(cached.filter { q.keep($0.topSpeed) }) { out.fog.append(("j\(st.coords[0].lat),\(st.coords[0].lon)", st)) }
             for st in Fog.circles(places: q.places) { out.fog.append(("p\(st.coords[0].lat),\(st.coords[0].lon)", st)) }
         }
-        // All time ages from the diary's first trip, not the first one in view: a key holds the age, so a per-view origin would
-        // re-key every line on each pan and make the map redraw all of them.
-        let lo = q.from == .distantPast ? (try diary.tripLinesSince() ?? trips.map(\.start).min() ?? q.to) : q.from
-        let span = max(1, q.to.timeIntervalSince(lo))
+        // Ages run from the first to the last trip of the period (owner, 27 Dec), not of those in view: a key holds the age, so ends that
+        // differ per view would re-key every line on each pan and make the map redraw all of them.
+        let ends = try diary.tripLinesSpan(from: q.from, to: q.to), span = ends.map { $0.upperBound.timeIntervalSince($0.lowerBound) } ?? 0
         try Task.checkCancellation()
         // shortcut: past the vertex budget lines are thinned by Douglas–Peucker, which can change shapes; upgrade to a global Visvalingam cut if huge ranges show it
         for (trip, keep) in zip(trips, Simplify.fit(trips.map(\.coords), tolerance: 0, budget: budget)) {
@@ -452,7 +451,7 @@ struct MapOptions: Equatable {
                 along.append(along[along.count - 1] + Geo.distance(coords[a].lat, coords[a].lon, coords[b].lat, coords[b].lon))
             }
             let total = along[along.count - 1]
-            let fraction = trip.start.timeIntervalSince(lo) / span
+            let fraction = ends.map { span > 0 ? max(0, min(1, trip.start.timeIntervalSince($0.lowerBound) / span)) : 1 } ?? 1
             var h = Hasher()   // content and colour: a grown or re-smoothed line gets a new key
             for i in keep { h.combine(coords[i].lat); h.combine(coords[i].lon); h.combine(trip.speeds[i]); h.combine(trip.modes[i]) }
             h.combine(Int(fraction * 64))   // shortcut: date colour in 64 steps, so a live reload keeps old lines; finer only if steps show

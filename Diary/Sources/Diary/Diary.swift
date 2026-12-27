@@ -405,7 +405,17 @@ public final class Diary: Sendable {
         }
     }
 
-    /// The first cached trip's start: a fixed origin for colouring lines by age, whatever part of the map is loaded.
+    /// When the first and the last cached trip of a period began: the two ends of the colours by age, whatever part of the map is loaded.
+    public func tripLinesSpan(from: Date, to: Date) throws -> ClosedRange<Date>? {
+        try pool.read { db in
+            guard let r = try Row.fetchOne(db, sql: "SELECT MIN(start) AS a, MAX(start) AS b FROM tripLine WHERE end >= ? AND start <= ?",
+                                           arguments: [from.timeIntervalSince1970, to.timeIntervalSince1970]),
+                  let a = r["a"] as Double?, let b = r["b"] as Double? else { return nil }
+            return Date(timeIntervalSince1970: a)...Date(timeIntervalSince1970: b)
+        }
+    }
+
+    /// The first cached trip's start.
     public func tripLinesSince() throws -> Date? {
         try pool.read { db in
             try Double.fetchOne(db, sql: "SELECT MIN(start) FROM tripLine").map { Date(timeIntervalSince1970: $0) }

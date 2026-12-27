@@ -304,7 +304,7 @@ struct LinesContent: LayerContent {
     }
 
     /// Thinner zoomed out (3 pt in the street, ~1.5 pt over a city, 1 pt over a region), so trips side by side stay lines.
-    private func thin(_ metresPerPoint: Double) -> Double { Swift.max(1 / 3, Swift.min(1, 1 - 0.47 * log10(Swift.max(metresPerPoint, 2) / 2))) }
+    private static func thin(_ metresPerPoint: Double) -> Double { Swift.max(1 / 3, Swift.min(1, 1 - 0.47 * log10(Swift.max(metresPerPoint, 2) / 2))) }
 
     /// Never under 1 pt.
     private static func held(_ k: Double) -> Double { Swift.max(1 / 3, k) }
@@ -370,7 +370,7 @@ struct LinesContent: LayerContent {
                        renderer: MKOverlayRenderer) -> Field? {
         let like = Double(shape(scale)), metres: Double = 1 / (like * pointsPerMetre(latitude)), point: Double = Double(grid) / like   // pixels in a screen point
         // The blur is only a pixel or two, which left slits between lines half see-through: drawn up to three times finer.
-        let k = thin(metres), blur: Double = 1.5 * k * point
+        let k = Self.thin(metres), blur: Double = 1.5 * k * point
         let fine: Double = Swift.max(1, Swift.min(3, (4 / blur).rounded(.up))), times = Int(fine)
         let r = renderer.rect(for: near), w = Int((r.width * grid).rounded()) * times, h = Int((r.height * grid).rounded()) * times, sigma: Double = blur * fine
         func soft(by share: Double) -> [UInt8]? {
@@ -423,14 +423,21 @@ struct LinesContent: LayerContent {
         // Trips within 14 m are one street, or within 3.5 points up close; holes of a small courtyard close.
         let streets = CentreLines.of(trips, width: w, height: h, reach: 2 * Swift.min(3.5, 14 / metres), hole: 2 * Swift.min(6, 22 / metres),
                                      beside: Swift.max(2, 2 * Swift.min(2, 7 / metres)))
-        guard !Task.isCancelled, let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
+        guard !Task.isCancelled, let shapes = Self.shapes(streets, width: w, height: h, metres: metres, once: width, often: often) else { return nil }
+        func place(_ r: [Contours.Point]) -> [Contours.Point] { r.map { (box.minX + $0.x * pixel, box.minY + $0.y * pixel) } }
+        return shapes.map { (place($0.outer), $0.holes.map(place)) }
+    }
+
+    /// Streets as the outlines of their lines, in the pixels of a picture `w` x `h` at two pixels per point. Also draws the preview in Settings.
+    static func shapes(_ streets: [CentreLines.Line], width w: Int, height h: Int, metres: Double, once: Double, often: Double) -> [Contours.Shape]? {
+        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
                                                   bitmapInfo: CGImageAlphaInfo.none.rawValue), let data = c.data else { return nil }
         c.clear(CGRect(x: 0, y: 0, width: w, height: h))
         c.translateBy(x: 0, y: CGFloat(h)); c.scaleBy(x: 1, y: -1)
         c.setLineCap(.round); c.setLineJoin(.round); c.setStrokeColor(gray: 1, alpha: 1)
-        let k = thin(metres)
+        let k = thin(metres), least = 6 * held(k * Swift.min(once, often))   // in pixels: 3 points are 6
         for s in streets {   // stretches of about one thickness as one stroke
-            let wide = s.passes.map { (6 * Self.held(k * LineLook.width($0, once: width, often: often)) * 8).rounded() / 8 }   // in pixels: 3 points are 6
+            let wide = s.passes.map { (6 * held(k * LineLook.width($0, once: once, often: often)) * 8).rounded() / 8 }
             var a = 0
             for b in 1..<s.points.count where b == s.points.count - 1 || wide[b] != wide[a] {
                 c.setLineWidth(wide[a])
@@ -439,14 +446,13 @@ struct LinesContent: LayerContent {
             }
         }
         // Slits under 8 m and holes under 18 m between lines fill up; zoomed out, any narrower than a line.
-        let gap = Swift.max(8 / metres, 3 * Self.held(k * Swift.min(width, often)) * Swift.max(0, Swift.min(1, (metres - 2) / 3)))
+        let gap = Swift.max(8 / metres, least / 2 * Swift.max(0, Swift.min(1, (metres - 2) / 3)))
         withExtendedLifetime(c) { SmallGaps.fill(data.assumingMemoryBound(to: UInt8.self), width: w, height: h, radius: gap) }
         // Softened a little and cut halfway: corners where streets meet get round, a line keeps its thickness.
-        let soft = withExtendedLifetime(c) { Self.softened(data.assumingMemoryBound(to: UInt8.self), w, h, by: 0.27 * 6 * Self.held(k * Swift.min(width, often))) }
-        guard !Task.isCancelled else { return nil }
-        let shapes = soft.withUnsafeBufferPointer { Contours.shapes($0, width: w, height: h, cut: 127.5, within: 0.03, least: 2) }
-        func place(_ r: [Contours.Point]) -> [Contours.Point] { r.map { (box.minX + ($0.x + 0.5) * pixel, box.minY + ($0.y + 0.5) * pixel) } }
-        return shapes.map { (place($0.outer), $0.holes.map(place)) }
+        let soft = withExtendedLifetime(c) { softened(data.assumingMemoryBound(to: UInt8.self), w, h, by: 0.27 * least) }
+        func centred(_ r: [Contours.Point]) -> [Contours.Point] { r.map { ($0.x + 0.5, $0.y + 0.5) } }
+        return soft.withUnsafeBufferPointer { Contours.shapes($0, width: w, height: h, cut: 127.5, within: 0.03, least: 2) }
+            .map { (centred($0.outer), $0.holes.map(centred)) }
     }
 
     /// Blurred by a tent that spreads as much as a Gaussian of `sigma` pixels.
@@ -472,7 +478,7 @@ struct LinesContent: LayerContent {
     private func stroke(_ l: MapLine, by share: Double, scale: MKZoomScale, extra: Double = 0, white: Bool = false, in ctx: CGContext, renderer: MKOverlayRenderer) {
         // Only vertices whose Visvalingam area beats this zoom's pixel² (nested sets: zooming never reshapes a line).
         let like = Double(shape(scale)), px = 1 / (like * pointsPerMetre(l.coords[0].lat)), cut = px * px
-        let k = Self.held(thin(px) * share)
+        let k = Self.held(Self.thin(px) * share)
         let width: Double = (l.rough ? 2.0 : 3.0) * k / like, more: Double = extra * k / like
         ctx.setLineDash(phase: 0, lengths: l.rough ? [4 / shape(scale), 4 / shape(scale)] : [])
         let shown = l.importance.count == l.coords.count ? l.coords.indices.filter { l.importance[$0] >= cut } : Array(l.coords.indices)

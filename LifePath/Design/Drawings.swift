@@ -100,44 +100,107 @@ struct BlueBarDrawing: View {
     }
 }
 
-/// Line thickness: the most travelled street, one in the middle and the least travelled, as thick as on the map when a few blocks fill the screen.
+/// Line thickness: a small town with made-up trips, some streets taken once and one all the time. Its lines are made by the map's own code,
+/// so this is what the map will look like when a few blocks fill the screen (owner, 27 Dec).
 struct LinesDrawing: View {
     let once: Double, often: Double
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Canvas { g, size in
-            let w = size.width, h = size.height
-            func street(_ points: [(CGFloat, CGFloat)], bend: CGFloat = 14) -> Path {   // in shares of the drawing, corners rounded
-                let p = points.map { CGPoint(x: $0.0 * w, y: $0.1 * h) }
-                var path = Path()
-                path.move(to: p[0])
-                for i in 1..<(p.count - 1) { path.addArc(tangent1End: p[i], tangent2End: p[i + 1], radius: bend) }
-                path.addLine(to: p[p.count - 1])
-                return path
+        let dark = scheme == .dark
+        ZStack {
+            Canvas { g, size in
+                g.scaleBy(x: size.width / Town.width, y: size.width / Town.width)
+                Town.ground(&g, dark: dark)
             }
-            func draw(_ path: Path, _ colour: Color, _ line: CGFloat) {
-                g.stroke(path, with: .color(colour), style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round))
-            }
-            let main = street([(-0.05, 0.42), (0.3, 0.34), (0.68, 0.44), (1.05, 0.3)], bend: 120)
-            let side = street([(0.24, 0.355), (0.3, 0.8), (0.62, 0.74), (0.56, 0.41)])
-            let middle = street([(0.585, 0.746), (0.8, 0.7), (1.05, 0.78)], bend: 120)
-            for other in [main, side, middle, street([(0.8, 0.7), (0.77, 0.415), (0.72, -0.1)]),
-                          street([(0.3, 0.8), (0.31, 0.9), (0.33, 1.1)]), street([(0.42, 0.37), (0.44, 0.2), (0.41, -0.1)]),
-                          street([(-0.05, 0.86), (0.1, 0.84), (0.3, 0.8)]), street([(0.1, 0.4), (0.12, 0.2), (0.1, -0.1)])] {
-                draw(other, .inset, 10)
-            }
-            g.addFilter(.shadow(color: .black.opacity(0.3), radius: 2, y: 1.5))
-            g.drawLayer { l in   // one shadow under both
-                let style = { (line: CGFloat) in StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round) }
-                l.stroke(side, with: .color(.tripLine), style: style(6 * CGFloat(once)))
-                l.stroke(middle, with: .color(.tripLine), style: style(6 * CGFloat(LineLook.width(12, once: once, often: often))))
-                l.stroke(main, with: .color(.tripLine), style: style(6 * CGFloat(often)))
+            Canvas { g, size in
+                g.scaleBy(x: size.width / Town.width, y: size.width / Town.width)
+                let lines = Town.lines(once: once, often: often)
+                g.drawLayer { l in   // the shadow of the map: 1.2 points down, a little soft
+                    l.addFilter(.shadow(color: .black.opacity(dark ? 0.6 : 0.4), radius: 1.3, y: 1.2))
+                    l.fill(lines, with: .color(.tripLine), style: FillStyle(eoFill: true))
+                }
             }
         }
-        .frame(height: 130)
-        .background(Color.page)
+        .aspectRatio(Town.width / Town.height, contentMode: .fit)
         .clipShape(.rect(cornerRadius: 14, style: .continuous))
         .accessibilityHidden(true)   // the slider says how thick
+    }
+}
+
+/// The town of `LinesDrawing`, in points. It goes on past its edges, so lines run off the picture.
+private enum Town {
+    static let width: CGFloat = 338, height: CGFloat = 160
+    private static let past: CGFloat = 40   // points past every edge that are worked out too
+
+    private static let main = curve((-70, 104), (-20, 98), (40, 84), (100, 72), (156, 78), (210, 94), (262, 90), (312, 70), (360, 56), (410, 50))
+    private static let south = curve((100, 72), (108, 104), (104, 136), (112, 170), (116, 230))
+    private static let north = curve((210, 94), (216, 58), (206, 24), (212, -10), (208, -70))
+    private static let park = curve((40, 84), (30, 50), (44, 22), (84, 12), (124, 20), (150, 44), (156, 78))
+    private static let back = curve((108, 104), (150, 116), (200, 124), (240, 120), (270, 122))
+    private static let quay = curve((262, 90), (270, 122), (262, 150), (270, 190), (268, 230))
+    private static let wide = [main, south, north, park, back, quay, curve((206, 24), (250, 26), (292, 14), (330, -6), (360, -40)),
+                               curve((84, 12), (78, -20), (82, -70)), curve((-20, 98), (-24, 50), (-16, 0), (-22, -70)), curve((360, 56), (366, 110), (350, 160), (356, 230))]
+    private static let narrow = [curve((-70, 146), (-20, 142), (40, 134), (104, 136)), curve((30, 50), (0, 46), (-24, 50)), curve((200, 124), (196, 160), (204, 230)),
+                                 curve((150, 44), (180, 40), (206, 24)), curve((312, 70), (322, 30), (330, -6)), curve((262, 150), (310, 146), (350, 160))]
+
+    /// The trips, brought down to one line per street once.
+    private static let streets: [CentreLines.Line] = {
+        func part(_ road: [CGPoint], _ from: CGPoint, _ to: CGPoint) -> [CGPoint] {
+            func at(_ p: CGPoint) -> Int { road.indices.min { hypot(road[$0].x - p.x, road[$0].y - p.y) < hypot(road[$1].x - p.x, road[$1].y - p.y) }! }
+            let a = at(from), b = at(to)
+            return a <= b ? Array(road[a...b]) : road[b...a].reversed()
+        }
+        let trips: [(times: Int, way: [CGPoint])] = [
+            (30, main), (9, part(main, main[0], north[0]) + north), (5, Array(south.reversed()) + part(main, south[0], main[main.count - 1])), (1, park),
+            (2, part(south, CGPoint(x: 104, y: 136), back[0]) + back + part(quay, back[back.count - 1], quay[0]))]
+        return CentreLines.of(trips.flatMap { t in Array(repeating: t.way.map { (x: Double(2 * ($0.x + past)), y: Double(2 * ($0.y + past))) }, count: t.times) },
+                              width: Int(2 * (width + 2 * past)), height: Int(2 * (height + 2 * past)), reach: 7, hole: 12, beside: 4)
+    }()
+
+    static func lines(once: Double, often: Double) -> Path {
+        var path = Path()
+        // 2.9 m in a point: the closest zoom that adds detail in the Netherlands.
+        for s in LinesContent.shapes(streets, width: Int(2 * (width + 2 * past)), height: Int(2 * (height + 2 * past)), metres: 2.9, once: once, often: often) ?? [] {
+            for ring in [s.outer] + s.holes { path.addLines(ring.map { CGPoint(x: CGFloat($0.x) / 2 - past, y: CGFloat($0.y) / 2 - past) }); path.closeSubpath() }
+        }
+        return path
+    }
+
+    /// Land, water, a park and streets in the colours of the map.
+    static func ground(_ g: inout GraphicsContext, dark: Bool) {
+        func colour(_ light: UInt32, _ night: UInt32) -> GraphicsContext.Shading { .color(Color(UIColor(rgb: dark ? night : light))) }
+        func shape(_ p: [CGPoint]) -> Path { Path { $0.addLines(p); $0.closeSubpath() } }
+        g.fill(Path(CGRect(x: 0, y: 0, width: width, height: height)), with: colour(0xF7F3EC, 0x1E2124))
+        g.fill(shape(park + part(ofMain: 40...156)), with: colour(0xDFEDD3, 0x22302A))
+        g.fill(shape(curve((84, 34), (104, 32), (120, 42), (114, 54), (94, 54), (80, 46), (84, 34))), with: colour(0xB5E2F7, 0x1D3948))
+        g.stroke(Path { $0.addLines(curve((300, -70), (288, -20), (296, 40), (290, 100), (296, 160), (288, 230))) }, with: colour(0xB5E2F7, 0x1D3948), lineWidth: 15)
+        for (shade, more) in [(colour(0xDAD5CB, 0x17191B), CGFloat(1.6)), (colour(0xFFFFFF, 0x3A3F44), CGFloat(0))] {   // edges first, so streets run into each other
+            for (roads, across) in [(wide, CGFloat(9)), (narrow, CGFloat(6))] {
+                for r in roads { g.stroke(Path { $0.addLines(r) }, with: shade, style: StrokeStyle(lineWidth: across + more, lineCap: .round, lineJoin: .round)) }
+            }
+        }
+    }
+
+    private static func part(ofMain x: ClosedRange<CGFloat>) -> [CGPoint] { main.filter { x.contains($0.x) }.reversed() }
+
+    /// A smooth line through the points (Catmull-Rom), a point every 2.
+    private static func curve(_ points: (CGFloat, CGFloat)...) -> [CGPoint] {
+        let p = points.map { CGPoint(x: $0.0, y: $0.1) }
+        var out: [CGPoint] = []
+        for i in 0..<(p.count - 1) {
+            let a = p[max(0, i - 1)], b = p[i], c = p[i + 1], d = p[min(p.count - 1, i + 2)]
+            let n = max(2, Int(hypot(c.x - b.x, c.y - b.y) / 2))
+            for k in 0..<n {
+                let t = CGFloat(k) / CGFloat(n)
+                func at(_ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ d: CGFloat) -> CGFloat {
+                    let e = 2 * b + (c - a) * t, f = (2 * a - 5 * b + 4 * c - d) * t * t, g = (3 * b - a - 3 * c + d) * t * t * t
+                    return (e + f + g) / 2
+                }
+                out.append(CGPoint(x: at(a.x, b.x, c.x, d.x), y: at(a.y, b.y, c.y, d.y)))
+            }
+        }
+        return out + [p[p.count - 1]]
     }
 }
 
