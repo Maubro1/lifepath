@@ -21,7 +21,7 @@ struct IconMenu: View {
     let options: [(Int, String)]
     var body: some View {
         Menu {
-            Picker(title, selection: $choice) { ForEach(options, id: \.0) { Text($0.1).tag($0.0) } }
+            Picker(title, selection: $choice) { ForEach(options.indices, id: \.self) { Text(options[$0].1).tag(options[$0].0) } }
         } label: {
             HStack {
                 IconRow(icon: icon, title: title, value: options.first { $0.0 == choice }?.1 ?? "\(choice)")

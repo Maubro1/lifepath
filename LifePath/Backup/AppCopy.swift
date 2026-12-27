@@ -39,7 +39,8 @@ enum AppCopy {
         guard let release = releases.first(where: { $0.tag_name == "v\(v)" || $0.tag_name.hasPrefix("v\(v)-") }),
               let ipa = release.assets.first(where: { $0.name.hasSuffix(".ipa") }),
               let zip = URL(string: "https://github.com/Maubro1/lifepath/archive/refs/tags/\(release.tag_name).zip") else { throw URLError(.fileDoesNotExist) }
-        for (from, name, size) in [(ipa.browser_download_url, installer(v), Optional(ipa.size)), (zip, source(v), nil)] {
+        let wanted: [(URL, String, Int64?)] = [(ipa.browser_download_url, installer(v), ipa.size), (zip, source(v), nil)]
+        for (from, name, size) in wanted {
             let (file, answer) = try await net.download(from: from)
             defer { try? FileManager.default.removeItem(at: file) }
             // Whole, and a zip (an .ipa is one too): a page with an error message must never pass for the app.

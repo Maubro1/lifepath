@@ -71,14 +71,17 @@ struct BackupFolder: Sendable {
     }
 
     func items() -> (items: [BackupItem], trash: [BackupItem]) {
-        (try? open { url in
-            (Self.files(url).compactMap { f in Backups.parse(f.lastPathComponent).map { BackupItem(url: f, name: $0, bytes: Self.bytes(f)) } }
-                .sorted { $0.name.date > $1.name.date },
-             Self.files(trash).compactMap { f -> BackupItem? in
-                guard let t = Backups.untrash(f.lastPathComponent), let name = Backups.parse(t.file) else { return nil }
-                return BackupItem(url: f, name: name, bytes: Self.bytes(f), deleted: t.deleted)
-             }.sorted { $0.deleted! > $1.deleted! })
-        }) ?? ([], [])
+        var items: [BackupItem] = [], thrown: [BackupItem] = []
+        try? open { url in
+            for f in Self.files(url) {
+                if let name = Backups.parse(f.lastPathComponent) { items.append(BackupItem(url: f, name: name, bytes: Self.bytes(f))) }
+            }
+            for f in Self.files(trash) {
+                guard let t = Backups.untrash(f.lastPathComponent), let name = Backups.parse(t.file) else { continue }
+                thrown.append(BackupItem(url: f, name: name, bytes: Self.bytes(f), deleted: t.deleted))
+            }
+        }
+        return (items.sorted { $0.name.date > $1.name.date }, thrown.sorted { $0.deleted! > $1.deleted! })
     }
 
     static func files(_ dir: URL) -> [URL] {

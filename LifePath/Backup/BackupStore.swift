@@ -7,10 +7,13 @@ import UIKit
 @MainActor @Observable final class BackupStore {
     static let shared = BackupStore()
 
-    private(set) var items: [BackupItem] = [], trash: [BackupItem] = []
+    private(set) var items: [BackupItem] = []
+    private(set) var trash: [BackupItem] = []
     private(set) var folder = BackupFolder(url: BackupFolder.home, kind: .app)
     private(set) var appVersion: String?   // of the installer and source code in the folder
-    private(set) var saving = false, moving = false, fetchingApp = false
+    private(set) var saving = false
+    private(set) var moving = false
+    private(set) var fetchingApp = false
     var problem: String?
 
     private static let lost = "Your folder can't be reached, so new backups are kept on this iPhone. Choose the folder again."
@@ -43,9 +46,8 @@ import UIKit
         saving = true
         defer { saving = false }
         // Time to finish when LifePath is closed right after opening it.
-        var task = UIBackgroundTaskIdentifier.invalid
-        task = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(task); task = .invalid }
-        defer { if task != .invalid { UIApplication.shared.endBackgroundTask(task) } }
+        extra = UIApplication.shared.beginBackgroundTask { BackupStore.shared.endExtra() }
+        defer { endExtra() }
 
         let name = Backups.Name(date: Date(), automatic: automatic), keep = keep
         let file = try await Recorder.shared.backup(name)
@@ -69,6 +71,13 @@ import UIKit
         await refresh()
         updateApp()
         Task { await DriveStore.shared.upload() }
+    }
+
+    @ObservationIgnored private var extra = UIBackgroundTaskIdentifier.invalid
+    private func endExtra() {
+        guard extra != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(extra)
+        extra = .invalid
     }
 
     /// Every time LifePath opens or charges: a backup when it is time for one.
