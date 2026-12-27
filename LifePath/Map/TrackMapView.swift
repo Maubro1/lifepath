@@ -109,10 +109,17 @@ struct TrackMapView: UIViewRepresentable {
         if let target, c.flown != target.id, map.bounds.width > 0 {
             c.flown = target.id
             c.centered = true
-            // Straight there: a flight zooms out on the way, and a panel that changed meanwhile left the map far out (owner, 27 Dec). The map
-            // adds its own margins, the panel among them; a tall panel (the opened list of steps) takes no more than a third of the screen.
-            let tall = max(0, map.layoutMargins.bottom - map.bounds.height / 3)
-            map.setVisibleMapRect(target.rect, edgePadding: UIEdgeInsets(top: 60, left: 16, bottom: 20 - tall, right: 16), animated: false)
+            // Straight there: a flight zooms out on the way, and a panel that changed meanwhile left the map far out (owner, 27 Dec). A tall
+            // panel (the opened list of steps) takes no more than a third of the screen. The map adds margins of its own, not quite the
+            // panel's height: so look where the place landed, and lift it when it is under the panel.
+            let third = map.bounds.height / 3, floor = map.bounds.height - min(third, map.safeAreaInsets.bottom + bottomInset) - 16
+            var pad = UIEdgeInsets(top: 60, left: 16, bottom: 16 - max(0, map.layoutMargins.bottom - third), right: 16)
+            for _ in 0..<3 {
+                map.setVisibleMapRect(target.rect, edgePadding: pad, animated: false)
+                let low = map.convert(MKMapPoint(x: target.rect.midX, y: target.rect.maxY).coordinate, toPointTo: map).y
+                guard low > floor + 1 else { break }
+                pad.bottom += low - floor
+            }
             if let a = target.area { c.spotlight.show(a, on: map) } else { c.spotlight.leave() }
         }
         if c.style?.satellite != satellite || c.style?.names != (satellite && c.appleNames) {
