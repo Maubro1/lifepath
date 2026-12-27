@@ -394,7 +394,7 @@ struct LinesContent: LayerContent {
     }
 
     /// The lines as outlines the map itself draws, for one zoom step: pictures come at a third of the screen's sharpness, however fine they
-    /// are made (owner, 27 Dec). One line per street, as thick as it was taken often. nil: too much to trace, or stopped.
+    /// are made (owner, 27 Dec). Your own trips, as thick as the street was taken often. nil: too much to trace, or stopped.
     func traced(_ box: MKMapRect, step: Int) async -> [Contours.Shape]? {
         let map = pow(2, Double(step)), pixel = map / 2   // map points in a screen point, and in a pixel
         let w = Int((box.width / pixel).rounded()), h = Int((box.height / pixel).rounded())
@@ -408,9 +408,9 @@ struct LinesContent: LayerContent {
             })
         }
         guard !trips.isEmpty else { return [] }
-        // Trips within 14 m are one street, or within 3.5 points up close; holes of a small courtyard close.
-        let streets = CentreLines.of(trips, width: w, height: h, reach: 2 * Swift.min(3.5, 14 / metres), hole: 2 * Swift.min(6, 22 / metres),
-                                     beside: Swift.max(2, 2 * Swift.min(2, 7 / metres)))
+        // Stray tracks up to 20 m beside a busy path go onto it; smoothed by 7 m or a point. Measured on the owner's diary (27 Dec): wider
+        // merges real paths, narrower leaves the streets lumpy.
+        let streets = CentreLines.of(trips, width: w, height: h, spread: 18 / metres, most: 40 / metres, soft: Swift.max(2, 14 / metres), beside: 2)
         guard !Task.isCancelled, let shapes = Self.shapes(streets, width: w, height: h, metres: metres, once: width, often: often) else { return nil }
         func place(_ r: [Contours.Point]) -> [Contours.Point] { r.map { (box.minX + $0.x * pixel, box.minY + $0.y * pixel) } }
         return shapes.map { (place($0.outer), $0.holes.map(place)) }
@@ -437,9 +437,10 @@ struct LinesContent: LayerContent {
         let gap = Swift.max(8 / metres, least / 2 * Swift.max(0, Swift.min(1, (metres - 2) / 3)))
         withExtendedLifetime(c) { SmallGaps.fill(data.assumingMemoryBound(to: UInt8.self), width: w, height: h, radius: gap) }
         // Softened a little and cut halfway: corners where streets meet get round, a line keeps its thickness.
-        let soft = withExtendedLifetime(c) { softened(data.assumingMemoryBound(to: UInt8.self), w, h, by: 0.27 * least) }
+        let soft = withExtendedLifetime(c) { softened(data.assumingMemoryBound(to: UInt8.self), w, h, by: 0.35 * least) }
+        // Finer than a tenth of a pixel only gave the phone up to twice the corners to draw.
         func centred(_ r: [Contours.Point]) -> [Contours.Point] { r.map { ($0.x + 0.5, $0.y + 0.5) } }
-        return soft.withUnsafeBufferPointer { Contours.shapes($0, width: w, height: h, cut: 127.5, within: 0.03, least: 2) }
+        return soft.withUnsafeBufferPointer { Contours.shapes($0, width: w, height: h, cut: 127.5, within: 0.1, least: 2) }
             .map { (centred($0.outer), $0.holes.map(centred)) }
     }
 

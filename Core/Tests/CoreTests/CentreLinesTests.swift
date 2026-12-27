@@ -2,37 +2,44 @@ import XCTest
 @testable import Core
 
 final class CentreLinesTests: XCTestCase {
-    private func of(_ t: [[CentreLines.Point]]) -> [CentreLines.Line] { CentreLines.of(t, width: 400, height: 300, reach: 7, hole: 12, beside: 4) }
+    private func of(_ t: [[CentreLines.Point]], soft: Double = 0) -> [CentreLines.Line] {
+        CentreLines.of(t, width: 400, height: 300, spread: 6, most: 14, soft: soft, beside: 2)
+    }
     private func across(_ y: Double) -> [CentreLines.Point] { [(20, y), (380, y)] }
+    private func middle(_ l: CentreLines.Line) -> [CentreLines.Point] { l.points.filter { $0.x > 60 && $0.x < 340 } }
 
-    func testTripsBesideEachOtherAreOneLineInTheMiddle() {
-        let l = of((0..<10).map { across(100 + Double($0)) })
-        XCTAssertEqual(l.count, 1)
-        XCTAssertTrue(l[0].points.dropFirst(3).dropLast(3).allSatisfy { abs($0.y - 105) < 1.5 })
-        XCTAssertEqual(l[0].passes[l[0].passes.count / 2], 10, accuracy: 2)
-        XCTAssertGreaterThan(l[0].points.map(\.x).max()! - l[0].points.map(\.x).min()!, 350)
+    /// The bug of 0.9.47: one stray track beside a busy street became a loop of its own and pulled the street aside.
+    func testAStrayTrackGoesOntoTheBusyStreet() {
+        let stray: [CentreLines.Point] = [(20, 100), (120, 100), (160, 110), (240, 110), (280, 100), (380, 100)]
+        let l = of(Array(repeating: across(100), count: 30) + [stray])
+        XCTAssertEqual(l.count, 31)
+        for t in l { XCTAssertTrue(middle(t).allSatisfy { abs($0.y - 100) < 2.5 }) }
+    }
+
+    func testATripOnItsOwnStaysExactlyWhereItWas() {
+        let l = of([[(20, 60), (200, 60), (200, 200), (380, 240)], across(20)])
+        XCTAssertEqual(l.count, 2)
+        for p in l[0].points where p.x < 199 { XCTAssertEqual(p.y, 60, accuracy: 0.01) }
+        XCTAssertTrue(l[0].points.contains { hypot($0.x - 200, $0.y - 200) < 0.01 })
+        XCTAssertTrue(l[0].passes.allSatisfy { $0 < 2.1 })
     }
 
     func testBothSidesOfACanalStayApart() {
-        let l = of([across(100), across(120)])
-        XCTAssertEqual(l.count, 2)
-        XCTAssertTrue(l.allSatisfy { $0.passes.allSatisfy { $0 < 1.5 } })
+        let l = of(Array(repeating: across(100), count: 5) + Array(repeating: across(120), count: 5))
+        for (i, t) in l.enumerated() { XCTAssertTrue(middle(t).allSatisfy { abs($0.y - (i < 5 ? 100 : 120)) < 2 }) }
     }
 
-    func testACrossingStaysJoinedWithoutKinks() {
-        let l = of([across(150), [(200, 20), (200, 280)]])
-        XCTAssertEqual(l.count, 2)   // both go straight on
-        for s in l {
-            for i in s.points.indices.dropFirst().dropLast() {
-                let a = s.points[i - 1], b = s.points[i], c = s.points[i + 1]
-                XCTAssertLessThan(abs(atan2((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x), (b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y))), 0.6)
-            }
-        }
+    func testPassesAreCountedAndNoTripIsLost() {
+        let l = of(Array(repeating: across(150), count: 10) + [[(200, 20), (200, 280)]], soft: 5)
+        XCTAssertEqual(l.count, 11)
+        XCTAssertEqual(l[0].passes[l[0].passes.count / 2], 10, accuracy: 2)
+        for t in l.prefix(10) { XCTAssertEqual(t.points[0].x, 20, accuracy: 0.1); XCTAssertEqual(t.points.last!.x, 380, accuracy: 0.1) }
+        XCTAssertLessThan(l[10].passes[0], 2)
     }
 
     func testAShortDeadEndStays() {
-        let l = of([[(20, 100), (200, 100), (200, 130), (200, 100), (380, 100)]])
-        XCTAssertGreaterThan(l.flatMap(\.points).map(\.y).max()!, 126)
+        let l = of([[(20, 100), (200, 100), (200, 130), (200, 100), (380, 100)]], soft: 5)
+        XCTAssertGreaterThan(l.flatMap(\.points).map(\.y).max()!, 120)
     }
 
     func testSliderPlaceAndThicknessAgree() {

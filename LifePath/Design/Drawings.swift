@@ -144,7 +144,7 @@ private enum Town {
     private static let narrow = [curve((-70, 146), (-20, 142), (40, 134), (104, 136)), curve((30, 50), (0, 46), (-24, 50)), curve((200, 124), (196, 160), (204, 230)),
                                  curve((150, 44), (180, 40), (206, 24)), curve((312, 70), (322, 30), (330, -6)), curve((262, 150), (310, 146), (350, 160))]
 
-    /// The trips, brought down to one line per street once.
+    /// The trips as the map draws them, worked out once.
     private static let streets: [CentreLines.Line] = {
         func part(_ road: [CGPoint], _ from: CGPoint, _ to: CGPoint) -> [CGPoint] {
             func at(_ p: CGPoint) -> Int { road.indices.min { hypot(road[$0].x - p.x, road[$0].y - p.y) < hypot(road[$1].x - p.x, road[$1].y - p.y) }! }
@@ -155,7 +155,7 @@ private enum Town {
             (30, main), (9, part(main, main[0], north[0]) + north), (5, Array(south.reversed()) + part(main, south[0], main[main.count - 1])), (1, park),
             (2, part(south, CGPoint(x: 104, y: 136), back[0]) + back + part(quay, back[back.count - 1], quay[0]))]
         return CentreLines.of(trips.flatMap { t in Array(repeating: t.way.map { (x: Double(2 * ($0.x + past)), y: Double(2 * ($0.y + past))) }, count: t.times) },
-                              width: Int(2 * (width + 2 * past)), height: Int(2 * (height + 2 * past)), reach: 7, hole: 12, beside: 4)
+                              width: Int(2 * (width + 2 * past)), height: Int(2 * (height + 2 * past)), spread: 6, most: 14, soft: 5, beside: 2)
     }()
 
     static func lines(once: Double, often: Double) -> Path {
