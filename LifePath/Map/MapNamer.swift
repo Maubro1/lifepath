@@ -85,7 +85,7 @@ struct Sight: Sendable {
 
     /// Sights come from Apple, a square of the map at a time, each asked for once; one question at once, as it allows about 50 a minute.
     private func look() {
-        guard search == nil, let v = view, let a = asked, a.labels.sights, v.metresPerPoint <= NameSource.sightsUpTo else { return }
+        guard search == nil, let v = view, let a = asked, a.labels == .all, v.metresPerPoint <= NameSource.sightsUpTo else { return }
         let side = pow(2, (log2(v.scale)).rounded(.up) + 10), half = max(v.width, v.height) / 2 * v.scale
         var cells: [(key: String, rect: MKMapRect, far: Double)] = []
         for i in Int((v.x - half) / side)...Int((v.x + half) / side) {
@@ -124,7 +124,7 @@ struct Sight: Sendable {
 
 /// Reads names from the downloaded map and the diary, and keeps the streets of the last tiles.
 actor NameSource {
-    static let sightsUpTo = 9.0, cityUpTo = 40.0, mineUpTo = 10.0   // metres in a screen point
+    static let sightsUpTo = 9.0, streetsUpTo = 6.0, cityUpTo = 40.0, mineUpTo = 10.0   // metres in a screen point
     private struct Street: Sendable { var id: Int64, name: String, first, last: Int64, line: [(x: Double, y: Double)] }
     private struct Part { var streets: [Street], stations: [(x: Double, y: Double)] }
     private var parts: [Tile: Part] = [:]
@@ -136,9 +136,9 @@ actor NameSource {
         if files == nil || Date().timeIntervalSince(looked) > 60 { files = MapStore.files(); looked = Date() }   // a map can come or go
         let metres = v.metresPerPoint, half = v.reach * v.scale
         let a = MKMapPoint(x: v.x - half, y: v.y + half).coordinate, b = MKMapPoint(x: v.x + half, y: v.y - half).coordinate
-        let streetsUpTo = labels == .some ? 4.0 : labels == .all ? 6.0 : labels == .mine ? NameSource.mineUpTo : 0
+        let streetsUpTo = labels == .mine ? NameSource.mineUpTo : NameSource.streetsUpTo
         var streets: [Int64: Street] = [:], stations: [(x: Double, y: Double)] = [], known = false
-        if metres <= max(streetsUpTo, NameSource.sightsUpTo) {
+        if metres <= max(streetsUpTo, labels == .all ? NameSource.sightsUpTo : 0) {
             let low = Tile(lat: a.latitude, lon: a.longitude), high = Tile(lat: b.latitude, lon: b.longitude)
             if parts.count > 150 { parts = parts.filter { (low.x...high.x).contains($0.key.x) && (low.y...high.y).contains($0.key.y) } }
             for x in low.x...high.x {
@@ -167,19 +167,19 @@ actor NameSource {
         }
         let near = { (p: MapNames.Point) in v.near(p) }
 
-        if metres <= NameSource.sightsUpTo, labels.sights {
+        if metres <= NameSource.sightsUpTo, labels == .all {
             // Of all the stops Apple knows only the one at each railway station.
             var stops: [Int: Double] = [:]
             for s in stations {
                 let best = sights.indices.filter { sights[$0].rank == 0 }.map { ($0, hypot(sights[$0].x - s.x, sights[$0].y - s.y)) }.min { $0.1 < $1.1 }
                 if let best, best.1 < 250 * v.scale / metres { stops[best.0] = min(best.1, stops[best.0] ?? .infinity) }
             }
-            let shown = sights.indices.filter { sights[$0].rank == 0 ? stops[$0] != nil : sights[$0].rank == 1 || labels == .all }
+            let shown = sights.indices.filter { sights[$0].rank > 0 || stops[$0] != nil }
             for s in shown.map({ sights[$0] }).sorted(by: { ($0.rank, $0.name.count, $0.name) < ($1.rank, $1.name.count, $1.name) }) {
                 let p = v.screen(s.x, s.y)
                 guard near(p) else { continue }
                 let size = NameLook.size(s.name, .sight), side = size.width / 2 - NameLook.dot
-                add(MapName(id: "p\(s.name)\(Int(s.x / 64))", text: s.name, kind: .sight, x: s.x, y: s.y, angle: 0, left: false), size, gap: labels == .all ? 5 : 14,
+                add(MapName(id: "p\(s.name)\(Int(s.x / 64))", text: s.name, kind: .sight, x: s.x, y: s.y, angle: 0, left: false), size, gap: 5,
                     spots: [.init(x: p.x + side, y: p.y), .init(x: p.x - side, y: p.y, variant: 1)])
             }
         }
@@ -219,14 +219,14 @@ actor NameSource {
                 let p = MKMapPoint(CLLocationCoordinate2D(latitude: (n.minLat + n.maxLat) / 2, longitude: (n.minLon + n.maxLon) / 2))
                 return (n, p.x, p.y, (n.maxLon - n.minLon) * 111_320 * cos(n.minLat * .pi / 180) / metres)
             }
-            // Those that fill a fair part of the screen; a city once its neighbourhoods get too small to name. Neighbourhoods only in All (owner, 27 Dec).
-            for z in sized.filter({ $0.n.level == 8 ? metres > (labels == .all ? 9 : 3) : labels == .all && $0.across < v.width * 2 }).sorted(by: { ($0.across, $0.n.id) > ($1.across, $1.n.id) }) {
+            // Those that fill a fair part of the screen; a city only from where the street names stop, neighbourhoods only in All (owner, 27 Dec).
+            for z in sized.filter({ $0.n.level == 8 ? metres > NameSource.streetsUpTo : labels == .all && $0.across < v.width * 2 }).sorted(by: { ($0.across, $0.n.id) > ($1.across, $1.n.id) }) {
                 let p = v.screen(z.x, z.y), size = NameLook.size(z.n.name, .area)
                 guard near(p), size.width < z.across * 1.2 else { continue }
                 add(MapName(id: "a\(z.n.id)", text: z.n.name, kind: .area, x: z.x, y: z.y, angle: 0, left: false), size, gap: 10,
                     spots: [(0, 0), (0, -24), (0, 24), (-40, 0), (40, 0), (0, -48), (0, 48)].map { .init(x: p.x + $0.0, y: p.y + $0.1) })
             }
-            if satellite, labels.sights {
+            if satellite, labels != .mine {
                 var long: [(name: String, line: [MapNames.Point], length: Double)] = []
                 for (name, all) in Dictionary(grouping: streets.values, by: \.name) {
                     for l in lines(all) {
@@ -236,8 +236,8 @@ actor NameSource {
                 for l in long.sorted(by: { ($0.length, $0.name) > ($1.length, $1.name) }) {   // long streets are the ones you steer by
                     if Task.isCancelled { break }
                     let size = NameLook.size(l.name, .street)
-                    guard l.length >= size.width * (labels == .all ? 1 : 1.5) else { continue }
-                    add(MapName(id: "s\(l.name)", text: l.name, kind: .street, x: 0, y: 0, angle: 0, left: false), size, gap: labels == .all ? 5 : 14,
+                    guard l.length >= size.width else { continue }
+                    add(MapName(id: "s\(l.name)", text: l.name, kind: .street, x: 0, y: 0, angle: 0, left: false), size, gap: 5,
                         spots: MapNames.along(l.line, width: size.width, kept: kept(l.name)).filter { near(($0.x, $0.y)) }, again: 450)
                 }
             }

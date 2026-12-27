@@ -44,7 +44,7 @@ struct LayersSheet: View {
                 }
                 Section("Names on the map") {
                     Picker("Labels", selection: $labels) {
-                        ForEach(MapLabels.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        ForEach(MapLabels.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                     .listRowSeparator(.hidden, edges: .bottom)
                     LabelsDrawing(labels: labels, satellite: satellite)
