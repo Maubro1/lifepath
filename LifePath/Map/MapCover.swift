@@ -31,6 +31,11 @@ class MapCover: UIView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Test only.
+    static func note(_ s: String) {
+        let u = URL.documentsDirectory.appending(path: "cover.txt"), old = (try? String(contentsOf: u, encoding: .utf8)) ?? ""
+        try? (old + "\(Int(CACurrentMediaTime() * 1000)) \(s)\n").write(to: u, atomically: true, encoding: .utf8)
+    }
     private var under = false   // under the pins; a map that has just been made has no place for those yet
 
     func attach(to map: MKMapView) {
@@ -42,6 +47,8 @@ class MapCover: UIView {
         let p = pins(map)
         guard p != nil || superview == nil else { return }
         under = p != nil
+        func tree(_ v: UIView, _ d: Int) -> String { d > 5 ? "" : String(repeating: " ", count: d) + "\(type(of: v)) \(v.frame)\n" + v.subviews.map { tree($0, d + 1) }.joined() }
+        Self.note("under pins: \(under)\n" + tree(map, 0))
         if let p, let around = p.superview { around.insertSubview(self, belowSubview: p) } else { map.insertSubview(self, at: min(1, map.subviews.count)) }
         frame = map.convert(map.bounds, to: superview)
     }
@@ -97,10 +104,12 @@ final class FogCover: MapCover {
             var ready: [FogContent] = []
             for s in sources { ready.append(await s.value) }
             let contents = ready
+            let t0 = CACurrentMediaTime()
             let work = Task.detached(priority: .userInitiated) { FogContent.picture(contents, box, pixel: pixel) }
             let found = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
             guard !Task.isCancelled, mine == round else { return }
             making = nil
+            Self.note("picture \(Int((CACurrentMediaTime() - t0) * 1000)) ms, \(found?.width ?? 0) x \(found?.height ?? 0), pixel \(Int(pixel)), known \(known)")
             guard let found, let image = found.image else { return }
             show(image, found.colour, box, pixel, known)
             moved()

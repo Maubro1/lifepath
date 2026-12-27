@@ -18,58 +18,20 @@ xcrun simctl privacy "$UDID" grant location-always app.lifepath.LifePath || true
 xcrun simctl location "$UDID" set 52.0880,5.1660 || true
 xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
 mkdir -p screens
-WAIT=15; if [ "$(uname -m)" = x86_64 ]; then WAIT=60; fi   # an Intel Mac draws the map far slower
-for appearance in light dark; do
-  xcrun simctl ui "$UDID" appearance "$appearance"
-  for screen in ${SCREENS:-streets fog heat you day settings}; do
-    xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen "$screen" -appearance "$appearance"
-    sleep "$WAIT"   # map tiles load over the network
-    xcrun simctl io "$UDID" screenshot "screens/$screen-$appearance.png"
-  done
+shot() { xcrun simctl io "$UDID" screenshot "screens/$1.png"; }
+open() { xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo "$@"; }
+notes() { cat "$(xcrun simctl get_app_container "$UDID" app.lifepath.LifePath data)/Documents/cover.txt" > "screens/$1.txt" || true; }
+for a in light dark; do
+  xcrun simctl ui "$UDID" appearance $a
+  open -screen fog -appearance $a; sleep 40; shot fog-$a
+  open -screen streets -area 2 -appearance $a -film 45; sleep 38; shot area-$a
+  xcrun simctl io "$UDID" recordVideo --codec h264 --force "screens/area-$a.mov" & P=$!
+  sleep 14; kill -INT $P; wait $P || true
 done
-# Other looks and choices, in both appearances.
-for appearance in light dark; do
-  xcrun simctl ui "$UDID" appearance "$appearance"
-  # Lines coloured by speed (the stored choice, passed as a launch argument).
-  xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen streets -appearance "$appearance" -lineColour "By speed"
-  sleep "$WAIT"
-  xcrun simctl io "$UDID" screenshot "screens/speed-$appearance.png"
-  # The layers panel with the top-speed choice, trips of 40 km/h and over hidden.
-  xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen streets -appearance "$appearance" -lineColour "By speed" -showFastTrips NO -layers 1
-  sleep "$WAIT"
-  xcrun simctl io "$UDID" screenshot "screens/layers-speed-$appearance.png"
-  # Every label Apple's map has, all lines equally thick; then the whole layers panel.
-  xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen streets -appearance "$appearance" -mapLabels All
-  sleep "$WAIT"
-  xcrun simctl io "$UDID" screenshot "screens/labels-$appearance.png"
-  xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen streets -appearance "$appearance" -mapLabels Some -layers 2
-  sleep "$WAIT"
-  xcrun simctl io "$UDID" screenshot "screens/layers-all-$appearance.png"
-  # The live breakdown while old trips are redone, opened.
-  xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen streets -appearance "$appearance" -progress 1
-  sleep "$WAIT"
-  xcrun simctl io "$UDID" screenshot "screens/progress-$appearance.png"
-  # The same card as it first appears, closed.
-  xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen streets -appearance "$appearance" -progress 2
-  sleep "$WAIT"
-  xcrun simctl io "$UDID" screenshot "screens/progress-closed-$appearance.png"
-  # The lower parts of Settings, and the preview of a restore.
-  for part in data map lines end; do
-    xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen settings -appearance "$appearance" -scroll "$part"
-    sleep 6
-    xcrun simctl io "$UDID" screenshot "screens/settings-$part-$appearance.png"
-  done
-  for map in downloading ready failed offer; do
-    xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen settings -appearance "$appearance" -scroll map -map "$map"
-    sleep 6
-    xcrun simctl io "$UDID" screenshot "screens/settings-map-$map-$appearance.png"
-  done
-  xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen settings -appearance "$appearance" -scroll data -restore 1
-  sleep 8
-  xcrun simctl io "$UDID" screenshot "screens/restore-$appearance.png"
-  # Lines by age, with the layers panel's age bar.
-  xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen streets -appearance "$appearance" -lineColour "By age" -layers 1
-  sleep "$WAIT"
-  xcrun simctl io "$UDID" screenshot "screens/layers-age-$appearance.png"
-done
-ls -l screens
+notes stills
+open -screen fog -appearance dark -film 60; sleep 50
+xcrun simctl io "$UDID" recordVideo --codec h264 --force "screens/fog.mov" & P=$!
+sleep 40; kill -INT $P; wait $P || true
+notes film
+open -screen fog -area 3 -satellite YES -appearance dark; sleep 45; shot area-fog-photo
+ls -la ~/Library/Logs/DiagnosticReports | grep -i lifepath > screens/crashes.txt 2>&1 || true
