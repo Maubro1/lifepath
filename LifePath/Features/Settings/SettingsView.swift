@@ -195,11 +195,13 @@ struct SettingsView: View {
             Toggle("Download street maps", isOn: settings.$downloadStreets).id("map")
             Toggle("Also on mobile data", isOn: settings.$streetsOnCellular).disabled(!settings.downloadStreets)
         } header: { Text("Map") } footer: {
-            Text("Puts your lines on the real streets and rails. LifePath only asks for pieces of the map, and for train rides roughly where they start and end.")
+            Text("Puts your lines on the real streets and rails. LifePath only asks for pieces of the map, for train rides roughly where they start and end, and for districts which town.")
         }
         Section {
             Toggle("Count cycling in Streets walked", isOn: settings.$countCycling).listRowSeparator(.hidden)
             CountsDrawing(cycling: settings.countCycling)
+        } footer: {
+            Text("Districts are complete for the Netherlands only, with official borders from Statistics Netherlands (CBS). Elsewhere you see those the map has.")
         }
     }
 

@@ -150,6 +150,10 @@ public final class Diary: Sendable {
             // Cities have their districts, and a border at every level a country draws them: ask again. Stored shapes stay until then.
             try db.execute(sql: "DELETE FROM areaTile")
         }
+        migrator.registerMigration("v17") { db in
+            // Dutch towns without districts are found while the streets are counted: count once more.
+            try db.execute(sql: "INSERT OR REPLACE INTO meta(key, value) VALUES ('coverageDirty', '1')")
+        }
         return migrator
     }
 
@@ -754,7 +758,7 @@ public final class Diary: Sendable {
     }
 
     /// Borders found for a tile; the tile is then marked so its borders are not asked for again.
-    public func saveAreas(_ areas: [Area], tile: Tile) throws {
+    public func saveAreas(_ areas: [Area], tile: Tile? = nil) throws {
         try pool.write { db in
             for a in areas {
                 let b = a.bounds
@@ -763,7 +767,7 @@ public final class Diary: Sendable {
                 try db.execute(sql: "INSERT OR REPLACE INTO area(id, level, name, minLat, maxLat, minLon, maxLon, rings, holes) VALUES (?,?,?,?,?,?,?,?,?)",
                                arguments: row)
             }
-            try db.execute(sql: "INSERT OR REPLACE INTO areaTile(x, y) VALUES (?, ?)", arguments: [tile.x, tile.y])
+            if let tile { try db.execute(sql: "INSERT OR REPLACE INTO areaTile(x, y) VALUES (?, ?)", arguments: [tile.x, tile.y]) }
         }
     }
 

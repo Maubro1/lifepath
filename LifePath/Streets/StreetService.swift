@@ -101,7 +101,7 @@ enum StreetService {
         var backoff = try diary.meta("streetsBackoff").flatMap(TimeInterval.init) ?? 0
         var retryAt = try diary.meta("streetsRetryAt").flatMap(TimeInterval.init) ?? 0, offline = false
         var left = try diary.unmatched(version: version)
-        if download, try !left.isEmpty || diary.meta("askFrom")?.isEmpty == false || !diary.tilesWithoutAreas().isEmpty, now.timeIntervalSince1970 >= retryAt {
+        if download, try !left.isEmpty || diary.meta("askFrom")?.isEmpty == false || !diary.tilesWithoutAreas().isEmpty || diary.meta("districtsWanted")?.isEmpty == false, now.timeIntervalSince1970 >= retryAt {
             // The two newest trips first, the rest in random order: pieces no server ever delivers can't keep the same trips from their turn.
             left = Array(left.prefix(2)) + left.dropFirst(2).shuffled()
             let net = Downloads(session: makeSession(cellular: cellular))
@@ -130,6 +130,7 @@ enum StreetService {
                     }
                 }
                 try finish(diary, &count)
+                if try await fetchDistricts(net.session, diary) { try finish(diary, &count) }
             }
             // Three pieces that every server failed: the servers are struggling, so downloads pause, remembered across launches: 60 s,
             // doubling to 30 min.
@@ -318,6 +319,14 @@ enum StreetService {
         }
         try diary.saveCoverage(coverage)
         for bike in [false, true] { try diary.saveProgress(Array((places[bike] ?? [:]).values), covered: covered[bike] ?? [:], bike: bike) }
+        let total = (places[true] ?? [:]).mapValues(\.total), seen = Set((try diary.meta("districtsAsked") ?? "").split(separator: ","))
+        let waiting = try diary.tilesWithoutAreas().map(\.bounds)   // a town with borders still to come may get its districts from the map
+        let bare = Areas.cities(in: areas).filter { city in
+            !waiting.contains { city.contains(lat: ($0.minLat + $0.maxLat) / 2, lon: ($0.minLon + $0.maxLon) / 2) }
+        }.filter {
+            total[$0.id] != nil && !seen.contains("\($0.id)") && DutchDistricts.url($0, finer: false) != nil && Areas.lacksDistricts($0, in: areas, total: total)
+        }
+        try diary.setMeta("districtsWanted", bare.map { String($0.id) }.joined(separator: ","))
         if recount { try diary.setMeta("countedFrom", "") }
         if try diary.meta("coverageDirty") == "counting" { try diary.setMeta("coverageDirty", "0") }   // else days were deleted meanwhile
         count.walked = " walked=\(coverage.onFoot)/\(coverage.total)"
@@ -491,6 +500,32 @@ enum StreetService {
         let needed = index.missing.filter { stored[$0.key] != $0.value }
         guard !needed.isEmpty else { return index.areas }
         return try index.areas + OSM.parseAreas(await post(OSM.areaGeometryQuery(ids: needed.keys.sorted()), session), known: needed).areas
+    }
+
+    /// The official districts of each Dutch town that has none on the map, asked once (`DutchDistricts`). True when some came.
+    private static func fetchDistricts(_ session: URLSession, _ diary: Diary) async throws -> Bool {
+        let wanted = try (diary.meta("districtsWanted") ?? "").split(separator: ",")
+        guard !wanted.isEmpty else { return false }
+        let cities = try diary.areas(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180).filter { wanted.contains("\($0.id)") }
+        var came = false
+        for city in cities {
+            do {
+                var found: [Area] = []
+                for finer in [false, true] where found.count < 2 {
+                    guard let url = DutchDistricts.url(city, finer: finer) else { break }
+                    let (data, response) = try await session.data(from: url)
+                    guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+                    found = try DutchDistricts.parse(data, city: city)
+                }
+                try diary.saveAreas(found)
+                try diary.setMeta("districtsAsked", (diary.meta("districtsAsked") ?? "") + "\(city.id),")
+                if !found.isEmpty { came = true; try diary.setMeta("coverageDirty", "1") }
+            } catch {
+                if Task.isCancelled { throw CancellationError() }
+                break   // the next run asks again
+            }
+        }
+        return came
     }
 
     /// One query, tried on each server in turn from the last one that answered; the phone's own lack of network ends it at once.

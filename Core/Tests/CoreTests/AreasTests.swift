@@ -128,6 +128,27 @@ final class AreasTests: XCTestCase {
         XCTAssertEqual(try OSM.parseAreas(all, holding: doc(greater, count)).missing.mapValues(\.level), [5: 7, 8: 8])
     }
 
+    func testDutchDistricts() throws {
+        func box(_ id: Int64, _ level: Int, _ a: Double, _ b: Double, _ c: Double, _ d: Double) -> Area {
+            Area(id: id, level: level, name: "\(id)", rings: [[(a, b), (a, d), (c, d), (c, b), (a, b)]], holes: [])
+        }
+        let city = box(1, 8, 52.0, 5.0, 52.1, 5.1), same = box(2, 10, 52.0, 5.0, 52.1, 5.099)   // the town drawn once more
+        XCTAssertTrue(Areas.districts(of: city, in: [city, same]).isEmpty)
+        XCTAssertTrue(Areas.lacksDistricts(city, in: [city, same], total: [1: 10, 2: 10]))
+        func feature(_ code: String, _ name: String, _ x: Double, water: String = "NEE") -> String {
+            "{\"properties\":{\"wijkcode\":\"\(code)\",\"wijknaam\":\"\(name)\",\"water\":\"\(water)\"},\"geometry\":{\"type\":\"MultiPolygon\",\"coordinates\":[[[[\(x),51.999],[\(x + 0.04),51.999],[\(x + 0.04),52.1],[\(x),52.1],[\(x),51.999]]]]}}"
+        }
+        let answer = [feature("WK000101", "Wijk 01 Binnenstad", 5), feature("WK0001AB", "Oost", 5.045), feature("WK000200", "Wijk 02 Elders", 5.1),
+                      feature("WK000109", "Wijk 09", 5), feature("WK000199", "Water", 5, water: "JA")]
+        let found = try DutchDistricts.parse(Data("{\"features\":[\(answer.joined(separator: ","))]}".utf8), city: city), all = [city, same] + found
+        XCTAssertEqual(found.map(\.name), ["Binnenstad", "Oost"])
+        XCTAssertEqual(Set(Areas.districts(of: city, in: all).map(\.name)), ["Binnenstad", "Oost"])
+        XCTAssertFalse(Areas.lacksDistricts(city, in: all, total: [1: 10, 2: 10, found[0].id: 5, found[1].id: 4]))
+        XCTAssertEqual(Areas.locate(lat: 52.05, lon: 5.01, in: all).neighbourhood?.name, "Binnenstad")   // drawn a little over the city's border
+        XCTAssertNotNil(DutchDistricts.url(city, finer: false))
+        XCTAssertNil(DutchDistricts.url(box(3, 8, 48.8, 2.2, 48.9, 2.4), finer: false))
+    }
+
     func testDistricts() {
         func box(_ id: Int64, _ level: Int, _ a: Double, _ b: Double, _ c: Double, _ d: Double) -> Area {
             Area(id: id, level: level, name: "\(id)", rings: [[(a, b), (a, d), (c, d), (c, b), (a, b)]], holes: [])

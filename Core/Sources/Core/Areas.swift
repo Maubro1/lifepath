@@ -3,7 +3,7 @@ import Foundation
 /// A city or a part of one, from OSM. `level` is LifePath's own (`OSM.parseAreas`): 8 a municipality, 7 a city drawn above that level (London),
 /// both also for one inside another 7, a borough; 9 and up the smaller parts: 12 for place boundaries and place areas.
 public struct Area: Sendable, Equatable {
-    public var id: Int64          // relation id; a closed way is stored as -way id
+    public var id: Int64          // relation id; a closed way is stored as -way id, an official Dutch district as minus its code
     public var level: Int
     public var name: String
     public let rings: [[(lat: Double, lon: Double)]]   // outer rings, closed
@@ -92,10 +92,11 @@ public enum Areas {
         let holding = areas.filter { $0.contains(lat: lat, lon: lon) }.sorted { $0.size < $1.size }
         guard let city = holding.last(where: { $0.level == 7 }) ?? holding.first(where: { $0.level == 8 }) else { return (nil, nil, []) }
         // shortcut: a part counts as inside its city when its bounding box is, upgrade to a polygon test if borders overlap oddly
-        let b = city.bounds
+        // A kilometre of room: official districts follow the city's border as another map draws it.
+        let b = city.bounds, room = 0.01
         let parts = holding.prefix { $0.id != city.id }.filter { a in
             let x = a.bounds
-            return x.minLat >= b.minLat && x.maxLat <= b.maxLat && x.minLon >= b.minLon && x.maxLon <= b.maxLon
+            return x.minLat >= b.minLat - room && x.maxLat <= b.maxLat + room && x.minLon >= b.minLon - room && x.maxLon <= b.maxLon + room
         }
         return (city, parts.first ?? city, parts)
     }
@@ -114,7 +115,7 @@ public enum Areas {
 
     /// The districts of a city: its largest parts that lie in no other part. Countries number them differently, so only where they lie counts.
     /// A part that fills more than half the city is the town itself (Utrecht in Utrecht, beside three villages): the parts inside it instead.
-    /// So is one that a single part fills: New York County is Manhattan.
+    /// So is one that a single part fills: New York County is Manhattan. One that is the whole city again is no district either.
     public static func districts(of city: Area, in areas: [Area]) -> [Area] {
         var left = parts(of: city, in: areas).map { (area: $0, size: $0.size) }
         func inside(_ a: (area: Area, size: Double), _ b: (area: Area, size: Double)) -> Bool {
@@ -124,9 +125,15 @@ public enum Areas {
             let top = left.filter { a in !left.contains { inside(a, $0) } }
             guard let town = top.first(where: { t in
                 let within = left.filter { inside($0, t) }
-                return within.count > 1 && t.size > city.size / 2 || within.contains { $0.size > 0.85 * t.size }
+                return t.size > 0.85 * city.size || within.count > 1 && t.size > city.size / 2 || within.contains { $0.size > 0.85 * t.size }
             }) else { return top.map(\.area) }
             left.removeAll { $0.area.id == town.area.id }
         }
+    }
+
+    /// Whether most of a city shows no districts: fewer than 4 in 5 of its streets (`total` per area) lie in one. The town itself is none.
+    public static func lacksDistricts(_ city: Area, in areas: [Area], total: [Int64: Int]) -> Bool {
+        let own = districts(of: city, in: areas).filter { $0.size <= city.size / 2 }
+        return own.reduce(0) { $0 + (total[$1.id] ?? 0) } * 5 < (total[city.id] ?? 0) * 4
     }
 }
