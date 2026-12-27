@@ -67,10 +67,10 @@ enum NameLook {
     }
 }
 
-/// A name on the map. It moves with its spot instead of blinking when the map finds a better one.
+/// A name on the map, in one place for as long as it shows.
 final class NameAnnotation: NSObject, MKAnnotation {
-    @objc dynamic var coordinate: CLLocationCoordinate2D
-    var name: MapName
+    let coordinate: CLLocationCoordinate2D, name: MapName
+    var leaving = false   // fading out
     init(_ n: MapName) { name = n; coordinate = MKMapPoint(x: n.x, y: n.y).coordinate }
 }
 

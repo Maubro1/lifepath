@@ -247,7 +247,7 @@ struct LabelsDrawing: View {
     private func shown(_ kind: MapName.Kind, _ text: String, _ from: Int) -> Double {
         if !satellite, kind == .street { return 1 }   // Apple's own, always there
         if labels == .mine { return kind == .area && from == 0 || text == "Main Street" ? 1 : 0 }
-        return from < (MapLabels.allCases.firstIndex(of: labels) ?? 0) ? 1 : 0
+        return labels == .all || labels == .streets && from == 0 ? 1 : 0
     }
 
     private func streets(_ g: inout GraphicsContext, _ size: CGSize) {
@@ -267,7 +267,7 @@ struct LabelsDrawing: View {
         switch (satellite, labels) {
         case (true, .off): "Only the photo and your lines"
         case (false, .off), (false, .streets): "Apple's own street and town names, which always stay on this map"
-        case (true, .streets): "Streets, and the city when you zoom out"
+        case (true, .streets): "Every street, smaller ones as you zoom in, and the city when you zoom out"
         case (true, .all): "Streets, neighbourhoods, stations, sights and parks, and the city when you zoom out"
         case (true, .mine): "The streets you take most, and the city when you zoom out"
         case (false, .mine): "The streets you take most, on top of the names of the map itself"

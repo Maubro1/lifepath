@@ -56,4 +56,15 @@ final class MapNamesTests: XCTestCase {
         XCTAssertEqual(MapNames.joined([(1, 1, [(0, 0), (5, 5), (0, 0)])]).count, 1)   // a loop ends
         XCTAssertEqual(MapNames.wrapped("Breedstraat en Plompetorengracht en omgeving", most: 17), ["Breedstraat en", "Plompetorengracht", "en omgeving"])
     }
+
+    func testNamesOnTheMapStayPut() {
+        func name(_ x: Double, held: [MapNames.Spot] = []) -> MapNames.Name { .init(width: 40, height: 10, gap: 5, spots: [.init(x: x, y: 0), .init(x: x + 100, y: 0)], held: held) }
+        // A more important new name in the way: the one that stands there stays, the new one looks elsewhere.
+        let r = MapNames.placed([name(0), name(500, held: [.init(x: 10, y: 0)])])
+        XCTAssertEqual(r.first { $0.name == 1 }?.spot.x, 10)
+        XCTAssertEqual(r.first { $0.name == 0 }?.spot.x, 100)
+        // Closer than a new name may come is fine, touching is not: then the less important one goes, and nothing new comes while zooming.
+        XCTAssertEqual(MapNames.placed([name(0, held: [.init(x: 0, y: 0)]), name(500, held: [.init(x: 41, y: 0)]), name(900)], onlyHeld: true).map(\.name), [0, 1])
+        XCTAssertEqual(MapNames.placed([name(0, held: [.init(x: 0, y: 0)]), name(500, held: [.init(x: 39, y: 0)])], onlyHeld: true).map(\.name), [0])
+    }
 }

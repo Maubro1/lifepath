@@ -221,22 +221,16 @@ struct TrackMapView: UIViewRepresentable {
             namer.update(v, labels: parent.labels, satellite: parent.satellite, places: parent.data?.places ?? [], still: still)
         }
 
-        /// Names that stay keep their place on screen, so only what changes fades in.
+        /// Names that stay are left alone; the others fade in and out, and none ever slides.
         func show(_ names: [MapName], apple: Bool, on map: MKMapView) {
-            let close = 40 * map.visibleMapRect.width / max(1, map.bounds.width)
-            var old = Dictionary(grouping: map.annotations.compactMap { $0 as? NameAnnotation }, by: \.name.id), fresh: [NameAnnotation] = []
+            var old = Dictionary(grouping: map.annotations.compactMap { $0 as? NameAnnotation }.filter { !$0.leaving }, by: \.name.id), fresh: [NameAnnotation] = []
             for n in names {
-                guard let i = old[n.id]?.firstIndex(where: { $0.name.left == n.left && hypot($0.name.x - n.x, $0.name.y - n.y) < close }), let a = old[n.id]?.remove(at: i) else {
-                    fresh.append(NameAnnotation(n)); continue
-                }
-                guard a.name.x != n.x || a.name.y != n.y || a.name.angle != n.angle else { continue }
-                a.name = n
-                UIView.animate(withDuration: 0.2) {
-                    a.coordinate = MKMapPoint(x: n.x, y: n.y).coordinate
-                    (map.view(for: a) as? NameMarkerView)?.turn(n, heading: self.heading)
-                }
+                if let i = old[n.id]?.firstIndex(where: { $0.name.left == n.left && $0.name.x == n.x && $0.name.y == n.y }) { old[n.id]?.remove(at: i) }
+                else { fresh.append(NameAnnotation(n)) }
             }
-            map.removeAnnotations(old.values.flatMap { $0 })
+            let gone = old.values.flatMap { $0 }
+            for a in gone { a.leaving = true }
+            UIView.animate(withDuration: 0.2) { for a in gone { map.view(for: a)?.alpha = 0 } } completion: { _ in map.removeAnnotations(gone) }
             map.addAnnotations(fresh)
             if apple != appleNames {
                 appleNames = apple
