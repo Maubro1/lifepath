@@ -16,8 +16,9 @@ public enum MapNames {
         public var spots: [Spot]                // best first
         public var again: Double                // how far apart the same name may stand twice; infinity: once
         public var held: [Spot]                 // where it stands now: it stays there until something touches it
-        public init(width: Double, height: Double, gap: Double, spots: [Spot], again: Double = .infinity, held: [Spot] = []) {
-            self.width = width; self.height = height; self.gap = gap; self.spots = spots; self.again = again; self.held = held
+        public var main: Bool                   // a main road: may stand closer to others, and another name steps aside for it
+        public init(width: Double, height: Double, gap: Double, spots: [Spot], again: Double = .infinity, held: [Spot] = [], main: Bool = false) {
+            self.width = width; self.height = height; self.gap = gap; self.spots = spots; self.again = again; self.held = held; self.main = main
         }
     }
 
@@ -37,15 +38,37 @@ public enum MapNames {
             }
         }
         if onlyHeld { return out }
+        let first = boxes.count - out.count   // box `first + k` belongs to `out[k]`
+        /// Room for a main road that found none: the one name in its way goes to another of its own spots.
+        func aside(_ i: Int) -> Spot? {
+            let n = names[i]
+            for s in n.spots.prefix(40) {
+                let grown = Box(s, n.width + 2 * n.gap, n.height + 2 * n.gap), hit = boxes.indices.filter { boxes[$0].touches(grown) }
+                guard hit.count == 1, hit[0] >= first else { continue }
+                let k = hit[0] - first, j = out[k].name, m = names[j]
+                guard let t = m.spots.prefix(40).first(where: { t in
+                    let b = Box(t, m.width + 2 * m.gap, m.height + 2 * m.gap)
+                    return !b.touches(Box(s, n.width, n.height)) && !boxes.indices.contains { $0 != hit[0] && boxes[$0].touches(b) }
+                }) else { continue }
+                boxes[hit[0]] = Box(t, m.width, m.height)
+                own[j] = own[j].map { $0 == out[k].spot ? t : $0 }
+                out[k].spot = t
+                return s
+            }
+            return nil
+        }
         for twice in [false, true] {
             for (i, n) in names.enumerated() where twice ? n.again < .infinity && !own[i].isEmpty : own[i].isEmpty {
-                for s in n.spots {
+                for (s, gap) in n.spots.map({ ($0, n.gap) }) + (n.main && !twice ? n.spots.map { ($0, 1) } : []) {
                     if out.count >= most { return out }
                     if own[i].contains(where: { hypot($0.x - s.x, $0.y - s.y) < n.again }) { continue }
-                    let grown = Box(s, n.width + 2 * n.gap, n.height + 2 * n.gap)
+                    let grown = Box(s, n.width + 2 * gap, n.height + 2 * gap)
                     if boxes.contains(where: { $0.touches(grown) }) { continue }
                     boxes.append(Box(s, n.width, n.height)); own[i].append(s); out.append((i, s))
                     if !twice { break }
+                }
+                if !twice, n.main, own[i].isEmpty, out.count < most, let s = aside(i) {
+                    boxes.append(Box(s, n.width, n.height)); own[i].append(s); out.append((i, s))
                 }
             }
         }

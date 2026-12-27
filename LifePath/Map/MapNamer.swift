@@ -166,7 +166,7 @@ actor NameSource {
 
         var wanted: [MapName] = [], boxes: [MapNames.Name] = []
         let standing = Dictionary(grouping: old, by: \.id)
-        func add(_ n: MapName, _ size: CGSize, gap: Double, spots: [MapNames.Spot], again: Double = .infinity) {
+        func add(_ n: MapName, _ size: CGSize, gap: Double, spots: [MapNames.Spot], again: Double = .infinity, main: Bool = false) {
             guard !spots.isEmpty else { return }
             let held = (standing[n.id] ?? []).compactMap { o -> MapNames.Spot? in
                 if n.kind == .sight { return spots.first { ($0.variant == 1) == o.left } }
@@ -175,7 +175,7 @@ actor NameSource {
                 if n.kind == .street, !spots.contains(where: { hypot($0.x - p.x, $0.y - p.y) < 6 && abs(remainder($0.angle - angle, .pi)) < 0.15 }) { return nil }
                 return v.near(p) ? .init(x: p.x, y: p.y, angle: angle) : nil
             }
-            wanted.append(n); boxes.append(MapNames.Name(width: size.width, height: size.height, gap: gap, spots: spots, again: again, held: held))
+            wanted.append(n); boxes.append(MapNames.Name(width: size.width, height: size.height, gap: gap, spots: spots, again: again, held: held, main: main))
         }
         let near = { (p: MapNames.Point) in v.near(p) }
 
@@ -242,15 +242,16 @@ actor NameSource {
                 // One entry for all parts of a street: every street gets a name before any gets a second one.
                 let long = Dictionary(grouping: streets.values, by: \.name).compactMap { name, all -> (name: String, lines: [[MapNames.Point]], length: Double)? in
                     let l = lines(all).map { l in (l, zip(l, l.dropFirst()).reduce(0) { $0 + hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y) }) }.sorted { $0.1 > $1.1 }
-                    return l.first.map { (name, l.map(\.0), $0.1) }
+                    return l.isEmpty ? nil : (name, l.map(\.0), l.reduce(0) { $0 + ($1.0.first! == $1.0.last! ? 0 : $1.1) })
                 }
-                for l in long.sorted(by: { ($0.length, $0.name) > ($1.length, $1.name) }) {   // long streets are the ones you steer by
+                for l in long.sorted(by: { ($0.length, $0.name) > ($1.length, $1.name) }) {   // all lanes together: a main road has several, however short it is; the outline of a square does not count
                     if Task.isCancelled { break }
-                    let size = NameLook.size(l.name, .street), stood = kept(l.name)
-                    // Every street gets its name once there is room (owner, 27 Dec): zoomed in, it may stick out past a short or winding one.
-                    let ways = [(part: 1.0, bend: 3.0, below: Double.infinity), (0.7, 5, 1.5), (0.4, 7, 0.7)].filter { metres < $0.below }
+                    let size = NameLook.size(l.name, .street), stood = kept(l.name), main = l.length > 2 * size.width
+                    // Every street gets its name once there is room (owner, 27 Dec): zoomed in, it may stick out past a short or winding one,
+                    // and past a main road at any zoom.
+                    let ways = [(part: 1.0, bend: 3.0, below: Double.infinity), (main ? 0.55 : 0.65, 5, main ? .infinity : 1.5), (0.4, 7, 0.7)].filter { metres < $0.below }
                     add(MapName(id: "s\(l.name)", text: l.name, kind: .street, x: 0, y: 0, angle: 0, left: false), size, gap: 5,
-                        spots: ways.flatMap { w in l.lines.flatMap { MapNames.along($0, width: size.width * w.part, kept: stood, bend: w.bend) } }.filter { near(($0.x, $0.y)) }, again: 450)
+                        spots: ways.flatMap { w in l.lines.flatMap { MapNames.along($0, width: size.width * w.part, kept: stood, bend: w.bend, step: 8) } }.filter { near(($0.x, $0.y)) }, again: 450, main: main)
                 }
             }
         }
