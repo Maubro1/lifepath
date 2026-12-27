@@ -41,9 +41,9 @@ struct Sight: Sendable {
 
 /// Finds the names for what the map shows and where they fit, off the main thread.
 @MainActor final class MapNamer {
-    private struct Asked: Equatable { var labels: MapLabels, satellite: Bool, pins: Int }
+    private struct Asked: Equatable { var labels: MapLabels, own: Bool, pins: Int }
 
-    var show: ([MapName], Bool) -> Void = { _, _ in }   // the names, and whether Apple's own are needed on a satellite photo
+    var show: ([MapName], Bool) -> Void = { _, _ in }   // the names, and whether Apple's own are needed
     private var view: NameView?
     private var asked: Asked?
     private var pins: [Place] = []
@@ -58,10 +58,10 @@ struct Sight: Sendable {
     private var search: Task<Void, Never>?
 
     /// Called for every step of a moving map: works only when names could run out or into each other.
-    func update(_ v: NameView, labels: MapLabels, satellite: Bool, places: [Place], still: Bool) {
+    func update(_ v: NameView, labels: MapLabels, own: Bool, places: [Place], still: Bool) {
         var h = Hasher()
         for p in places { h.combine(p.id); h.combine(p.name); h.combine(p.pin?.lat); h.combine(p.pin?.lon) }
-        view = v; resting = still; asked = Asked(labels: labels, satellite: satellite, pins: h.finalize()); pins = places
+        view = v; resting = still; asked = Asked(labels: labels, own: own, pins: h.finalize()); pins = places
         if let d = done, d.asked == asked {
             let zoom = v.scale / d.view.scale, moved = hypot(v.x - d.view.x, v.y - d.view.y) / d.view.scale
             let turned = abs(remainder(v.heading - d.view.heading, 2 * .pi))
@@ -80,7 +80,7 @@ struct Sight: Sendable {
         // While you zoom, names only leave; new ones come once the map rests (owner, 27 Dec: keep it calm).
         let calm = !resting && done.map { $0.asked == a && abs(v.scale / $0.view.scale - 1) > 0.03 } ?? false
         task = Task {
-            let found = await source.names(v, labels: a.labels, satellite: a.satellite, sights: known, pins: pins, old: old, calm: calm, diary: diary)
+            let found = await source.names(v, labels: a.labels, own: a.own, sights: known, pins: pins, old: old, calm: calm, diary: diary)
             names = found.names; done = (v, a, calm); task = nil
             show(found.names, found.apple)
             if again { again = false; start() }
@@ -135,7 +135,7 @@ actor NameSource {
     private var passes = MapPasses(), counted = Set<Tile>(), countedTo: Date?
     private var files: [MapFile]?, looked = Date.distantPast
 
-    func names(_ v: NameView, labels: MapLabels, satellite: Bool, sights: [Sight], pins: [Place], old: [MapName], calm: Bool, diary: Diary) -> (names: [MapName], apple: Bool) {
+    func names(_ v: NameView, labels: MapLabels, own: Bool, sights: [Sight], pins: [Place], old: [MapName], calm: Bool, diary: Diary) -> (names: [MapName], apple: Bool) {
         if labels == .off { return ([], false) }
         if files == nil || Date().timeIntervalSince(looked) > 60 { files = MapStore.files(); looked = Date() }   // a map can come or go
         let metres = v.metresPerPoint, half = v.reach * v.scale
@@ -155,14 +155,14 @@ actor NameSource {
         }
         if labels == .mine, metres <= streetsUpTo { count(from: Tile(lat: a.latitude, lon: a.longitude), to: Tile(lat: b.latitude, lon: b.longitude), diary) }
         var areas: [Int64: AreaName] = [:]
-        if satellite, metres <= NameSource.cityUpTo {
+        if own, metres <= NameSource.cityUpTo {
             for f in files ?? [] { for n in (try? f.areaNames(minLat: a.latitude, maxLat: b.latitude, minLon: a.longitude, maxLon: b.longitude)) ?? [] { areas[n.id] = n } }
             for n in (try? diary.areaNames(minLat: a.latitude, maxLat: b.latitude, minLon: a.longitude, maxLon: b.longitude)) ?? [] { areas[n.id] = n }
             let c = MKMapPoint(x: v.x, y: v.y).coordinate
             known = areas.values.contains { $0.minLat <= c.latitude && $0.maxLat >= c.latitude && $0.minLon <= c.longitude && $0.maxLon >= c.longitude }
         }
-        // Far out, and where no streets of ours are stored: Apple's own names, or a photo would have none.
-        let apple = satellite && !known
+        // Far out, and where no streets of ours are stored: Apple's own names, or the map would have none.
+        let apple = !own || !known
 
         var wanted: [MapName] = [], boxes: [MapNames.Name] = []
         let standing = Dictionary(grouping: old, by: \.id)
@@ -238,7 +238,7 @@ actor NameSource {
                 add(MapName(id: "a\(z.n.id)", text: z.n.name, kind: .area, x: z.x, y: z.y, angle: 0, left: false), size, gap: 10,
                     spots: [(0, 0), (0, -24), (0, 24), (-40, 0), (40, 0), (0, -48), (0, 48)].map { .init(x: p.x + $0.0, y: p.y + $0.1) })
             }
-            if satellite, labels != .mine {
+            if labels != .mine {
                 // One entry for all parts of a street: every street gets a name before any gets a second one.
                 let long = Dictionary(grouping: streets.values, by: \.name).compactMap { name, all -> (name: String, lines: [[MapNames.Point]], length: Double)? in
                     let l = lines(all).map { l in (l, zip(l, l.dropFirst()).reduce(0) { $0 + hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y) }) }.sorted { $0.1 > $1.1 }

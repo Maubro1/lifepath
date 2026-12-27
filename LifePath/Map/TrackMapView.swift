@@ -8,6 +8,16 @@ final class PlaceAnnotation: MKPointAnnotation {
     var totalSeconds = 0.0
 }
 
+/// MapKit's own switch for every name it draws, one that Apple does not document. On an iOS without it the names stay, as before.
+@MainActor @objc private protocol NameSwitch {
+    @objc(_showsLabels) var showsAppleNames: Bool { get }
+    @objc(_setShowsLabels:) func setShowsAppleNames(_ on: Bool)
+}
+
+extension MKMapView {
+    static let canHideNames = instancesRespond(to: Selector(("_setShowsLabels:"))) && instancesRespond(to: Selector(("_showsLabels")))
+}
+
 struct TrackMapView: UIViewRepresentable {
     let data: MapData?
     let mode: MapMode
@@ -207,7 +217,15 @@ struct TrackMapView: UIViewRepresentable {
             findNames(map, still: true)
         }
 
+        /// Checked at every update and move, and against the map itself: under None they once came and went by themselves (owner, 27 Dec).
+        private func switchNames(_ map: MKMapView) {
+            guard MKMapView.canHideNames else { return }
+            let on = parent.satellite || parent.labels != .off && appleNames   // on a photo the map style decides
+            if (map as AnyObject).showsAppleNames != on { (map as AnyObject).setShowsAppleNames?(on) }
+        }
+
         func findNames(_ map: MKMapView, still: Bool) {
+            switchNames(map)
             guard parent.visible, map.bounds.width > 0 else { return }
             let c = CGPoint(x: map.bounds.midX, y: map.bounds.midY)
             let p = MKMapPoint(map.convert(c, toCoordinateFrom: map)), q = MKMapPoint(map.convert(CGPoint(x: c.x + 100, y: c.y), toCoordinateFrom: map))
@@ -218,7 +236,9 @@ struct TrackMapView: UIViewRepresentable {
                 heading = v.heading
                 for a in map.annotations { if let a = a as? NameAnnotation { (map.view(for: a) as? NameMarkerView)?.turn(a.name, heading: heading) } }
             }
-            namer.update(v, labels: parent.labels, satellite: parent.satellite, places: parent.data?.places ?? [], still: still)
+            // On the standard map All keeps Apple's names, which also have the water and road numbers.
+            let own = parent.satellite || MKMapView.canHideNames && parent.labels != .all
+            namer.update(v, labels: parent.labels, own: own, places: parent.data?.places ?? [], still: still)
         }
 
         /// Names that stay are left alone; the others fade in and out, and none ever slides.
@@ -234,6 +254,7 @@ struct TrackMapView: UIViewRepresentable {
             map.addAnnotations(fresh)
             if apple != appleNames {
                 appleNames = apple
+                switchNames(map)
                 if parent.satellite { style = (true, apple); map.preferredConfiguration = TrackMapView.style(satellite: true, names: apple) }
             }
         }

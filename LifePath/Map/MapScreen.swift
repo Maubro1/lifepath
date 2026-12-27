@@ -11,7 +11,7 @@ enum MapMode: String, CaseIterable {
     var symbol: String { switch self { case .streets: "road.lanes"; case .fog: "cloud.fog"; case .heat: "flame" } }
 }
 
-/// How much the map names (`MapNamer`). Streets and towns always have a name on the standard map: Apple has no switch for those.
+/// How much the map names (`MapNamer`).
 enum MapLabels: String, CaseIterable {
     case off = "None", mine = "Most visited streets"
     case streets = "Some"   // its old name, so the choice survives the update

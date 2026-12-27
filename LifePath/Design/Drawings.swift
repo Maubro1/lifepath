@@ -1,4 +1,5 @@
 import Core
+import MapKit
 import SwiftUI
 
 /// Small drawings that show what a setting or a step does. Still pictures of plain shapes: they cost nothing while off screen.
@@ -209,8 +210,9 @@ struct LabelsDrawing: View {
     let labels: MapLabels
     let satellite: Bool
     @Environment(\.colorScheme) private var scheme
+    private var own: Bool { satellite || MKMapView.canHideNames }   // else Apple's street names always show
 
-    private static let names: [(text: String, kind: MapName.Kind, x: Double, y: Double, turn: Double, from: Int, photo: Bool?)] = [   // photo nil: on both maps
+    private static let names: [(text: String, kind: MapName.Kind, x: Double, y: Double, turn: Double, from: Int, own: Bool?)] = [   // own nil: either way
         ("Riverton", .area, 0.5, 0.17, 0, 0, true), ("Old Town", .area, 0.86, 0.6, 0, 1, true),   // the town, a neighbourhood
         ("Main Street", .street, 0.17, 0.44, -9, 0, true), ("Mill Lane", .street, 0.42, 0.835, -7, 0, true),
         ("Church Street", .street, 0.86, 0.785, 11, 0, true), ("Quay", .street, 0.105, 0.15, 84, 0, true),
@@ -226,7 +228,7 @@ struct LabelsDrawing: View {
                     Canvas { c, size in streets(&c, size) }
                     ForEach(Self.names.indices, id: \.self) { i in
                         let n = Self.names[i]
-                        if n.photo != !satellite {
+                        if n.own != !own {
                             Image(uiImage: NameLook.image(n.text, n.kind, on: satellite ? .photo : scheme == .dark ? .night : .paper))
                                 .rotationEffect(.degrees(n.turn))
                                 .position(x: g.size.width * n.x, y: g.size.height * n.y)
@@ -245,7 +247,7 @@ struct LabelsDrawing: View {
 
     /// The orange line runs along Main Street, so that is the one you take most.
     private func shown(_ kind: MapName.Kind, _ text: String, _ from: Int) -> Double {
-        if !satellite, kind == .street { return 1 }   // Apple's own, always there
+        if !own, kind == .street { return 1 }   // Apple's own, always there
         if labels == .mine { return kind == .area && from == 0 || text == "Main Street" ? 1 : 0 }
         return labels == .all || labels == .streets && from == 0 ? 1 : 0
     }
@@ -264,8 +266,8 @@ struct LabelsDrawing: View {
     }
 
     private var words: String {
-        switch (satellite, labels) {
-        case (true, .off): "Only the photo and your lines"
+        switch (own, labels) {
+        case (true, .off): satellite ? "Only the photo and your lines" : "Only the map and your lines"
         case (false, .off), (false, .streets): "Apple's own street and town names, which always stay on this map"
         case (true, .streets): "Every street, smaller ones as you zoom in, and the city when you zoom out"
         case (true, .all): "Streets, neighbourhoods, stations, sights and parks, and the city when you zoom out"

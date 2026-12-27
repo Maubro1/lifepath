@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-27 (update this line and the sections below whenever the handoff is refreshed).
 
-## Open after v0.9.51
+## Open after v0.9.52
 
 - To check on the phone: panning, a fast fling, a pinch out to Europe, switching period or mode; heat glows of places. Fog pockets still appear only once the map stops.
 - To check on the phone: the notification after closing the app, the map download (closed halfway, Wi-Fi to mobile data, delete), battery with points 7 m apart between many streets.
@@ -22,6 +22,7 @@ Last updated: 2026-12-27 (update this line and the sections below whenever the h
 | v0.1.0-preview.1 / .2 | Stage 1: the recorder. IMM Kalman filter with Doppler, motion engine (moving/settling/still, wander backoff, fidget-proof wakes, tunnels, indoor fallback), deep-sleep automatic mix (thermal fair only counts off the charger), diary, status box, health report, onboarding, SideStore reminder. |
 | v0.2.0-preview.1 | Stage 2a: map tab (lines by date or speed, time filters, satellite, heat map, rest dots, locate-me), offline RTS trip smoothing (open or charging only). |
 | v0.2.1-preview.1 | Life-long map: per-trip level-of-detail line cache; every trip shown at every zoom; chunked reads instead of any cap; heat and rest dots from all points. |
+| v0.9.52-preview.1-intel | **None shows no names:** MapKit's own undocumented switch (`_setShowsLabels:`), checked at every update and move; Most visited streets and All street names use LifePath's own names on the standard map too, All keeps Apple's. On an iOS without the switch Apple's names stay. **Places count all their streets:** totals per city and neighbourhood come from the whole area in the downloaded map (once per map, kept in `meta`), not only from the map pieces near your trips; without a map as before. |
 | v0.9.51-preview.1-intel | **No blink between zoom steps:** the step before stays until the new one has had 12 frames as well as 0.2 s (filmed on the slow simulator: 0.9.50 showed no lines for one frame in a fast zoom out; gone in the light film, the dark one started too late to tell). The closer step is made ahead sooner. |
 | v0.9.50-preview.1-intel | **One solid zoom step at a time** (`LineShapes`, owner, 27 Dec): the next step no longer blends in, which left it half see-through wherever the zoom stopped. The step before stays 0.2 s until the new one is drawn. **Lighter shadow zoomed out** (`LinesContent.lift`): size and strength follow the thickness of the lines, also for By speed, By date and rough stretches. |
 | v0.9.49-preview.1-intel | **Lines where you went** (owner, 27 Dec: 0.9.45 is the golden standard, later versions "less accurate"): trips are no longer pulled together. Average distance to 11,178 precise fixes at 26 places: 0.9.45 1.7 m, 0.9.48 4.0 m, this 1.7 m. Standard thickness 0.9 and 2.45, which draws as wide as 0.9.45. **The slider changes thickness only**: thinner than standard, the standard shape cut back from its edges keeps merged streets together (`SmallGaps.inset`), so no gaps open. Open: speed on the phone. |
