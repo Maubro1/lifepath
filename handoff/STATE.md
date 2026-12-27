@@ -2,9 +2,9 @@
 
 Last updated: 2026-12-27 (update this line and the sections below whenever the handoff is refreshed).
 
-## Open after v0.9.64
+## Open after v0.9.65
 
-- To check on the phone: panning, a fast fling, a pinch out to Europe, switching period or mode; heat glows of places. Fog pockets still appear only once the map stops. **Films of 27 Dec:** MapKit draws its own overlays per map tile, so fog and the shade around a lit district land a moment after a new tile (bright blocks when zooming out fast). The simulator showed 67 pictures in 44 s, so how long that takes on a phone is unknown: ask the owner first. If it shows there: draw the fog in a view of our own over the map instead.
+- To check on the phone: panning, a fast fling, a pinch out to Europe, switching period or mode; heat glows of places. Fog pockets still appear only once the map stops. How fast the fog of 0.9.65 is on the phone: ask the owner.
 - To check on the phone: the notification after closing the app, the map download (closed halfway, Wi-Fi to mobile data, delete), battery with points 7 m apart between many streets.
 - **Next: downloadable map of the Netherlands** (owner, 25 Dec: whole country, detailed, max 1 GB). Measured: 2.9 million ways, 122 MB in small blocks without node ids; keep node ids. Then other countries the same way; public servers only as fallback.
 - The tangle of walking lines in a large station remains: lines there follow vague fixes. Leaving out detail finer than the accuracy shortened it by only 10% and shifted 290 other trips, so it was taken out again. Next idea: with the map file, follow the station's own footways.
@@ -22,6 +22,7 @@ Last updated: 2026-12-27 (update this line and the sections below whenever the h
 | v0.1.0-preview.1 / .2 | Stage 1: the recorder. IMM Kalman filter with Doppler, motion engine (moving/settling/still, wander backoff, fidget-proof wakes, tunnels, indoor fallback), deep-sleep automatic mix (thermal fair only counts off the charger), diary, status box, health report, onboarding, SideStore reminder. |
 | v0.2.0-preview.1 | Stage 2a: map tab (lines by date or speed, time filters, satellite, heat map, rest dots, locate-me), offline RTS trip smoothing (open or charging only). |
 | v0.2.1-preview.1 | Life-long map: per-trip level-of-detail line cache; every trip shown at every zoom; chunked reads instead of any cap; heat and rest dots from all points. |
+| v0.9.65-preview.1-intel | **Fog and the shade around a lit place in views of our own** (`MapCover`: `FogCover`, `AreaSpotlight`), right on `MKBasicMapView`: as see-through map overlays wide as the world they came slowly on the phone (owner, 27 Dec). Fog is one picture of the screen and half a screen around it (`FogContent.picture`), plain fog beyond, remade while moving. **You: a district opens to its neighbourhoods** (`Areas.neighbourhoods`: the smallest parts); a town that is the only district makes way for its own. Opened steps no taller than they are, windows start close under their title, shorter welcome texts. |
 | v0.9.64-preview.1-intel | A tapped place shows 30% more around it, shorter texts, the district note under the places, no cut-off button at larger text (owner, 27 Dec; the owner's text is one size up, `extra-large`). |
 | v0.9.63-preview.1-intel (0.9.62 did not build) | Calmer everywhere (owner, 27 Dec: "a lot more to cover"): You page with the status at the top, all places in one card and a labelled year; Recording as one card; welcome pages with a picture; date, delete and map rows in the same style. |
 | v0.9.61-preview.1-intel | The same calm style elsewhere (owner, 27 Dec): two-way and three-way switches stand on the page instead of in a card, short facts in pairs (value still under its title, owner 19 Nov), main buttons filled, place, city, export and restore windows as paper cards. |

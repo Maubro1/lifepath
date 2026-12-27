@@ -194,7 +194,7 @@ struct YouScreen: View {
                     ForEach(c.districts) { d in
                         district(d)
                         if opened.contains(d.id) {
-                            VStack(spacing: 0) { ForEach(d.districts) { district($0) } }
+                            VStack(spacing: 0) { ForEach(d.districts) { district($0, small: true) } }
                                 .padding(.leading, 12)
                                 .overlay(alignment: .leading) { Capsule().fill(Color.inset).frame(width: 3) }
                                 .padding(.bottom, 8)
@@ -221,8 +221,8 @@ struct YouScreen: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// A tap shows it on the map; the arrow down opens its neighbourhoods.
-    private func district(_ d: YouData.City) -> some View {
+    /// A tap shows it on the map; the arrow down opens its neighbourhoods. `small`: one of those, whose long names get the room of the bar.
+    private func district(_ d: YouData.City, small: Bool = false) -> some View {
         let open = opened.contains(d.id), some = !d.districts.isEmpty
         return HStack(spacing: 0) {
         Button { onMap(d) } label: { HStack(spacing: 12) {
@@ -231,11 +231,12 @@ struct YouScreen: View {
                 if some { Text("\(d.districts.count) neighbourhoods").font(.footnote).foregroundStyle(Color.muted) }
             }
             Spacer(minLength: 0)
-            bar(d.share).clipShape(.capsule).frame(width: 84)
+            if !small { bar(d.share).clipShape(.capsule).frame(width: 84) }
             Text(d.share.formatted(.percent.precision(.fractionLength(0)))).font(.subheadline.monospacedDigit()).foregroundStyle(Color.muted)
                 .frame(minWidth: 40, alignment: .trailing)
             if !some { arrow }
         }
+        .padding(.vertical, 5)
         .frame(minHeight: 44)
         .contentShape(.rect) }
         .buttonStyle(.plain)
@@ -249,6 +250,7 @@ struct YouScreen: View {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .padding(.leading, -24)   // over the percentage, so that all of those stay in one column
             .accessibilityLabel("Neighbourhoods of \(d.name)")
             .accessibilityValue(open ? "Open" : "Closed")
         }
