@@ -36,6 +36,11 @@ done
 for span in 1500 200 4000 20000; do go "sat-$span" 35 -screen streets -appearance dark -satellite YES -mapLabels Few -span "$span"; done
 go "speed" 35 -screen streets -appearance dark -satellite YES -mapLabels Few -span 1500 -lineColour "By speed"
 go "layers" 20 -screen streets -appearance dark -satellite YES -layers 2
+for l in None Few All "Most visited streets"; do
+  n=${l%% *}; go "names-$n" 35 -screen streets -appearance dark -satellite YES -mapLabels "$l" -span 3000
+  go "names-panel-$n" 15 -screen streets -appearance dark -satellite YES -mapLabels "$l" -layers 2
+done
+go "names-panel-None-map" 15 -screen streets -appearance light -satellite NO -mapLabels None -layers 2
 go "layers-light" 20 -screen streets -appearance light -satellite NO -layers 2 -lineColour "By age"
 go "layers-half" 20 -screen streets -appearance light -satellite NO -layers 1
 go "age" 35 -screen streets -appearance light -satellite NO -mapLabels Few -span 1500 -lineColour "By age"
