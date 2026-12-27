@@ -28,6 +28,16 @@ public enum SmallGaps {
         holes(mask, w, h, most: Int(4.5 * min(10, radius)))
     }
 
+    /// Cuts `by` pixels off every edge of a mask, in place (at most 45).
+    public static func inset(_ mask: UnsafeMutablePointer<UInt8>, width w: Int, height h: Int, by: Double) {
+        guard w > 8, h > 8 else { return }
+        let depth = UnsafeMutablePointer<UInt8>.allocate(capacity: w * h)
+        defer { depth.deallocate() }
+        for i in 0..<(w * h) { depth[i] = mask[i] >= 128 ? 255 : 0 }
+        spread(depth, w, h)
+        for i in 0..<(w * h) { mask[i] = UInt8(255 * max(0, min(1, Double(depth[i]) / 5 - by))) }
+    }
+
     /// Shrinks a mask `times` in both directions, in place: every new pixel is the average of the old ones it covers, so edges stay soft.
     public static func shrink(_ mask: UnsafeMutablePointer<UInt8>, width w: Int, height h: Int, by times: Int) {
         guard times > 1 else { return }

@@ -3,17 +3,18 @@ import XCTest
 
 final class CentreLinesTests: XCTestCase {
     private func of(_ t: [[CentreLines.Point]], soft: Double = 0) -> [CentreLines.Line] {
-        CentreLines.of(t, width: 400, height: 300, spread: 6, most: 14, soft: soft, beside: 2)
+        CentreLines.of(t, width: 400, height: 300, soft: soft, beside: 2)
     }
     private func across(_ y: Double) -> [CentreLines.Point] { [(20, y), (380, y)] }
     private func middle(_ l: CentreLines.Line) -> [CentreLines.Point] { l.points.filter { $0.x > 60 && $0.x < 340 } }
 
-    /// The bug of 0.9.47: one stray track beside a busy street became a loop of its own and pulled the street aside.
-    func testAStrayTrackGoesOntoTheBusyStreet() {
-        let stray: [CentreLines.Point] = [(20, 100), (120, 100), (160, 110), (240, 110), (280, 100), (380, 100)]
-        let l = of(Array(repeating: across(100), count: 30) + [stray])
+    /// The bug of 0.9.47 and 0.9.48: a track beside a busy street pulled the street aside, or was pulled onto it.
+    func testATrackBesideABusyStreetMovesNothing() {
+        let beside: [CentreLines.Point] = [(20, 100), (120, 100), (160, 110), (240, 110), (280, 100), (380, 100)]
+        let l = of(Array(repeating: across(100), count: 30) + [beside])
         XCTAssertEqual(l.count, 31)
-        for t in l { XCTAssertTrue(middle(t).allSatisfy { abs($0.y - 100) < 2.5 }) }
+        for t in l.prefix(30) { XCTAssertTrue(middle(t).allSatisfy { abs($0.y - 100) < 0.01 }) }
+        XCTAssertTrue(l[30].points.contains { hypot($0.x - 240, $0.y - 110) < 0.01 })
     }
 
     func testATripOnItsOwnStaysExactlyWhereItWas() {

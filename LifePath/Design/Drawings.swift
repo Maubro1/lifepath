@@ -155,7 +155,7 @@ private enum Town {
             (30, main), (9, part(main, main[0], north[0]) + north), (5, Array(south.reversed()) + part(main, south[0], main[main.count - 1])), (1, park),
             (2, part(south, CGPoint(x: 104, y: 136), back[0]) + back + part(quay, back[back.count - 1], quay[0]))]
         return CentreLines.of(trips.flatMap { t in Array(repeating: t.way.map { (x: Double(2 * ($0.x + past)), y: Double(2 * ($0.y + past))) }, count: t.times) },
-                              width: Int(2 * (width + 2 * past)), height: Int(2 * (height + 2 * past)), spread: 6, most: 14, soft: 5, beside: 2)
+                              width: Int(2 * (width + 2 * past)), height: Int(2 * (height + 2 * past)), soft: 5, beside: 2)
     }()
 
     static func lines(once: Double, often: Double) -> Path {

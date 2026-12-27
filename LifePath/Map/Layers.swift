@@ -408,9 +408,8 @@ struct LinesContent: LayerContent {
             })
         }
         guard !trips.isEmpty else { return [] }
-        // Stray tracks up to 20 m beside a busy path go onto it; smoothed by 7 m or a point. Measured on the owner's diary (27 Dec): wider
-        // merges real paths, narrower leaves the streets lumpy.
-        let streets = CentreLines.of(trips, width: w, height: h, spread: 18 / metres, most: 40 / metres, soft: Swift.max(2, 14 / metres), beside: 2)
+        // Smoothed by 3 m or a point: more cuts the corners.
+        let streets = CentreLines.of(trips, width: w, height: h, soft: Swift.max(2, 6 / metres), beside: 2)
         guard !Task.isCancelled, let shapes = Self.shapes(streets, width: w, height: h, metres: metres, once: width, often: often) else { return nil }
         func place(_ r: [Contours.Point]) -> [Contours.Point] { r.map { (box.minX + $0.x * pixel, box.minY + $0.y * pixel) } }
         return shapes.map { (place($0.outer), $0.holes.map(place)) }
@@ -418,24 +417,40 @@ struct LinesContent: LayerContent {
 
     /// Streets as the outlines of their lines, in the pixels of a picture `w` x `h` at two pixels per point. Also draws the preview in Settings.
     static func shapes(_ streets: [CentreLines.Line], width w: Int, height h: Int, metres: Double, once: Double, often: Double) -> [Contours.Shape]? {
-        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
-                                                  bitmapInfo: CGImageAlphaInfo.none.rawValue), let data = c.data else { return nil }
-        c.clear(CGRect(x: 0, y: 0, width: w, height: h))
-        c.translateBy(x: 0, y: CGFloat(h)); c.scaleBy(x: 1, y: -1)
-        c.setLineCap(.round); c.setLineJoin(.round); c.setStrokeColor(gray: 1, alpha: 1)
         let k = thin(metres), least = 6 * held(k * Swift.min(once, often))   // in pixels: 3 points are 6
-        for s in streets {   // stretches of about one thickness as one stroke
-            let wide = s.passes.map { (6 * held(k * LineLook.width($0, once: once, often: often)) * 8).rounded() / 8 }
-            var a = 0
-            for b in 1..<s.points.count where b == s.points.count - 1 || wide[b] != wide[a] {
-                c.setLineWidth(wide[a])
-                c.addLines(between: s.points[a...b].map { CGPoint(x: $0.x, y: $0.y) }); c.strokePath()
-                a = b
+        // Slits under 8 m and holes under 18 m between lines fill up; zoomed out, any narrower than a standard line. The same at every
+        // thickness, or gaps would come and go with the slider.
+        let gap = Swift.max(8 / metres, 3 * held(k * LineLook.once) * Swift.max(0, Swift.min(1, (metres - 2) / 3)))
+        func drawn(_ once: Double, _ often: Double) -> CGContext? {
+            guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
+                                    bitmapInfo: CGImageAlphaInfo.none.rawValue), let data = c.data else { return nil }
+            c.clear(CGRect(x: 0, y: 0, width: w, height: h))
+            c.translateBy(x: 0, y: CGFloat(h)); c.scaleBy(x: 1, y: -1)
+            c.setLineCap(.round); c.setLineJoin(.round); c.setStrokeColor(gray: 1, alpha: 1)
+            for s in streets {   // stretches of about one thickness as one stroke
+                let wide = s.passes.map { (6 * held(k * LineLook.width($0, once: once, often: often)) * 8).rounded() / 8 }
+                var a = 0
+                for b in 1..<s.points.count where b == s.points.count - 1 || wide[b] != wide[a] {
+                    c.setLineWidth(wide[a])
+                    c.addLines(between: s.points[a...b].map { CGPoint(x: $0.x, y: $0.y) }); c.strokePath()
+                    a = b
+                }
+            }
+            SmallGaps.fill(data.assumingMemoryBound(to: UInt8.self), width: w, height: h, radius: gap)
+            return c
+        }
+        guard let c = drawn(once, often), let data = c.data else { return nil }
+        // Thinner lines would come apart where they lie together. There the standard shape, cut back from its edges, holds them together:
+        // the slider changes how thick the map is, never which gaps it has (owner, 27 Dec: "the map changes a lot when you move those sliders").
+        let less = 3 * Swift.max(held(k * LineLook.once) - held(k * once), held(k * LineLook.often) - held(k * often))
+        if less > 0.5 {
+            guard let full = drawn(LineLook.once, LineLook.often), let whole = full.data else { return nil }
+            withExtendedLifetime((c, full)) {
+                let a = data.assumingMemoryBound(to: UInt8.self), b = whole.assumingMemoryBound(to: UInt8.self)
+                SmallGaps.inset(b, width: w, height: h, by: less)
+                for i in 0..<(w * h) { a[i] = Swift.max(a[i], b[i]) }
             }
         }
-        // Slits under 8 m and holes under 18 m between lines fill up; zoomed out, any narrower than a line.
-        let gap = Swift.max(8 / metres, least / 2 * Swift.max(0, Swift.min(1, (metres - 2) / 3)))
-        withExtendedLifetime(c) { SmallGaps.fill(data.assumingMemoryBound(to: UInt8.self), width: w, height: h, radius: gap) }
         // Softened a little and cut halfway: corners where streets meet get round, a line keeps its thickness.
         let soft = withExtendedLifetime(c) { softened(data.assumingMemoryBound(to: UInt8.self), w, h, by: 0.35 * least) }
         // Finer than a tenth of a pixel only gave the phone up to twice the corners to draw.

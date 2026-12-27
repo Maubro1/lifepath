@@ -24,6 +24,14 @@ final class SmallGapsTests: XCTestCase {
         XCTAssertEqual(slanted.before, slanted.after)
     }
 
+    /// A band 20 pixels wide loses 3 on both sides, the middle stays full.
+    func testInsetCutsEveryEdge() {
+        let w = 60, h = 40
+        var m = (0..<w * h).map { i -> UInt8 in (20..<40).contains(i % w) ? 255 : 0 }
+        m.withUnsafeMutableBufferPointer { SmallGaps.inset($0.baseAddress!, width: w, height: h, by: 3) }
+        for y in 1..<(h - 1) { XCTAssertEqual((0..<w).filter { m[y * w + $0] >= 128 }, Array(23..<37)) }
+    }
+
     /// Shrinking averages: a slanted edge keeps in-between shades instead of steps, and full and empty stay so.
     func testShrinkingKeepsEdgesSoft() {
         let w = 60, h = 60
