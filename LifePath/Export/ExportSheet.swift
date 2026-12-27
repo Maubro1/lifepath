@@ -96,7 +96,7 @@ struct ExportSheet: View {
                         DatePicker("To", selection: $to, in: min(max(firstDay, from), Date())...Date(), displayedComponents: .date)
                     }
                 } footer: {
-                    Text("Your trips as the map draws them, with start and end times. The newest may still be as recorded. Places you stayed are not included; a backup keeps those.")
+                    Text("Your trips as the map draws them. Places you stayed are only in a backup.")
                 }
                     if task != nil || message != nil {
                         Section {

@@ -85,7 +85,7 @@ struct PillButton: ButtonStyle {
     var danger = false
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.body.weight(.semibold)).lineLimit(1)
+        configuration.label.font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
             .foregroundStyle(main ? Color.page : Color.ink)
             .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 46)
             .background(danger ? Color(UIColor(Palette.cherry)) : main ? Color.satsuma : Color.inset, in: .capsule)

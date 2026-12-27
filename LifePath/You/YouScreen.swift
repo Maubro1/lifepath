@@ -142,6 +142,7 @@ struct YouScreen: View {
             }
             .background(Color.card, in: .rect(cornerRadius: 22, style: .continuous))
             .clipShape(.rect(cornerRadius: 22, style: .continuous))
+            Text("Districts are complete in the Netherlands only.").font(.footnote).foregroundStyle(Color.muted).padding(.horizontal, 16)
             }
         }
     }

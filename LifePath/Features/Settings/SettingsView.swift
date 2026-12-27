@@ -144,7 +144,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 8) {
                 ChecksDrawing(saving: settings.deepSleep)
                 note(settings.deepSleep ? "The first minutes of a trip can be missed."
-                     : "Turns on by itself when your battery is low, your phone is warm, in Low Power Mode, and at night at your places.")
+                     : "Also turns on by itself, like when your battery is low or at night.")
             }
             .fullSeparator()
             Toggle("Show blue location bar", isOn: settings.$showsIndicator).listRowSeparator(.hidden, edges: .bottom)
@@ -187,7 +187,7 @@ struct SettingsView: View {
             .animation(.snappy, value: lastBackup)
             .id("data")
         } header: { Text("Your data") } footer: {
-            Text("Deleting LifePath deletes your diary too. Only a backup brings it back. Updating keeps everything.")
+            Text("Deleting LifePath deletes your diary. Only a backup brings it back.")
         }
         Section {
             Button("Export your trips") { exportingTracks = true }
@@ -204,13 +204,11 @@ struct SettingsView: View {
             Toggle("Download street maps", isOn: settings.$downloadStreets).id("map")
             Toggle("Also on mobile data", isOn: settings.$streetsOnCellular).disabled(!settings.downloadStreets)
         } header: { Text("Map") } footer: {
-            Text("Puts your lines on the real streets and rails. LifePath only asks for pieces of the map, for train rides roughly where they start and end, and for districts which town.")
+            Text("Puts your lines on real streets and rails. Map servers only see roughly which areas you need.")
         }
         Section {
-            Toggle("Count cycling in Streets walked", isOn: settings.$countCycling).listRowSeparator(.hidden)
+            Toggle("Count cycled streets", isOn: settings.$countCycling).listRowSeparator(.hidden)
             CountsDrawing(cycling: settings.countCycling)
-        } footer: {
-            Text("Districts are complete for the Netherlands only, with official borders from Statistics Netherlands (CBS). Elsewhere you see those the map has.")
         }
     }
 
@@ -219,12 +217,12 @@ struct SettingsView: View {
             Button("Save health report") { report = ReportDocument(text: recorder.healthReport()); exporting = true }
             NavigationLink("Behind the scenes") { DiagnosticsView(pointsToday: pointsToday) }
         } header: { Text("If something seems off") } footer: {
-            Text("The report is a text file about the last 3 days that helps find the cause.")
+            Text("A text file about the last 3 days that helps find the cause.")
         }
         Section {
             InfoRow("Version", value: version).id("end")
         } header: { Text("About") } footer: {
-            Text("To update, install the new version over this one. Your diary stays.")
+            Text("To update, install the new version over this one. Your diary stays. Dutch district borders: Statistics Netherlands (CBS).")
         }
     }
 
@@ -240,7 +238,7 @@ struct SettingsView: View {
                 savingBackup = false
             }
         } label: {
-            if savingBackup { HStack(spacing: 8) { ProgressView().tint(Color.page); Text("Saving…") } } else { Text("Save a backup") }
+            if savingBackup { HStack(spacing: 8) { ProgressView().tint(Color.page); Text("Saving…") } } else { Text("Back up") }
         }
         .buttonStyle(PillButton(main: true))
         .disabled(savingBackup)
