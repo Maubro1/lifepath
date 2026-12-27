@@ -22,8 +22,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.lifepath.LifePath
         PRODUCT_NAME: LifePath
         SWIFT_VERSION: "6.0"
-        MARKETING_VERSION: 0.9.65
-        CURRENT_PROJECT_VERSION: 81
+        MARKETING_VERSION: 0.9.66
+        CURRENT_PROJECT_VERSION: 82
         TARGETED_DEVICE_FAMILY: 1
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -36,6 +36,8 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
+        UIFileSharingEnabled: true   # the Backups folder shows in the Files app
+        LSSupportsOpeningDocumentsInPlace: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIBackgroundModes: [location, processing]
         BGTaskSchedulerPermittedIdentifiers: [app.lifepath.LifePath.smooth]

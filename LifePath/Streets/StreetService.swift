@@ -106,7 +106,7 @@ enum StreetService {
         if download, try !left.isEmpty || diary.meta("askFrom")?.isEmpty == false || !diary.tilesWithoutAreas().isEmpty, now.timeIntervalSince1970 >= retryAt {
             // The two newest trips first, the rest in random order: pieces no server ever delivers can't keep the same trips from their turn.
             left = Array(left.prefix(2)) + left.dropFirst(2).shuffled()
-            let net = Downloads(session: makeSession(cellular: cellular))
+            let net = Downloads(session: makeSession(cellular: cellular), coming: await MapStore.shared.coming(having: maps.map(\.region)))
             defer { net.session.finishTasksAndInvalidate() }
             // Rides first ask for their rail line: one request, where their streets can take dozens.
             let rides = try left.filter { try diary.modes(tripStart: $0.start).contains { ridden.contains($0.mode) } }
@@ -123,7 +123,7 @@ enum StreetService {
             // trip after it, waiting for days. A failure stops them for this run only.
             if !net.offline, net.failures < 3 {
                 await Processing.set(.download, .running(nil), "Getting city borders and joining train rides")
-                let bare = try diary.tilesWithoutAreas()
+                let bare = try diary.tilesWithoutAreas().filter { !net.waits($0) }
                 for (i, tile) in bare.enumerated() {
                     await Processing.borders("Getting the borders of your places, \((i + 1).formatted()) of \(bare.count.formatted())", Double(i) / Double(bare.count))
                     do {
@@ -154,8 +154,9 @@ enum StreetService {
         let incomplete = try diary.unmatched(version: version).count
         if incomplete == 0 { await Processing.set(.download, .done, "All maps are in") } else {
             let need = incomplete == 1 ? "1 trip still needs its map." : "\(incomplete.formatted()) trips still need their map."
-            let arriving = await MapStore.shared.downloading
+            let arriving = await MapStore.shared.downloading, waiting = await !MapStore.shared.coming(having: maps.map(\.region)).isEmpty
             let next = arriving ? "The map is downloading. They go on the streets as soon as it is in."
+                : download && waiting ? "The map downloads once there is Wi-Fi. They go on the streets as soon as it is in."
                 : !download ? "Downloading is turned off in Settings."
                 : offline ? "There was no internet to use. It continues the next time you open LifePath."
                 : retryAt > Date().timeIntervalSince1970 ? "The map servers are busy. Open LifePath again after \(Date(timeIntervalSince1970: retryAt).formatted(date: .omitted, time: .shortened))."
@@ -173,7 +174,12 @@ enum StreetService {
     private final class Downloads {
         let session: URLSession
         var pieces = 0, failures = 0, offline = false
-        init(session: URLSession) { self.session = session }
+        private let coming: [[Double]]   // `MapStore.coming`
+        init(session: URLSession, coming: [[Double]]) { self.session = session; self.coming = coming }
+
+        /// Whether this spot is on a map that comes in one file soon.
+        func waits(_ lat: Double, _ lon: Double) -> Bool { coming.contains { $0.count == 4 && $0[0] <= lat && lat <= $0[2] && $0[1] <= lon && lon <= $0[3] } }
+        func waits(_ t: Tile) -> Bool { let b = t.bounds; return waits((b.minLat + b.maxLat) / 2, (b.minLon + b.maxLon) / 2) }
 
         /// A failure ends the trip's downloads for this run; it stays incomplete and is tried again.
         func failed(_ error: Error) throws {
@@ -214,7 +220,7 @@ enum StreetService {
                 try diary.saveTile(tile, ways: found.ways, stops: found.stops, version: OSM.version)
                 continue
             }
-            guard going, let net else { complete = false; continue }
+            guard going, let net, !net.waits(tile) else { complete = false; continue }
             do {
                 let fetched = try await fetch(tile, net.session)
                 try diary.saveTile(tile, ways: fetched.ways, stops: fetched.stops, version: OSM.version)
@@ -457,7 +463,7 @@ enum StreetService {
     private static func askRoutes(_ p: FilteredPoint, _ q: FilteredPoint, _ diary: Diary, _ net: Downloads?, _ maps: [MapFile]) async throws -> [Route]? {
         let found: [Route]
         if let file = first(maps, { try $0.routes(from: (p.lat, p.lon), to: (q.lat, q.lon)) }) { found = file }
-        else if let net, !net.offline, net.failures < 3 {
+        else if let net, !net.offline, net.failures < 3, !(net.waits(p.lat, p.lon) && net.waits(q.lat, q.lon)) {
             do {
                 found = try OSM.parseRoutes(await post(OSM.rideRoutesQuery(from: (p.lat, p.lon), to: (q.lat, q.lon)), net.session)).routes
                 if !found.isEmpty { net.pieces += 1 }

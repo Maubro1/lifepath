@@ -58,7 +58,7 @@ import Observation
                     let kept = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
                         .appendingPathComponent("before-import.lifepath")
                     try? FileManager.default.removeItem(at: kept)
-                    do { try diary.backup(to: kept) } catch { try? FileManager.default.removeItem(at: kept); return nil }
+                    do { try diary.packedBackup(to: kept) } catch { try? FileManager.default.removeItem(at: kept); return nil }
                 }
                 return .success(try diary.merge(backupAt: copy.path))
             } catch { return .failure(error) }
@@ -83,6 +83,7 @@ import Observation
             Recorder.shared.log("import", "added=\(r.addedPoints) fresh=\(r.fresh)")
             Recorder.shared.flush()
             phase = .rebuilding
+            MapStore.shared.start()   // the restored trips' map, in one file
             await SmoothingService.start().value
             if phase == .rebuilding, mergingCopy == copy { phase = .done(r.addedPoints) }   // "Done" while rebuilding closed the sheet: stay closed
         }

@@ -169,6 +169,7 @@ enum SmoothingService {
             Task { @MainActor in
                 let work = start()   // tracked in `running`, so stop() can cancel it
                 task.expirationHandler = { work.cancel() }
+                await BackupStore.shared.saveIfDue()
                 await work.value
                 task.setTaskCompleted(success: !work.isCancelled)
             }

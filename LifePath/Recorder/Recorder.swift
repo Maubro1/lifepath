@@ -465,15 +465,13 @@ import UIKit
         try? diary?.rewindMeta("placesProcessedUntil", to: t)
     }
 
-    /// A compacted copy of the diary in the temporary folder, for the system file mover; off the main thread.
-    func backup() async throws -> URL {
+    /// A small copy of the diary in the temporary folder, checked by opening it again; off the main thread.
+    func backup(_ name: Backups.Name) async throws -> URL {
         flush()
         guard let diary else { throw CocoaError(.fileReadNoPermission) }
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd-HHmm"
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("LifePath-backup-\(f.string(from: Date())).lifepath")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(Backups.file(name))
         try? FileManager.default.removeItem(at: url)
-        try await Task.detached { try diary.packedBackup(to: url) }.value
+        try await Task.detached(priority: name.automatic ? .utility : .userInitiated) { try diary.packedBackup(to: url) }.value
         return url
     }
 

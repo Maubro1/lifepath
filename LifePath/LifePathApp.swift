@@ -10,7 +10,7 @@ struct LifePathApp: App {
             // Screenshots (CI): fixed settings from launch arguments, a generated diary, nothing recorded.
             let d = UserDefaults.standard
             d.set(true, forKey: "onboarded")
-            d.set(Date().timeIntervalSince1970 - 3 * 86_400, forKey: "lastBackup"); d.set(48_200_000, forKey: "lastBackupSize")
+            d.set(Date().timeIntervalSince1970 - 0.1 * 86_400, forKey: "lastBackup"); d.set(3_600_000, forKey: "lastBackupSize")
             d.set(DemoData.argument("-appearance") ?? "system", forKey: "appearance")
             if let s = DemoData.argument("-screen"), let m = MapMode.allCases.first(where: { $0.rawValue.lowercased() == s }) { d.set(m.rawValue, forKey: "mapMode") }
             Recorder.shared.openDemo()
@@ -28,7 +28,7 @@ struct LifePathApp: App {
             .onChange(of: scenePhase, initial: true) { _, phase in   // initial: a cold launch is already .active
                 guard !DemoData.active else { return }
                 if phase == .background { Recorder.shared.log("app", "closed"); Recorder.shared.flush(); SmoothingService.appWentToBackground() }
-                if phase == .active { Recorder.shared.log("app", "open"); SigningReminder.schedule(); SmoothingService.appBecameActive(); MapStore.shared.start() }
+                if phase == .active { Recorder.shared.log("app", "open"); SigningReminder.schedule(); SmoothingService.appBecameActive(); MapStore.shared.start(); Task { await BackupStore.shared.saveIfDue() } }
             }
     }
 }

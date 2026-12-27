@@ -79,25 +79,37 @@ struct ChecksDrawing: View {
     private var caption: String { saving ? "While you're still: a check every 15 min" : "While you're still: a check about every 5 min" }
 }
 
-/// The blue location bar: the top of the screen with and without it.
-struct BlueBarDrawing: View {
+/// The blue location arrow: the top of an iPhone with the Dynamic Island, with and without it.
+struct LocationArrowDrawing: View {
     let shown: Bool
 
     var body: some View {
-        HStack {
-            Text(verbatim: "9:41").font(.footnote.weight(.semibold)).foregroundStyle(shown ? Color.white : Color.ink)
-                .padding(.horizontal, 10).padding(.vertical, 3)
-                .background(shown ? Color.blue : Color.clear, in: .capsule)
-            Spacer()
-            Image(systemName: "wifi").font(.footnote)
-            Image(systemName: "battery.75percent").font(.footnote)
+        ZStack {
+            HStack(spacing: 5) {
+                Text(verbatim: "9:41").font(.subheadline.weight(.semibold))
+                Spacer()
+                Image(systemName: "cellularbars")
+                Image(systemName: "wifi")
+                Image(systemName: "battery.75percent")
+            }
+            .font(.footnote).foregroundStyle(Color.ink)
+            .padding(.horizontal, 22)
+            // Always black, as on the phone; wider while something is in it.
+            HStack {
+                Image(systemName: "location.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color(red: 0.04, green: 0.52, blue: 1))
+                    .opacity(shown ? 1 : 0)
+                Spacer(minLength: 0)
+                Circle().fill(RadialGradient(colors: [Color(white: 0.2), Color(white: 0.07)], center: .center, startRadius: 0, endRadius: 5)).frame(width: 10, height: 10)
+            }
+            .padding(.horizontal, 10)
+            .frame(width: shown ? 132 : 92, height: 28).background(Color.black, in: .capsule)
         }
-        .foregroundStyle(Color.ink)
-        .padding(.horizontal, 14).padding(.vertical, 8)
-        .background(Color.page, in: UnevenRoundedRectangle(topLeadingRadius: 20, topTrailingRadius: 20, style: .continuous))
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .padding(.top, 10).padding(.bottom, 12)
+        .background(Color.page, in: UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous))
+        .animation(.snappy, value: shown)
+        .dynamicTypeSize(...DynamicTypeSize.large)
         .accessibilityElement()
-        .accessibilityLabel(shown ? "The top of your screen, with the blue bar" : "The top of your screen, without the blue bar")
+        .accessibilityLabel(shown ? "The top of your screen, with the blue arrow" : "The top of your screen, without the blue arrow")
     }
 }
 

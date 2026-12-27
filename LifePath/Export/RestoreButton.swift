@@ -1,3 +1,4 @@
+import Core
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -13,7 +14,7 @@ struct RestoreButton: View {
             .accessibilityHint("Pick a LifePath backup file to add to your diary")
             .task {   // screenshots of the preview, with the demo diary's own backup
                 guard DemoData.argument("-restore") != nil, service.phase == .idle else { return }
-                if let url = try? await Recorder.shared.backup() { await service.read(url) }
+                if let url = try? await Recorder.shared.backup(Backups.Name(date: Date(), automatic: false)) { await service.read(url) }
             }
             // All files: the backup is checked by reading it, no file type is declared.
             .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { result in

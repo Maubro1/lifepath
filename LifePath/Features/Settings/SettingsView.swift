@@ -17,15 +17,15 @@ struct SettingsView: View {
     @State private var pointsToday = 0
     @State private var report = ReportDocument(text: "")
     @State private var exporting = false
-    @State private var backup: URL?
-    @State private var movingBackup = false
     @State private var backupError: String?
-    @State private var savingBackup = false   // shown while the copy is written, so a long wait never looks like nothing
+    @State private var showingBackups = false   // screenshots
+    @AppStorage("autoBackup") private var autoBackup = true
+    @AppStorage("autoBackupDays") private var autoBackupDays = 7
+    private var backups: BackupStore { .shared }
     @State private var exportingTracks = false
     @State private var deletingDays = false
     @AppStorage("lastBackup") private var lastBackup: Double = 0   // seconds since 1970; 0 = never
     @AppStorage("lastBackupSize") private var lastBackupSize = 0      // bytes; 0 = made before 0.9.56, which did not keep it
-    @State private var backupSize = 0                                // of the one being saved: it counts once it is in Files
     @AppStorage("appearance") private var appearance: Appearance = .system
     @Environment(\.scenePhase) private var scenePhase
 
@@ -79,19 +79,13 @@ struct SettingsView: View {
             .refreshable { refresh() }
             .onAppear { refresh() }
             .onChange(of: scenePhase) { _, phase in if phase == .active { refresh() } }
-            .background {   // each file dialog on its own leaf: nested file modifiers silently cancel each other
-                ZStack {
-                    Color.clear.fileExporter(isPresented: $exporting, document: report, contentType: .plainText, defaultFilename: filename) { _ in }
-                    Color.clear.fileMover(isPresented: $movingBackup, file: backup) { result in
-                        switch result {
-                        case .success: lastBackup = Date().timeIntervalSince1970; lastBackupSize = backupSize
-                        case .failure(let error):
-                            if let backup { try? FileManager.default.removeItem(at: backup) }   // no copy left in tmp
-                            // Cancelling is no failure; anything else is shown with the system's own words, so it can be fixed.
-                            if (error as? CocoaError)?.code != .userCancelled { backupError = "Moving the backup to Files failed: \(error.localizedDescription)" }
-                        }
-                    }
-                }
+            .background {   // on a leaf of its own: nested file modifiers silently cancel each other
+                Color.clear.fileExporter(isPresented: $exporting, document: report, contentType: .plainText, defaultFilename: filename) { _ in }
+            }
+            .navigationDestination(isPresented: $showingBackups) { BackupsScreen() }
+            .task {
+                await backups.refresh()
+                if DemoData.argument("-backups") != nil { showingBackups = true }
             }
             .alert("Backup failed", isPresented: Binding { backupError != nil } set: { if !$0 { backupError = nil } }) {} message: {
                 Text(backupError ?? "")
@@ -147,10 +141,10 @@ struct SettingsView: View {
                      : "Also turns on by itself, like when your battery is low or at night.")
             }
             .fullSeparator()
-            Toggle("Show blue location bar", isOn: settings.$showsIndicator).listRowSeparator(.hidden, edges: .bottom)
+            Toggle("Show blue location arrow", isOn: settings.$showsIndicator).listRowSeparator(.hidden, edges: .bottom)
             VStack(alignment: .leading, spacing: 8) {
-                BlueBarDrawing(shown: settings.showsIndicator)
-                note(settings.showsIndicator ? "The bar helps your iPhone keep LifePath running." : "Recording may stop more often without the bar.")
+                LocationArrowDrawing(shown: settings.showsIndicator)
+                note(settings.showsIndicator ? "The arrow helps your iPhone keep LifePath running." : "Recording may stop more often without the arrow.")
             }
         } header: { Text("Recording") }
     }
@@ -186,14 +180,23 @@ struct SettingsView: View {
             .padding(.vertical, 6)
             .animation(.snappy, value: lastBackup)
             .id("data")
+            .fullSeparator()
+            Toggle(isOn: $autoBackup) { IconRow(icon: "clock.arrow.circlepath", title: "Back up automatically") }.fullSeparator()
+            if autoBackup {
+                IconMenu(icon: "calendar", title: "How often", choice: $autoBackupDays, options: [(1, "Every day"), (7, "Every week"), (30, "Every month")])
+            }
+            NavigationLink { BackupsScreen() } label: { IconRow(icon: "folder", title: "Your backups", value: backupsLine) }.fullSeparator()
         } header: { Text("Your data") } footer: {
-            Text("Deleting LifePath deletes your diary. Only a backup brings it back.")
+            if let problem = backups.problem { Label(problem, systemImage: "exclamationmark.triangle") }
+            else { Text("Deleting LifePath deletes your diary. Only a backup in another folder brings it back.") }
         }
         Section {
-            Button("Export your trips") { exportingTracks = true }
+            Button { exportingTracks = true } label: { IconRow(icon: "square.and.arrow.up", title: "Export your trips") }
                 .accessibilityHint("For other map and fitness apps")
                 .sheet(isPresented: $exportingTracks) { ExportSheet() }
-            Button("Delete days…", role: .destructive) { deletingDays = true }
+            Button(role: .destructive) { deletingDays = true } label: {
+                HStack(spacing: 14) { Image(systemName: "trash").frame(width: 26).accessibilityHidden(true); Text("Delete days…") }.foregroundStyle(Color(UIColor(Palette.cherry)))
+            }
                 .sheet(isPresented: $deletingDays) { DeletePeriodSheet() }
         }
     }
@@ -228,34 +231,29 @@ struct SettingsView: View {
 
     @ViewBuilder private var backupButtons: some View {
         Button {
-            savingBackup = true
-            Task {
-                do {
-                    let file = try await recorder.backup()
-                    backupSize = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-                    backup = file; movingBackup = true
-                } catch { backupError = error.localizedDescription }
-                savingBackup = false
-            }
+            Task { do { try await backups.save() } catch { backupError = error.localizedDescription } }
         } label: {
-            if savingBackup { HStack(spacing: 8) { ProgressView().tint(Color.page); Text("Saving…") } } else { Text("Back up") }
+            if backups.saving { HStack(spacing: 8) { ProgressView().tint(Color.page); Text("Saving…") } } else { Text("Back up") }
         }
         .buttonStyle(PillButton(main: true))
-        .disabled(savingBackup)
+        .disabled(backups.saving)
         RestoreButton(title: "Restore", pill: PillButton(main: false))
-            .disabled(savingBackup)
+            .disabled(backups.saving)
     }
 
     private var backupLine: String {
-        if savingBackup { return "This can take a minute." }
-        if lastBackup == 0 { return "Save a copy of your diary in Files." }
-        let f = DateFormatter()
-        f.dateStyle = .medium; f.timeStyle = .short; f.doesRelativeDateFormatting = true
-        return f.string(from: Date(timeIntervalSince1970: lastBackup)) + (lastBackupSize > 0 ? " · " + MapStore.size(Int64(lastBackupSize)) : "")
+        if backups.saving { return "This can take a minute." }
+        if lastBackup == 0 { return "Save a copy of your diary." }
+        return BackupsScreen.date(Date(timeIntervalSince1970: lastBackup)) + (lastBackupSize > 0 ? " · " + MapStore.size(Int64(lastBackupSize)) : "")
     }
 
-    /// Never saved, or more than 30 days ago.
-    private var backupOld: Bool { Date().timeIntervalSince1970 - lastBackup > 30 * 86_400 }
+    private var backupsLine: String {
+        let n = backups.items.count
+        return n == 0 ? "None yet" : backups.folder.kind == .app ? "\(n) on this iPhone" : "\(n) in \(backups.folder.name)"
+    }
+
+    /// Never saved, or more than 35 days ago: later than any automatic one.
+    private var backupOld: Bool { Date().timeIntervalSince1970 - lastBackup > 35 * 86_400 }
 
     private static func label(_ q: Quality) -> String {
         switch q {

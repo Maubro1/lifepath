@@ -44,6 +44,19 @@ import UIKit
         }
     }
 
+    /// The areas whose map comes in one file soon: it is on its way, or starts by itself. Nobody asks the slow public servers for streets there.
+    /// `having`: the regions whose map is on the phone.
+    func coming(having: [String]) -> [[Double]] {
+        regions.filter { r in
+            guard !having.contains(r.id) else { return false }
+            switch busyStates[r.id] {
+            case .waiting, .downloading, .checking: return true
+            case .failed: return false
+            default: return automatic && settings.string(forKey: choiceKey(r.id)) != "no" && settings.string(forKey: "mapBad") != r.file
+            }
+        }.compactMap(\.bounds)
+    }
+
     /// Each time LifePath opens: looks for new maps (once a week), picks up what finished meanwhile, starts what your trips need.
     func start(byHand: Bool = false) {
         guard !starting, !DemoData.active else { return }

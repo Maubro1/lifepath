@@ -581,6 +581,98 @@ final class DiaryTests: XCTestCase {
         XCTAssertThrowsError(try Diary.backupSummary(at: cut))   // a download that stopped halfway
     }
 
+    /// Every table of a restored small backup against the diary it was made of.
+    func testSmallBackupKeepsEverythingButTheStreetMap() throws {
+        let from = tempPath(), diary = try Diary(path: from)
+        try fillRich(diary)
+        try diary.append((1000..<71_000).map { pt(Double($0) + 0.123456, lat: 52 + Double($0 % 977) / 9_999_991) })   // two parts of the packed table
+        let road = { (id: Int64) in Way(id: id, kind: .road, name: "R\(id)", oneway: false, nodes: [id, id + 1], coords: [(52, 5), (52.001, 5.001)]) }
+        try diary.saveTile(Tile(lat: 52, lon: 5), ways: [road(10), road(20)], stops: [Stop(id: 1, kind: .rail, lat: 52, lon: 5)], version: 1)
+        try diary.saveMatches(tripStart: d(100), [MatchedStretch(seq: 0, wayId: 10, fromM: 0, toM: 90, confidence: 1, start: d(100), end: d(300))],
+                              modes: [ModeStretch(seq: 0, mode: .walk, confidence: 1, start: d(100), end: d(300))])
+        try diary.setMatched(tripStart: d(100), version: "v", complete: true)
+        try DatabaseQueue(path: from).write { db in
+            try db.execute(sql: "INSERT INTO smoothedPoint(t, lat, lon) VALUES (55.5, 1, 2)")   // its point is gone
+            try db.execute(sql: "UPDATE point SET course = NULL, hAcc = 12.3456, speed = 1.239 WHERE t = 200")
+            try db.execute(sql: "UPDATE placeCell SET recent = NULL")
+        }
+        func restore(_ file: String) throws -> (path: String, diary: Diary) {
+            XCTAssertNoThrow(try Diary.backupSummary(at: file))
+            let path = tempPath(), new = try Diary(path: path)
+            XCTAssertTrue(try new.merge(backupAt: file).fresh)
+            return (path, new)
+        }
+        func rows(_ path: String, _ table: String) throws -> [Row] {
+            try DatabaseQueue(path: path).read { try Row.fetchAll($0, sql: "SELECT * FROM \"\(table)\" ORDER BY 1, 2") }
+        }
+        let first = tempPath(), second = tempPath()
+        try diary.packedBackup(to: URL(fileURLWithPath: first))
+        for end in [".plain", ".check", ".check-wal", ".check-shm"] { XCTAssertFalse(FileManager.default.fileExists(atPath: first + end), end) }
+        let new = try restore(first)
+        for table in ["point", "smoothedPoint", "activity", "placeCell", "place", "visit", "matchedStretch", "modeStretch", "segmentHit", "daySteps", "day"] {
+            let a = try rows(from, table), b = try rows(new.path, table)
+            XCTAssertEqual(a.count, b.count, table)
+            for (x, y) in zip(a, b) {
+                for (column, value) in x {
+                    let other: DatabaseValue = y[column]
+                    if let p = Double.fromDatabaseValue(value), let q = Double.fromDatabaseValue(other), column != "t" {
+                        XCTAssertEqual(p, q, accuracy: ["hAcc", "speed"].contains(column) ? 0.00501 : column == "course" ? 0.0501 : 6e-7, "\(table).\(column)")
+                    } else { XCTAssertEqual(value, other, "\(table).\(column)") }
+                }
+            }
+        }
+        XCTAssertEqual(try new.diary.ways(ids: [10, 20]).map(\.id), [10])   // the street under a trip, not the other
+        XCTAssertFalse(try new.diary.hasTile(Tile(lat: 52, lon: 5), version: 1))
+        XCTAssertEqual(try new.diary.unmatched(version: "v").map(\.fresh), [false])   // keeps its line, asks for its streets again
+        // A backup of the restored diary holds exactly the same: nothing wears off.
+        try new.diary.packedBackup(to: URL(fileURLWithPath: second))
+        let third = try restore(second)
+        for table in ["point", "smoothedPoint", "activity", "placeCell"] { XCTAssertEqual(try rows(new.path, table), try rows(third.path, table), table) }
+    }
+
+    func testBackupsOfEarlierVersionsRestore() throws {
+        let diary = try Diary(path: tempPath())
+        try fillRich(diary)
+        let plain = tempPath(), packed = tempPath()
+        try diary.backup(to: URL(fileURLWithPath: plain))
+        let data = try Data(contentsOf: URL(fileURLWithPath: plain))
+        // 0.9.57 to 0.9.65: a mark, the size, deflate.
+        try (Data("LifePath".utf8) + withUnsafeBytes(of: UInt64(data.count).littleEndian) { Data($0) } + ((data as NSData).compressed(using: .zlib) as Data))
+            .write(to: URL(fileURLWithPath: packed))
+        for file in [plain, packed] {
+            XCTAssertEqual(try Diary.backupSummary(at: file).points, 3)
+            let new = try Diary(path: tempPath())
+            XCTAssertEqual(try new.merge(backupAt: file), MergeResult(addedPoints: 3, fresh: true))
+            XCTAssertEqual(try new.points(from: d(0), to: d(1000)), try diary.points(from: d(0), to: d(1000)))
+        }
+    }
+
+    func testDamagedBackupsAreRefused() throws {
+        let diary = try Diary(path: tempPath())
+        try fillRich(diary)
+        try diary.append((1000..<9000).map { pt(Double($0)) })
+        let good = tempPath()
+        try diary.packedBackup(to: URL(fileURLWithPath: good))
+        let data = try Data(contentsOf: URL(fileURLWithPath: good))
+        for part in [0.1, 0.5, 0.9, 0.999] {
+            let bad = tempPath()
+            try data.prefix(Int(Double(data.count) * part)).write(to: URL(fileURLWithPath: bad))
+            XCTAssertThrowsError(try Diary.backupSummary(at: bad), "cut off at \(part)")
+            var changed = data
+            changed[Int(Double(data.count) * part)] ^= 0x55
+            try changed.write(to: URL(fileURLWithPath: bad))
+            // Refused, or read whole all the same: never a diary with less in it.
+            if let s = try? Diary.backupSummary(at: bad) { XCTAssertEqual(s.points, 8003, "changed at \(part)") }
+        }
+        XCTAssertThrowsError(try Diary.backupSummary(at: tempPath() + "/none"))
+    }
+
+    func testEmptyDiaryBacksUp() throws {
+        let file = tempPath()
+        try Diary(path: tempPath()).packedBackup(to: URL(fileURLWithPath: file))
+        XCTAssertEqual(try Diary.backupSummary(at: file), BackupSummary(points: 0, first: nil, last: nil))
+    }
+
     func testMergeKeepsCurrentRows() throws {
         let diary = try Diary(path: tempPath())
         try diary.append((0...9).map { pt(Double($0), lat: 1) })
