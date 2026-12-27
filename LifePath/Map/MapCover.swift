@@ -1,7 +1,7 @@
 import Core
 import MapKit
 
-/// A view over the map and under its pins and names, for what covers all of it. The map draws its own shapes per square, and a see-through
+/// A view right on the map, under its pins and names, for what covers all of it. The map draws its own shapes per square, and a see-through
 /// one as wide as the world came slowly on the phone (owner, 27 Dec); a view only has to be moved along.
 class MapCover: UIView {
     /// How the map lies on the screen: turns and sizes a layer that is drawn in map points from `origin`, `unit` of them per point.
@@ -31,18 +31,21 @@ class MapCover: UIView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    private var under = false   // under the pins; a map that has just been made has no place for those yet
+    private var found = false   // right on the map; one that has just been made may not have its parts yet
 
+    /// Right on the map itself, over a cover already there: the pins lie above it, and so does the soft edge iOS makes behind the tab bar
+    /// out of what is under it. Filmed on 27 Dec: just below the pins, that strip showed no fog.
     func attach(to map: MKMapView) {
-        guard !under || superview == nil else { return }
-        func pins(_ v: UIView) -> UIView? {   // found by name, as MapKit has no way to ask
-            for s in v.subviews { if String(describing: type(of: s)).contains("AnnotationContainer") { return s }; if let f = pins(s) { return f } }
+        guard !found || superview == nil else { return }
+        func ground(_ v: UIView) -> UIView? {   // found by name, as MapKit has no way to ask
+            for s in v.subviews { if String(describing: type(of: s)).contains("BasicMapView") { return s }; if let f = ground(s) { return f } }
             return nil
         }
-        let p = pins(map)
-        guard p != nil || superview == nil else { return }
-        under = p != nil
-        if let p, let around = p.superview { around.insertSubview(self, belowSubview: p) } else { map.insertSubview(self, at: min(1, map.subviews.count)) }
+        let g = ground(map)
+        guard g != nil || superview == nil else { return }
+        found = g != nil
+        if let g, let around = g.superview { around.insertSubview(self, aboveSubview: around.subviews.last { $0 is MapCover && $0 !== self } ?? g) }
+        else { map.insertSubview(self, at: min(1, map.subviews.count)) }
         frame = map.convert(map.bounds, to: superview)
     }
 
