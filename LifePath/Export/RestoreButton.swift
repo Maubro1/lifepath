@@ -4,11 +4,12 @@ import UniformTypeIdentifiers
 /// Picks a backup file, previews it and merges it into the diary, with progress in a sheet.
 struct RestoreButton: View {
     let title: String
+    var pill = false   // styled here: from outside, the style would reach the buttons in the sheet too
     @State private var picking = false
     private var service: ImportService { ImportService.shared }
 
     var body: some View {
-        Button(title) { picking = true }
+        button
             .accessibilityHint("Pick a LifePath backup file to add to your diary")
             .task {   // screenshots of the preview, with the demo diary's own backup
                 guard DemoData.argument("-restore") != nil, service.phase == .idle else { return }
@@ -22,6 +23,10 @@ struct RestoreButton: View {
                 NavigationStack { content.navigationTitle("Restore").navigationBarTitleDisplayMode(.inline) }
                     .interactiveDismissDisabled(service.phase == .reading || service.phase == .merging)
             }
+    }
+
+    @ViewBuilder private var button: some View {
+        if pill { Button(title) { picking = true }.buttonStyle(PillButton(main: false)) } else { Button(title) { picking = true } }
     }
 
     @ViewBuilder private var content: some View {

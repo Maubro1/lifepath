@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-27 (update this line and the sections below whenever the handoff is refreshed).
 
-## Open after v0.9.59
+## Open after v0.9.60
 
 - To check on the phone: panning, a fast fling, a pinch out to Europe, switching period or mode; heat glows of places. Fog pockets still appear only once the map stops. **Films of 27 Dec:** MapKit draws its own overlays per map tile, so fog and the shade around a lit district land a moment after a new tile (bright blocks when zooming out fast). The simulator showed 67 pictures in 44 s, so how long that takes on a phone is unknown: ask the owner first. If it shows there: draw the fog in a view of our own over the map instead.
 - To check on the phone: the notification after closing the app, the map download (closed halfway, Wi-Fi to mobile data, delete), battery with points 7 m apart between many streets.
@@ -22,6 +22,7 @@ Last updated: 2026-12-27 (update this line and the sections below whenever the h
 | v0.1.0-preview.1 / .2 | Stage 1: the recorder. IMM Kalman filter with Doppler, motion engine (moving/settling/still, wander backoff, fidget-proof wakes, tunnels, indoor fallback), deep-sleep automatic mix (thermal fair only counts off the charger), diary, status box, health report, onboarding, SideStore reminder. |
 | v0.2.0-preview.1 | Stage 2a: map tab (lines by date or speed, time filters, satellite, heat map, rest dots, locate-me), offline RTS trip smoothing (open or charging only). |
 | v0.2.1-preview.1 | Life-long map: per-trip level-of-detail line cache; every trip shown at every zoom; chunked reads instead of any cap; heat and rest dots from all points. |
+| v0.9.60-preview.1-intel | One compact backup card in Settings: how the backup is doing, when, how large, with Save and Restore side by side (owner, 27 Dec: the two half-empty cards "don't look super good"). |
 | v0.9.59-preview.1-intel | A tapped place never lies under the panel at the bottom: the map checks where it landed and lifts it. |
 | v0.9.58-preview.1-intel | **A tapped place fills the screen** (owner, 27 Dec: every neighbourhood opened far zoomed out): the map goes straight there instead of flying, its panel is no longer counted twice and an opened list of steps takes at most a third of the screen. The dark surroundings are there in 0.2 s: one border is read instead of all, and nothing waits for a flight. Cause on the phone not proven; see the probe `tap-58-intel`. |
 | v0.9.57-preview.1-intel | **Backups 60% smaller:** `Diary.backup` leaves out the tables a restore never merges (`rebuiltTables`: routes, borders, counts) and `Packed` streams the rest through deflate; `backupSummary` unpacks, plain files of older versions still work, 0.9.56 and older can't read a packed one. A restore now asks for the Dutch districts again and counts once more. Settings show the size of the last backup. **Slip roads:** from 45 km/h in a car the matcher works from GPS's own positions (the filter overshoots in bends) and looks 60 m around, so the road that joins wins over a nearer one that doesn't. Walks, bikes, buses and slow cars unchanged: 426 of 429 trips identical. Smoothed positions were tried and spoilt a ride with a GPS dropout; including buses spoilt one. |

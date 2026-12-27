@@ -153,43 +153,35 @@ struct SettingsView: View {
 
     @ViewBuilder private var dataSection: some View {
         Section {
-            FlowDrawing.backup.listRowSeparator(.hidden).id("data")
-            HStack(spacing: 10) {
-                Image(systemName: backupOld ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
-                    .foregroundStyle(backupOld ? Color.satsuma : Color(UIColor(Palette.mode(.bike))))
-                    .accessibilityHidden(true)
-                InfoRow("Last backup", value: lastBackup == 0 ? "never" : time(Date(timeIntervalSince1970: lastBackup)))
-                if lastBackupSize > 0 {
-                    Text(MapStore.size(Int64(lastBackupSize))).font(.display(20, relativeTo: .title3)).foregroundStyle(Color.ink)
-                        .monospacedDigit().contentTransition(.numericText()).fixedSize()
-                }
-            }
-            .animation(.snappy, value: lastBackupSize)
-            .accessibilityElement(children: .combine)
-            .accessibilityHint(backupOld ? "A new backup is recommended" : "")
-            if savingBackup {
-                HStack { ProgressView(); Text("Saving a backup… this can take a minute").foregroundStyle(Color.muted) }
-            } else {
-                Button("Save a backup") {
-                    savingBackup = true
-                    Task {
-                        do {
-                            let file = try await recorder.backup()
-                            backupSize = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-                            backup = file; movingBackup = true
-                        } catch { backupError = error.localizedDescription }
-                        savingBackup = false
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(spacing: 14) {
+                    Image(systemName: "archivebox.fill").font(.title3).foregroundStyle(Color.satsuma)
+                        .frame(width: 48, height: 48)
+                        .background(Color.satsuma.opacity(0.14), in: .rect(cornerRadius: 14, style: .continuous))
+                        .overlay(alignment: .bottomTrailing) {
+                            Image(systemName: backupOld ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(Color.card, backupOld ? Color.satsuma : Color(UIColor(Palette.mode(.bike))))
+                                .background(Color.card, in: Circle().inset(by: -2))
+                                .offset(x: 5, y: 5)
+                        }
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(lastBackup == 0 ? "No backup yet" : backupOld ? "Time for a new backup" : "Your diary is backed up").font(.headline).foregroundStyle(Color.ink)
+                        Text(backupLine).font(.subheadline).foregroundStyle(Color.muted).contentTransition(.numericText())
                     }
                 }
+                .accessibilityElement(children: .combine)
+                ViewThatFits(in: .horizontal) {   // side by side, or below each other with large text
+                    HStack(spacing: 10) { backupButtons }
+                    VStack(spacing: 10) { backupButtons }
+                }
             }
+            .padding(.vertical, 6)
+            .animation(.snappy, value: lastBackup)
+            .id("data")
         } header: { Text("Your data") } footer: {
-            Label("Deleting LifePath deletes your diary too. Only a backup brings it back.", systemImage: "exclamationmark.triangle")
-        }
-        Section {
-            FlowDrawing.restore.listRowSeparator(.hidden)
-            RestoreButton(title: "Restore from a backup")
-        } footer: {
-            Text("For after reinstalling LifePath. You don't need it after an update.")
+            Text("Deleting LifePath deletes your diary too. Only a backup brings it back. Updating keeps everything.")
         }
         Section {
             Button("Export your trips") { exportingTracks = true }
@@ -228,6 +220,34 @@ struct SettingsView: View {
         } header: { Text("About") } footer: {
             Text("To update, install the new version over this one. Your diary stays.")
         }
+    }
+
+    @ViewBuilder private var backupButtons: some View {
+        Button {
+            savingBackup = true
+            Task {
+                do {
+                    let file = try await recorder.backup()
+                    backupSize = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                    backup = file; movingBackup = true
+                } catch { backupError = error.localizedDescription }
+                savingBackup = false
+            }
+        } label: {
+            if savingBackup { HStack(spacing: 8) { ProgressView().tint(Color.page); Text("Saving…") } } else { Text("Save a backup") }
+        }
+        .buttonStyle(PillButton(main: true))
+        .disabled(savingBackup)
+        RestoreButton(title: "Restore", pill: true)
+            .disabled(savingBackup)
+    }
+
+    private var backupLine: String {
+        if savingBackup { return "This can take a minute." }
+        if lastBackup == 0 { return "Save a copy of your diary in Files." }
+        let f = DateFormatter()
+        f.dateStyle = .medium; f.timeStyle = .short; f.doesRelativeDateFormatting = true
+        return f.string(from: Date(timeIntervalSince1970: lastBackup)) + (lastBackupSize > 0 ? " · " + MapStore.size(Int64(lastBackupSize)) : "")
     }
 
     /// Never saved, or more than 30 days ago.

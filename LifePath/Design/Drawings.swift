@@ -330,9 +330,7 @@ struct FlowDrawing: View {
         .accessibilityLabel(spoken)
     }
 
-    static let backup = FlowDrawing(parts: [("iphone", "LifePath"), ("folder.fill", "Copy in Files")], signs: ["arrow.right"],
-                                    spoken: "A copy of your diary goes from LifePath to Files.")
-    static let restore = FlowDrawing(parts: [("book.closed", "Your diary"), ("doc", "Backup"), ("books.vertical.fill", "Both together")],
+    static let restore = FlowDrawing(parts: [("book.closed", "Your diary"), ("doc", "Backup"), ("books.vertical.fill", "Both")],
                                      signs: ["plus", "equal"], spoken: "The backup is added to your diary. You keep both.")
 }
 
