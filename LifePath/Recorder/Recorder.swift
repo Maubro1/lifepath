@@ -473,7 +473,7 @@ import UIKit
         f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd-HHmm"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("LifePath-backup-\(f.string(from: Date())).lifepath")
         try? FileManager.default.removeItem(at: url)
-        try await Task.detached { try diary.backup(to: url) }.value
+        try await Task.detached { try diary.packedBackup(to: url) }.value
         return url
     }
 

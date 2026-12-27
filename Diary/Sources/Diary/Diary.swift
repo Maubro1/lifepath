@@ -1024,12 +1024,29 @@ public final class Diary: Sendable {
     /// A consistent copy of the whole diary at `url` (which must not exist yet), read through a reader connection so
     /// recording's writes are never blocked while it runs.
     public func backup(to url: URL) throws {
-        try pool.backup(to: DatabaseQueue(path: url.path))
+        let copy = try DatabaseQueue(path: url.path)
+        try pool.backup(to: copy)
+        try copy.writeWithoutTransaction { db in
+            try db.execute(sql: "PRAGMA journal_mode = DELETE")   // everything in this one file
+            for t in Self.rebuiltTables { try db.execute(sql: "DELETE FROM \"\(t)\"") }
+            try db.execute(sql: "VACUUM")
+        }
+        try copy.close()
     }
 
-    /// Opens the file with `Diary(path:)`, so it MIGRATES THE FILE IN PLACE: callers pass a private copy, never the picked file.
+    /// The same copy packed, for the file the owner keeps; `backupSummary` unpacks it.
+    public func packedBackup(to url: URL) throws {
+        let plain = url.appendingPathExtension("plain")
+        try? FileManager.default.removeItem(at: plain)
+        defer { try? FileManager.default.removeItem(at: plain) }
+        try backup(to: plain)
+        try Packed.pack(plain, to: url)
+    }
+
+    /// Unpacks the file and opens it with `Diary(path:)`, so it MIGRATES THE FILE IN PLACE: callers pass a private copy, never the picked file.
     /// Throws when the file is not a diary, or `DiaryError.newerBackup` when a newer app version wrote it.
     public static func backupSummary(at path: String) throws -> BackupSummary {
+        try Packed.unpack(URL(fileURLWithPath: path))
         try refuseNewer(path)
         let backup = try Diary(path: path)
         return try backup.pool.read { db in
@@ -1048,6 +1065,9 @@ public final class Diary: Sendable {
     /// Every table `merge` handles; `event` is never imported and `meta` is handled apart.
     public static let mergedTables = ["point", "activity", "way", "tile", "stop", "daySteps", "place", "placeCell", "visit",
                                       "smoothedPoint", "tripLine", "matchedStretch", "modeStretch", "segmentHit", "day"]
+
+    /// Downloaded or counted again after a restore, never merged, so a backup leaves them out: they were a quarter of its size.
+    public static let rebuiltTables = ["area", "areaTile", "areaProgress", "streetCovered", "route", "routeTile", "coveredWay"]
 
     /// Merges a backup that `backupSummary` already migrated, in one transaction: nothing here is deleted or overwritten
     /// (the current row wins on the same key), except the cache versions, which are cleared so the caches rebuild.
@@ -1083,7 +1103,8 @@ public final class Diary: Sendable {
                     // The backup's caches and cursors describe exactly its points; its rests were checked only if it says so.
                     try db.execute(sql: "DELETE FROM main.meta WHERE key = 'restsChecked'")
                     for t in ["smoothedPoint", "tripLine", "matchedStretch", "modeStretch", "segmentHit", "day"] { try copy(t) }
-                    try db.execute(sql: "INSERT OR REPLACE INTO main.meta(key, value) SELECT key, value FROM b.meta WHERE key NOT LIKE 'ride %'")   // routes don't travel along, so rides ask again
+                    try db.execute(sql: "INSERT OR REPLACE INTO main.meta(key, value) SELECT key, value FROM b.meta WHERE key NOT LIKE 'ride %' AND key NOT LIKE 'districts%'")   // routes and districts don't travel along: ask again
+                    try db.execute(sql: "INSERT OR REPLACE INTO main.meta(key, value) VALUES ('coverageDirty', '1')")
                 } else if result.addedPoints > 0 {
                     try db.execute(sql: "DELETE FROM main.meta WHERE key IN ('smoothingVersion', 'matcherVersion', 'daysVersion', 'restsChecked')")
                     // Visits already stored are skipped by Places.settle, so the rewind cannot count a visit twice.

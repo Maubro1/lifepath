@@ -557,6 +557,30 @@ final class DiaryTests: XCTestCase {
         XCTAssertEqual(try diary.events(from: d(0), to: d(1000)), [])
     }
 
+    func testPackedBackupRestoresEverything() throws {
+        let diary = try Diary(path: tempPath())
+        try fillRich(diary)
+        try diary.append((1000..<21_000).map { pt(Double($0)) })   // more than one block of the stream
+        try diary.saveAreas([Area(id: 10, level: 8, name: "Utrecht", rings: [[(52, 5), (52, 5.1), (52.1, 5.1), (52, 5)]], holes: [])])
+        try diary.setMeta("districtsAsked", "10,")
+        let plain = tempPath(), packed = tempPath(), cut = tempPath()
+        try diary.backup(to: URL(fileURLWithPath: plain))
+        try diary.packedBackup(to: URL(fileURLWithPath: packed))
+        let small = try Data(contentsOf: URL(fileURLWithPath: packed)), whole = try Data(contentsOf: URL(fileURLWithPath: plain))
+        XCTAssertLessThan(small.count, whole.count * 2 / 3)
+        XCTAssertEqual(try count(plain, "area"), 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: packed + ".plain"))
+        XCTAssertEqual(try Diary.backupSummary(at: packed), BackupSummary(points: 20_003, first: d(100), last: d(20_999)))
+        let new = try Diary(path: tempPath())
+        XCTAssertEqual(try new.merge(backupAt: packed), MergeResult(addedPoints: 20_003, fresh: true))
+        XCTAssertEqual(try new.points(from: d(0), to: d(30_000)), try diary.points(from: d(0), to: d(30_000)))
+        XCTAssertEqual(try new.places(), [home])
+        XCTAssertNil(try new.meta("districtsAsked"))   // the districts themselves don't travel along
+        XCTAssertEqual(try new.meta("coverageDirty"), "1")
+        try small.prefix(small.count / 2).write(to: URL(fileURLWithPath: cut))
+        XCTAssertThrowsError(try Diary.backupSummary(at: cut))   // a download that stopped halfway
+    }
+
     func testMergeKeepsCurrentRows() throws {
         let diary = try Diary(path: tempPath())
         try diary.append((0...9).map { pt(Double($0), lat: 1) })
@@ -685,9 +709,7 @@ final class DiaryTests: XCTestCase {
         let path = tempPath()
         _ = try Diary(path: path)
         let tables = try DatabaseQueue(path: path).read { try String.fetchSet($0, sql: "SELECT name FROM sqlite_master WHERE type = 'table'") }
-        // Borders and progress are caches: downloaded and recomputed again after a restore, never merged.
-        let rebuilt = ["area", "areaTile", "areaProgress", "streetCovered", "route", "routeTile", "coveredWay"]
-        XCTAssertEqual(tables.subtracting(Diary.mergedTables + rebuilt + ["event", "meta", "grdb_migrations", "sqlite_sequence"]), [])
+        XCTAssertEqual(tables.subtracting(Diary.mergedTables + Diary.rebuiltTables + ["event", "meta", "grdb_migrations", "sqlite_sequence"]), [])
     }
 
     func testAreasRoundTrip() throws {
