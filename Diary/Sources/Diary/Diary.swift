@@ -255,12 +255,18 @@ public final class Diary: Sendable {
         }
     }
 
-    /// Cached lines not completely matched by `version`, newest first; `fresh`: this version never saw them.
-    public func unmatched(version: String) throws -> [(start: Date, end: Date, fresh: Bool)] {
+    /// A cached line that still misses streets. `fresh`: this version never saw it. `restored`: it came from a backup without the street map,
+    /// so its line is better than any made before all its streets are back; `done`: and it needs nothing but those streets.
+    public struct Unmatched: Sendable, Equatable { public let start: Date, end: Date, fresh: Bool, restored: Bool, done: Bool }
+
+    /// Cached lines not completely matched by `version`, newest first.
+    public func unmatched(version: String) throws -> [Unmatched] {
         try pool.read { db in
             try Row.fetchAll(db, sql: "SELECT start, end, matched FROM tripLine WHERE matched IS NOT ? ORDER BY start DESC", arguments: [version + "+"]).map { r in
                 let m: String? = r["matched"]
-                return (Date(timeIntervalSince1970: r["start"]), Date(timeIntervalSince1970: r["end"]), m != version)
+                let restored = m?.hasSuffix("=") == true || m?.hasSuffix("~") == true
+                return Unmatched(start: Date(timeIntervalSince1970: r["start"]), end: Date(timeIntervalSince1970: r["end"]),
+                                 fresh: m != version && !restored, restored: restored, done: m == version + "=")
             }
         }
     }
@@ -1128,9 +1134,11 @@ public final class Diary: Sendable {
                     for t in ["smoothedPoint", "tripLine", "matchedStretch", "modeStretch", "segmentHit", "day"] { try copy(t) }
                     try db.execute(sql: "INSERT OR REPLACE INTO main.meta(key, value) SELECT key, value FROM b.meta WHERE key NOT LIKE 'ride %' AND key NOT LIKE 'districts%'")   // routes and districts don't travel along: ask again
                     try db.execute(sql: "INSERT OR REPLACE INTO main.meta(key, value) VALUES ('coverageDirty', '1')")
-                    // The street map stayed out of the backup: every trip keeps its line and asks for its streets again, as one still missing some.
+                    // The street map stayed out of the backup: every trip keeps its line and asks for its streets again (`Unmatched`).
                     if try Row.fetchOne(db, sql: "SELECT 1 FROM b.tile LIMIT 1") == nil {
-                        try db.execute(sql: "UPDATE main.tripLine SET matched = rtrim(matched, '+')")
+                        try db.execute(sql: """
+                            UPDATE main.tripLine SET matched = rtrim(matched, '+=~') || CASE WHEN substr(matched, -1) IN ('+', '=') THEN '=' ELSE '~' END
+                            """)
                     }
                 } else if result.addedPoints > 0 {
                     try db.execute(sql: "DELETE FROM main.meta WHERE key IN ('smoothingVersion', 'matcherVersion', 'daysVersion', 'restsChecked')")

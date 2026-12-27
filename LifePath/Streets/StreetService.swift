@@ -194,7 +194,7 @@ enum StreetService {
 
     /// Matches one trip with the stored streets, after getting the routes and (`tiles`) the streets it still misses: from a downloaded
     /// map, else with `net` from the servers. Returns whether it now has everything it needs.
-    @discardableResult private static func match(_ line: (start: Date, end: Date, fresh: Bool), _ diary: Diary, _ net: Downloads?, _ maps: [MapFile],
+    @discardableResult private static func match(_ line: Diary.Unmatched, _ diary: Diary, _ net: Downloads?, _ maps: [MapFile],
                                                  tiles: Bool, _ count: inout Count) async throws -> Bool {
         guard let trip = try Trips.split(diary.points(from: line.start, to: line.end)).first(where: { $0.start == line.start }) else {
             try diary.setMatched(tripStart: line.start, version: version, complete: true)   // no trip any more: nothing to match
@@ -226,6 +226,14 @@ enum StreetService {
                 try diary.saveTile(tile, ways: fetched.ways, stops: fetched.stops, version: OSM.version)
                 net.pieces += 1
             } catch { complete = false; going = false; try net.failed(error) }
+        }
+        if line.restored {
+            guard complete else { return false }   // half a map would spoil the line the backup brought
+            if line.done {
+                try diary.setMeta("coverageDirty", "1")
+                try diary.setMatched(tripStart: line.start, version: version, complete: true)
+                return true
+            }
         }
         // Ways and stops overlapping the trip's tiles, which already reach the candidate radius past every point.
         var byId: [Int64: Way] = [:], stopById: [Int64: Stop] = [:]
@@ -272,6 +280,7 @@ enum StreetService {
             matches.removeAll { $0.start <= s.end && $0.end >= s.start }
             matches.append(s)
         }
+        if line.restored, !complete { return false }
         modes.removeAll { $0.end < $0.start }
         for w in try diary.ways(ids: matches.map(\.wayId).filter { $0 < 0 }) { byId[w.id] = w }
         try Task.checkCancellation()   // the days recount and the linking below must follow every saved match
@@ -309,6 +318,8 @@ enum StreetService {
             try diary.setMeta("linkFrom", "")
         }
         try Task.checkCancellation()
+        // After a restore, until most of the street map is back, the count from the backup stays: only the streets you took are there, so all would seem walked.
+        guard try diary.unmatched(version: version).filter(\.restored).count * 10 <= diary.tripSpans().count else { return }
         try diary.setMeta("coverageDirty", "counting")   // a count cut off starts again in the next run
         // shortcut: every downloaded street is counted again after each run that matched or fetched, upgrade to per-tile if the run time shows it
         let hits = Dictionary(grouping: try diary.segmentHitsDated(), by: \.hit.wayId)

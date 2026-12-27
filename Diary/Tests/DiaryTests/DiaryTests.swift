@@ -623,11 +623,20 @@ final class DiaryTests: XCTestCase {
         }
         XCTAssertEqual(try new.diary.ways(ids: [10, 20]).map(\.id), [10])   // the street under a trip, not the other
         XCTAssertFalse(try new.diary.hasTile(Tile(lat: 52, lon: 5), version: 1))
-        XCTAssertEqual(try new.diary.unmatched(version: "v").map(\.fresh), [false])   // keeps its line, asks for its streets again
+        // Keeps its line, asks for its streets again, and only those; a newer matcher waits for them too.
+        for d in [new.diary, try restore(first).diary] {
+            XCTAssertEqual(try d.unmatched(version: "v").map { [$0.fresh, $0.restored, $0.done] }, [[false, true, true]])
+            XCTAssertEqual(try d.unmatched(version: "w").map { [$0.fresh, $0.restored, $0.done] }, [[false, true, false]])
+        }
         // A backup of the restored diary holds exactly the same: nothing wears off.
         try new.diary.packedBackup(to: URL(fileURLWithPath: second))
         let third = try restore(second)
-        for table in ["point", "smoothedPoint", "activity", "placeCell"] { XCTAssertEqual(try rows(new.path, table), try rows(third.path, table), table) }
+        for table in ["point", "smoothedPoint", "activity", "placeCell", "tripLine"] { XCTAssertEqual(try rows(new.path, table), try rows(third.path, table), table) }
+        // A trip that missed streets when it was backed up is matched again once they are in.
+        try diary.setMatched(tripStart: d(100), version: "v", complete: false)
+        let open = tempPath()
+        try diary.packedBackup(to: URL(fileURLWithPath: open))
+        XCTAssertEqual(try restore(open).diary.unmatched(version: "v").map { [$0.fresh, $0.restored, $0.done] }, [[false, true, false]])
     }
 
     func testBackupsOfEarlierVersionsRestore() throws {
