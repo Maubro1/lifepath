@@ -201,6 +201,8 @@ final class DiaryTests: XCTestCase {
         XCTAssertEqual(try diary.tripLines(minLat: 0, maxLat: 90, minLon: 0, maxLon: 90, from: d(0), to: d(1000)), [a, b])
         XCTAssertEqual(try diary.tripLinesUntil(), d(400))
         XCTAssertEqual(try diary.tripLinesSince(), d(100))
+        XCTAssertEqual(try diary.tripLinesSpan(from: .distantPast, to: .distantFuture)?.lowerBound, d(100))
+        XCTAssertNil(try diary.tripLinesSpan(from: .distantPast, to: d(1)))
     }
 
     func testTripLineOverlapQueries() throws {

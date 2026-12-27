@@ -1,7 +1,7 @@
 import Core
 import SwiftUI
 
-/// The map's less frequent options: how your lines are coloured, and the map style.
+/// The map's less frequent options: the map style, how your lines are coloured, and the names.
 struct LayersSheet: View {
     @Binding var colour: LineColour
     @Binding var satellite: Bool
@@ -14,6 +14,13 @@ struct LayersSheet: View {
     var body: some View {
         NavigationStack {
             Form { Group {
+                Section("Map") {
+                    Picker("Map style", selection: $satellite) {
+                        Text("Standard").tag(false)
+                        Text("Satellite").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                }
                 Section {
                     Picker("Show", selection: $period) {
                         ForEach(TimeFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -25,21 +32,17 @@ struct LayersSheet: View {
                     legend
                     // Always shown: the choice holds for lines, Fog and Heat alike. Switching off the last side switches the other on,
                     // so the map never goes blank and no toggle looks greyed out.
-                    Toggle(isOn: Binding(get: { showSlow }, set: { showSlow = $0; if !$0 { showFast = true } })) {
-                        speedLabel("Top speed under 40 km/h", "Walks, bike rides, slow trips through town")
-                    }
-                    Toggle(isOn: Binding(get: { showFast }, set: { showFast = $0; if !$0 { showSlow = true } })) {
-                        speedLabel("Top speed 40 km/h and over", "Trains, most car and bus trips")
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Top speed in km/h").accessibilityHidden(true)   // the switches say it
+                        ViewThatFits(in: .horizontal) {   // below each other only when large text needs it
+                            HStack(spacing: 24) { speeds }
+                            VStack(spacing: 10) { speeds }
+                        }
                     }
                 } header: { Text("Your lines") } footer: {
-                    Text("For lines, Fog and Heat. Top speed is the fastest a trip went for 15 seconds.\n\nHeat gets warmer the more often you go somewhere and the longer you stay. Your number one spot is the hottest.")
+                    Text("Also for Fog and Heat. Heat is warmest where you go most and stay longest.")
                 }
-                Section("Map") {
-                    Picker("Map style", selection: $satellite) {
-                        Text("Standard").tag(false)
-                        Text("Satellite").tag(true)
-                    }
-                    .pickerStyle(.segmented)
+                Section("Names on the map") {
                     Picker("Labels", selection: $labels) {
                         ForEach(MapLabels.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
@@ -57,23 +60,31 @@ struct LayersSheet: View {
         .presentationDetents(DemoData.argument("-layers") == "2" ? [.large] : [.medium, .large])   // 2: the whole panel in a screenshot
     }
 
-    private func speedLabel(_ title: String, _ examples: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-            Text(examples).font(.footnote).foregroundStyle(Color.muted)
+    @ViewBuilder private var speeds: some View {
+        speed("Under 40", "figure.walk", "Trips with a top speed under 40 kilometres per hour", Binding(get: { showSlow }, set: { showSlow = $0; if !$0 { showFast = true } }))
+        speed("Over 40", "tram.fill", "Trips with a top speed of 40 kilometres per hour or more", Binding(get: { showFast }, set: { showFast = $0; if !$0 { showSlow = true } }))
+    }
+
+    private func speed(_ title: String, _ symbol: String, _ spoken: String, _ on: Binding<Bool>) -> some View {
+        Toggle(isOn: on) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol).foregroundStyle(Color.muted).frame(width: 18)
+                Text(title).font(.subheadline).lineLimit(1).fixedSize()
+            }
         }
+        .accessibilityLabel(spoken)
     }
 
     @ViewBuilder private var legend: some View {
         if colour == .date {
             HStack(spacing: 10) {   // the whole age range as one bar, sampled from the same ramp the lines use
-                Text("Newest").font(.footnote).foregroundStyle(Color.ink)
+                Text("Oldest").font(.footnote).foregroundStyle(Color.ink)
                 LinearGradient(colors: stride(from: 0.0, through: 1, by: 0.125).map { f in
-                    let r = Palette.dateRamp(f); return Color(UIColor(Hex(light: r.light, dark: r.dark)))
+                    let r = Palette.dateRamp(1 - f); return Color(UIColor(Hex(light: r.light, dark: r.dark)))
                 }, startPoint: .leading, endPoint: .trailing)
                 .frame(height: 12)
                 .clipShape(.capsule)
-                Text("Oldest").font(.footnote).foregroundStyle(Color.ink)
+                Text("Newest").font(.footnote).foregroundStyle(Color.ink)
             }
             .frame(minHeight: 32)
         }
