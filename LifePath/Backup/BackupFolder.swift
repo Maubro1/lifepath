@@ -24,6 +24,7 @@ struct BackupFolder: Sendable {
     }
 
     static func current() -> BackupFolder {
+        if DemoData.argument("-folder") == "cloud" { return BackupFolder(url: home, kind: .iCloud) }
         guard let data = UserDefaults.standard.data(forKey: key) else { return BackupFolder(url: home, kind: .app) }
         var stale = false
         guard let url = try? URL(resolvingBookmarkData: data, bookmarkDataIsStale: &stale) else { return BackupFolder(url: home, kind: .app, lost: true) }
@@ -56,6 +57,7 @@ struct BackupFolder: Sendable {
     var name: String {
         switch kind {
         case .app: "On this iPhone"
+        case .iCloud where DemoData.active: "iCloud Drive"
         case .iCloud: url.lastPathComponent == "com~apple~CloudDocs" ? "iCloud Drive" : "\(url.lastPathComponent), iCloud Drive"
         case .own: url.lastPathComponent
         }
