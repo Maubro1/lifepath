@@ -4,7 +4,7 @@ Last updated: 2026-12-27 (update this line and the sections below whenever the h
 
 ## Open after v0.9.57
 
-- To check on the phone: panning, a fast fling, a pinch out to Europe, switching period or mode; heat glows of places. Fog pockets still appear only once the map stops.
+- To check on the phone: panning, a fast fling, a pinch out to Europe, switching period or mode; heat glows of places. Fog pockets still appear only once the map stops. **Films of 27 Dec:** MapKit draws its own overlays per map tile, so fog and the shade around a lit district land a moment after a new tile (bright blocks when zooming out fast). The simulator showed 67 pictures in 44 s, so how long that takes on a phone is unknown: ask the owner first. If it shows there: draw the fog in a view of our own over the map instead.
 - To check on the phone: the notification after closing the app, the map download (closed halfway, Wi-Fi to mobile data, delete), battery with points 7 m apart between many streets.
 - **Next: downloadable map of the Netherlands** (owner, 25 Dec: whole country, detailed, max 1 GB). Measured: 2.9 million ways, 122 MB in small blocks without node ids; keep node ids. Then other countries the same way; public servers only as fallback.
 - The tangle of walking lines in a large station remains: lines there follow vague fixes. Leaving out detail finer than the accuracy shortened it by only 10% and shifted 290 other trips, so it was taken out again. Next idea: with the map file, follow the station's own footways.
