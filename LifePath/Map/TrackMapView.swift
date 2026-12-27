@@ -261,7 +261,30 @@ struct TrackMapView: UIViewRepresentable {
         func mapView(_ map: MKMapView, didUpdate userLocation: MKUserLocation) {
             guard !centered, let loc = userLocation.location else { return }
             centered = true
-            map.setRegion(MKCoordinateRegion(center: loc.coordinate, latitudinalMeters: 1500, longitudinalMeters: 1500), animated: false)
+            map.setRegion(MKCoordinateRegion(center: loc.coordinate, latitudinalMeters: 600, longitudinalMeters: 600), animated: false)
+            if DemoData.argument("-film") != nil { film(map, loc.coordinate) }
+        }
+
+        /// Test only: zooms out and in and moves, the way fingers do, while the screen is filmed.
+        private func film(_ map: MKMapView, _ home: CLLocationCoordinate2D) {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(Double(DemoData.argument("-film") ?? "") ?? 30))
+                @MainActor func go(_ seconds: Double, _ at: (Double) -> (metres: Double, east: Double)) async {
+                    let start = CACurrentMediaTime()
+                    while true {
+                        let f = min(1, (CACurrentMediaTime() - start) / seconds), v = at(f)
+                        let c = CLLocationCoordinate2D(latitude: home.latitude, longitude: home.longitude + v.east / 68_500)
+                        map.setRegion(MKCoordinateRegion(center: c, latitudinalMeters: v.metres, longitudinalMeters: v.metres), animated: false)
+                        if f == 1 { return }
+                        try? await Task.sleep(for: .milliseconds(16))
+                    }
+                }
+                // Out in thirds of a step with a stop at each, then smoothly out and in.
+                for n in 0...15 { let m = 600 * pow(2, Double(n) / 3); await go(0.3) { _ in (m, 0) }; try? await Task.sleep(for: .seconds(1.2)) }
+                await go(6) { (600 * pow(100, 1 - $0), 0) }
+                try? await Task.sleep(for: .seconds(1))
+                await go(6) { (600 * pow(100, $0), 0) }
+            }
         }
 
         func mapView(_ map: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
