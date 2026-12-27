@@ -57,6 +57,16 @@ final class MapNamesTests: XCTestCase {
         XCTAssertEqual(MapNames.wrapped("Breedstraat en Plompetorengracht en omgeving", most: 17), ["Breedstraat en", "Plompetorengracht", "en omgeving"])
     }
 
+    func testANameStepsAsideForAMainRoad() {
+        let wide = MapNames.Name(width: 40, height: 10, gap: 5, spots: [.init(x: 0, y: 0), .init(x: 0, y: 50)])
+        var short = MapNames.Name(width: 40, height: 10, gap: 5, spots: [.init(x: 10, y: 0)])
+        XCTAssertEqual(MapNames.placed([wide, short]).map(\.name), [0])
+        short.main = true
+        let r = MapNames.placed([wide, short])
+        XCTAssertEqual(r.map(\.name), [0, 1])
+        XCTAssertEqual(r.map(\.spot.y), [50, 0])
+    }
+
     func testNamesOnTheMapStayPut() {
         func name(_ x: Double, held: [MapNames.Spot] = []) -> MapNames.Name { .init(width: 40, height: 10, gap: 5, spots: [.init(x: x, y: 0), .init(x: x + 100, y: 0)], held: held) }
         // A more important new name in the way: the one that stands there stays, the new one looks elsewhere.
