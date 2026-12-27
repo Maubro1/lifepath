@@ -557,7 +557,7 @@ struct MapScreen: View {
             AppNav.shared.showArea = nil
             openToday = false; openCity = nil; openPlace = nil; choosingLayers = false
             Task {
-                let area = await Task.detached(priority: .userInitiated) { (try? diary.areas(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180))?.first { $0.id == id } }.value
+                let area = await Task.detached(priority: .userInitiated) { try? diary.area(id: id) }.value
                 if let area { light(area) }
             }
         }

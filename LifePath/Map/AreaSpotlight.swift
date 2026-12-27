@@ -7,7 +7,7 @@ import MapKit
     private weak var map: MKMapView?
     private var renderers: [MKMultiPolygonRenderer] = [], link: CADisplayLink?
     private var part = 0.0, leaving = false   // how far it has faded in
-    private var began: CFTimeInterval = 0, rest: MKMapRect?   // when the map flew off to it, and where it came to stand still
+    private var began: CFTimeInterval = 0, rest = MKMapRect.null   // since when it is lit, and where the map stood then
 
     func renderer(for overlay: MKOverlay) -> MKOverlayRenderer? { renderers.first { $0.overlay === overlay } }
 
@@ -28,19 +28,16 @@ import MapKit
         }
         renderers = [shade, edge(9, 0.22), edge(2.5, 1)]   // a soft glow under a clear line
         for r in renderers { r.alpha = 0 }
-        self.map = map; part = 0; leaving = false; rest = nil; began = CACurrentMediaTime()
+        self.map = map; part = 0; leaving = false; rest = map.visibleMapRect; began = CACurrentMediaTime()
         map.addOverlays(renderers.map(\.overlay), level: .aboveLabels)
         run()
     }
 
-    /// The map stands still: from here on every move is yours. The first moment of the flight can report that too.
-    func stood(_ view: MKMapRect) { if rest == nil, CACurrentMediaTime() - began > 0.3 { rest = view } }
-
     /// The map moves: once it is clearly away from where it stood, the light goes.
     func moved(_ view: MKMapRect) {
         guard !renderers.isEmpty, !leaving else { return }
-        if rest == nil, CACurrentMediaTime() - began > 3 { rest = view }   // it was there already, so it never flew
-        guard let r = rest, max(abs(view.midX - r.midX), abs(view.midY - r.midY), abs(view.width - r.width)) > r.width * 0.02 else { return }
+        if CACurrentMediaTime() - began < 0.5 { rest = view }   // the map still settling; after that every move is yours
+        guard max(abs(view.midX - rest.midX), abs(view.midY - rest.midY), abs(view.width - rest.width)) > rest.width * 0.02 else { return }
         leave()
     }
 
@@ -54,7 +51,7 @@ import MapKit
     }
 
     @objc private func tick(_ link: CADisplayLink) {
-        let step = min(0.05, link.targetTimestamp - link.timestamp) / 0.6
+        let step = min(0.05, link.targetTimestamp - link.timestamp) / (leaving ? 0.4 : 0.2)
         part = leaving ? max(0, part - step) : min(1, part + step)
         for r in renderers { r.alpha = part * part * (3 - 2 * part) }
         if leaving, part == 0 { clear() } else if !leaving, part == 1 { link.invalidate(); self.link = nil }

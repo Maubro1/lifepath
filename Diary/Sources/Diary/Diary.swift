@@ -796,6 +796,15 @@ public final class Diary: Sendable {
         }
     }
 
+    /// One area with its shape.
+    public func area(id: Int64) throws -> Area? {
+        try pool.read { db in
+            try Row.fetchOne(db, sql: "SELECT * FROM area WHERE id = ?", arguments: [id]).map { r in
+                Area(id: r["id"], level: r["level"], name: r["name"], rings: Self.unpackRings(r["rings"]), holes: Self.unpackRings(r["holes"]))
+            }
+        }
+    }
+
     /// The routes of a ride, asked for by its two ends.
     /// A stored route a ride uses keeps its track, as `saveTile` does for ways.
     public func saveRoutes(_ routes: [Route]) throws {
