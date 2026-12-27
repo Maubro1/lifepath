@@ -90,6 +90,14 @@ public enum Coverage {
         return r
     }
 
+    /// All streets of a city and of its neighbourhoods, walked or not, from every way in it. The diary only stores the map around your
+    /// trips: a town you just touched counted the streets of that edge alone, which made its percentage far too high.
+    public static func whole(_ city: Area, ways: [Way], areas: [Area]) -> [Int64: Int] {
+        let finer = Set(areas.filter { $0.level > 8 }.map(\.id))
+        let all = progress(ways: ways, hits: [], areas: areas, bike: false).areas.filter { $0.areaId == city.id || finer.contains($0.areaId) }
+        return Dictionary(uniqueKeysWithValues: all.map { ($0.areaId, $0.total) })
+    }
+
     /// Street of each countable way: an unnamed way alone, named ways of one name joined at shared nodes; returned as a root index per way.
     public static func groups(_ ways: [Way]) -> [Int] {
         var parent = Array(ways.indices), first: [String: [Int64: Int]] = [:]

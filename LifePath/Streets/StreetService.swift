@@ -91,7 +91,7 @@ enum StreetService {
             }
         }
         await Processing.set(.match, .running(nil), "Joining train rides and counting streets")
-        try finish(diary, &count)
+        try finish(diary, maps, &count)
         if !maps.isEmpty, arrived || !fresh.isEmpty, try await askRides(diary, nil, maps) { count.matched += 1 }
         if arrived { try diary.setMeta("mapFiles", names) }
         await redraw(count)
@@ -115,7 +115,7 @@ enum StreetService {
                                      "\(left.count.formatted()) trips need a map, \(net.pieces.formatted()) map pieces downloaded", old: work.count > 5)
                 try await match(line, diary, net, maps, tiles: tiles, &count)
             }
-            try finish(diary, &count)
+            try finish(diary, maps, &count)
             if try await askRides(diary, net, maps) { count.matched += 1 }
             // Borders for progress per place, after every trip: unanswered border requests kept a ride with all its streets stored, and every
             // trip after it, waiting for days. A failure stops them for this run only.
@@ -129,7 +129,7 @@ enum StreetService {
                         break
                     }
                 }
-                try finish(diary, &count)
+                try finish(diary, maps, &count)
             }
             // Three pieces that every server failed: the servers are struggling, so downloads pause, remembered across launches: 60 s,
             // doubling to 30 min.
@@ -279,10 +279,11 @@ enum StreetService {
     }
 
     /// After a round of matching: rides cut by signal gaps are linked across trips, and the street tally is brought up to date.
-    private static func finish(_ diary: Diary, _ count: inout Count) throws {
+    private static func finish(_ diary: Diary, _ maps: [MapFile], _ count: inout Count) throws {
         let from = try diary.meta("linkFrom").flatMap(TimeInterval.init).map { Date(timeIntervalSince1970: $0) }   // set by `match`, cleared once linked
         let dirty = try !["", "0"].contains(diary.meta("coverageDirty") ?? "")   // days were deleted: count streets again without them
-        guard from != nil || dirty else { return }
+        let source = maps.map { "\($0.region) \($0.date)" }.sorted().joined(separator: ",") + " \(Coverage.version)"   // what whole places are counted from
+        guard try from != nil || dirty || (!maps.isEmpty && diary.meta("countedFrom") != source) else { return }
         // Rides cut into pieces by signal gaps or long station stops, linked across trips (looks back 3 h, so a ride still going links later).
         if let from {
             // Rides still off the rails are asked for by `askRides`, once downloads run.
@@ -314,10 +315,43 @@ enum StreetService {
                 covered[bike, default: [:]].merge(p.covered) { a, _ in a }
             }
         }
+        // Of every place with streets here, all its streets, from the downloaded map.
+        var whole: [Int64: Int] = [:]
+        for city in areas where city.level == 8 && places[true]?[city.id] != nil {
+            whole.merge(try streets(of: city, diary, maps, source)) { max($0, $1) }
+        }
+        for bike in [false, true] { for (id, p) in places[bike] ?? [:] { places[bike]![id]!.total = max(p.total, whole[id] ?? 0) } }
         try diary.saveCoverage(coverage)
         for bike in [false, true] { try diary.saveProgress(Array((places[bike] ?? [:]).values), covered: covered[bike] ?? [:], bike: bike) }
+        if !maps.isEmpty { try diary.setMeta("countedFrom", source) }
         if try diary.meta("coverageDirty") == "counting" { try diary.setMeta("coverageDirty", "0") }   // else days were deleted meanwhile
         count.walked = " walked=\(coverage.onFoot)/\(coverage.total)"
+    }
+
+    /// All streets of a city and its neighbourhoods. Counted once per map and kept, also after the map is deleted.
+    private static func streets(of city: Area, _ diary: Diary, _ maps: [MapFile], _ source: String) throws -> [Int64: Int] {
+        let key = "whole \(city.id)", kept = (try diary.meta(key) ?? "").split(separator: "\n", omittingEmptySubsequences: false)
+        if kept.count == 2, maps.isEmpty || kept[0] == source {
+            return Dictionary(kept[1].split(separator: " ").compactMap { e -> (Int64, Int)? in
+                let p = e.split(separator: ":")
+                guard p.count == 2, let id = Int64(p[0]), let n = Int(p[1]) else { return nil }
+                return (id, n)
+            }, uniquingKeysWith: { a, _ in a })
+        }
+        guard !maps.isEmpty else { return [:] }
+        let b = city.bounds, low = Tile(lat: b.minLat, lon: b.minLon), high = Tile(lat: b.maxLat, lon: b.maxLon)
+        var ways: [Int64: Way] = [:], areas: [Int64: Area] = [city.id: city]
+        for x in low.x...high.x {
+            for y in low.y...high.y {
+                try Task.checkCancellation()
+                let t = Tile(x: x, y: y)
+                for w in first(maps, { try $0.tile(t) })?.ways ?? [] where w.countable { ways[w.id] = w }
+                for a in first(maps, { try $0.areas(t) }) ?? [] { areas[a.id] = a }
+            }
+        }
+        let found = Coverage.whole(city, ways: ways.values.sorted { $0.id < $1.id }, areas: Array(areas.values))
+        try diary.setMeta(key, source + "\n" + found.map { "\($0.key):\($0.value)" }.joined(separator: " "))
+        return found
     }
 
     /// The map redraws on the matched streets.
