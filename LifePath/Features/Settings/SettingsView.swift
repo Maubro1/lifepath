@@ -24,6 +24,8 @@ struct SettingsView: View {
     @State private var exportingTracks = false
     @State private var deletingDays = false
     @AppStorage("lastBackup") private var lastBackup: Double = 0   // seconds since 1970; 0 = never
+    @AppStorage("lastBackupSize") private var lastBackupSize = 0      // bytes; 0 = made before 0.9.56, which did not keep it
+    @State private var backupSize = 0                                // of the one being saved: it counts once it is in Files
     @AppStorage("appearance") private var appearance: Appearance = .system
     @Environment(\.scenePhase) private var scenePhase
 
@@ -80,7 +82,7 @@ struct SettingsView: View {
                     Color.clear.fileExporter(isPresented: $exporting, document: report, contentType: .plainText, defaultFilename: filename) { _ in }
                     Color.clear.fileMover(isPresented: $movingBackup, file: backup) { result in
                         switch result {
-                        case .success: lastBackup = Date().timeIntervalSince1970
+                        case .success: lastBackup = Date().timeIntervalSince1970; lastBackupSize = backupSize
                         case .failure(let error):
                             if let backup { try? FileManager.default.removeItem(at: backup) }   // no copy left in tmp
                             // Cancelling is no failure; anything else is shown with the system's own words, so it can be fixed.
@@ -157,7 +159,12 @@ struct SettingsView: View {
                     .foregroundStyle(backupOld ? Color.satsuma : Color(UIColor(Palette.mode(.bike))))
                     .accessibilityHidden(true)
                 InfoRow("Last backup", value: lastBackup == 0 ? "never" : time(Date(timeIntervalSince1970: lastBackup)))
+                if lastBackupSize > 0 {
+                    Text(MapStore.size(Int64(lastBackupSize))).font(.display(20, relativeTo: .title3)).foregroundStyle(Color.ink)
+                        .monospacedDigit().contentTransition(.numericText()).fixedSize()
+                }
             }
+            .animation(.snappy, value: lastBackupSize)
             .accessibilityElement(children: .combine)
             .accessibilityHint(backupOld ? "A new backup is recommended" : "")
             if savingBackup {
@@ -166,7 +173,11 @@ struct SettingsView: View {
                 Button("Save a backup") {
                     savingBackup = true
                     Task {
-                        do { backup = try await recorder.backup(); movingBackup = true } catch { backupError = error.localizedDescription }
+                        do {
+                            let file = try await recorder.backup()
+                            backupSize = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                            backup = file; movingBackup = true
+                        } catch { backupError = error.localizedDescription }
                         savingBackup = false
                     }
                 }
