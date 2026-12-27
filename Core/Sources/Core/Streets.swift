@@ -162,36 +162,43 @@ public enum OSM {
             + "(node[\"place\"=\"city\"](around:70000,\(middle));node[\"place\"=\"town\"](around:25000,\(middle)););out;"
     }
 
-    /// What holds each of these points: for the cities whose own border may lie outside the tile (`parseAreas`, `doubts`).
+    /// What truly holds each of these points, a count after each (`parseAreas`, `doubts`).
     public static func pointsQuery(_ points: [(lat: Double, lon: Double)]) -> String {
         "[out:json][timeout:60];" + points.map {
-            "is_in(\($0.lat),\($0.lon))->.a;rel(pivot.a)[\"boundary\"=\"administrative\"][\"admin_level\"~\"^[4-8]$\"];out tags bb;"
+            "is_in(\($0.lat),\($0.lon))->.a;rel(pivot.a)[\"boundary\"=\"administrative\"][\"admin_level\"~\"^[4-8]$\"];out tags bb;out count;"
         }.joined()
     }
 
+    private struct CityBorder { var id: Int64; var lat: Double; var lon: Double; var doubt: Bool }
+
     /// The borders that are a city, wherever a country draws them: every city and town is also a point with a name, and its border is the finest
     /// that holds the point and has its name; for a city also one with its name in it (Greater London, City of Edinburgh). No list of cities or
-    /// countries (owner, 27 Dec 2026): tried on 100 cities, only Jakarta came out as its central district.
-    private static func cityBorders(_ borders: [Doc.El], _ points: [Doc.El], _ admin: (Doc.El) -> Int) -> [Int64: (level: Int, lat: Double, lon: Double)] {
+    /// countries (owner, 27 Dec 2026): tried on 140 cities and villages, only Jakarta came out as its central district.
+    /// `holding`: the borders that truly hold each point in doubt, in order; without it the boxes tell.
+    private static func cityBorders(_ borders: [Doc.El], _ points: [Doc.El], _ holding: [[Doc.El]]?, _ admin: (Doc.El) -> Int) -> [CityBorder] {
         func names(_ e: Doc.El) -> [String] {
             ["name", "name:en"].compactMap { e.tags?[$0] }.map { n in
                 n.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
             }.filter { !$0.isEmpty }
         }
-        let named = borders.filter { (2...8).contains(admin($0)) && $0.bounds != nil }.map { (id: $0.id, level: admin($0), box: $0.bounds!, names: names($0)) }
-        var out: [Int64: (level: Int, lat: Double, lon: Double)] = [:]
-        for p in points {
-            guard let lat = p.lat, let lon = p.lon else { continue }
-            let mine = names(p), holding = named.filter { $0.box.holds(lat, lon) }
-            let same = holding.filter { !Set($0.names).isDisjoint(with: mine) }
-            let found = !same.isEmpty || p.tags?["place"] != "city" ? same : holding.filter { b in
-                b.level > 3 && b.names.contains { b in mine.contains { n in
+        let all = borders.filter { (2...8).contains(admin($0)) && $0.bounds != nil }.map { (e: $0, names: names($0)) }
+        var truth = (holding ?? [])[...]
+        func border(_ p: Doc.El, _ among: [(e: Doc.El, names: [String])]) -> CityBorder? {
+            let mine = names(p), city = p.tags?["place"] == "city"
+            let same = among.filter { !Set($0.names).isDisjoint(with: mine) }
+            let found = !same.isEmpty || !city ? same : among.filter { b in
+                admin(b.e) > 3 && b.names.contains { b in mine.contains { n in
                     " \(b) ".contains(" \(n) ") || n.count > 1 && !n.contains { $0.isASCII && $0.isLetter } && b.contains(n)   // no spaces between Chinese words
                 } }
             }
-            if let b = found.max(by: { ($0.level, $0.id) < ($1.level, $1.id) }) { out[b.id] = (b.level, lat, lon) }
+            guard let b = found.max(by: { (admin($0.e), $0.e.id) < (admin($1.e), $1.e.id) })?.e, let lat = p.lat, let lon = p.lon else { return nil }
+            return CityBorder(id: b.id, lat: lat, lon: lon, doubt: same.isEmpty || (4..<8).contains(admin(b)))
         }
-        return out
+        return points.compactMap { p in
+            guard let lat = p.lat, let lon = p.lon, let b = border(p, all.filter { $0.e.bounds!.holds(lat, lon) }) else { return nil }
+            guard b.doubt, let holds = truth.popFirst() else { return b }
+            return border(p, holds.map { ($0, names($0)) })
+        }
     }
 
     public static func areaGeometryQuery(ids: [Int64]) -> String {
@@ -199,25 +206,27 @@ public enum OSM {
     }
 
     /// Areas with a shape, and the relations whose shape still has to be fetched, with their level (`Area`) and name: hand them on as `known`
-    /// with the shapes, as only the first answer tells which are cities. `doubts`: points of cities found above level 8, which may have a finer
-    /// border outside this tile. Seen from the village beside it, the province of Groningen is the finest that holds Groningen: ask `pointsQuery`
-    /// and parse again with its answer as `around`.
-    public static func parseAreas(_ data: Data, known: [Int64: AreaLabel]? = nil, around: Data? = nil) throws
+    /// with the shapes, as only the first answer tells which are cities. `doubts`: points of cities whose border is not sure: seen from the
+    /// village beside it, the province of Groningen is the finest that holds Groningen, and the box of the London Borough of Lambeth holds the
+    /// middle of London. Ask `pointsQuery` and parse again with its answer as `holding`.
+    public static func parseAreas(_ data: Data, known: [Int64: AreaLabel]? = nil, holding: Data? = nil) throws
         -> (areas: [Area], missing: [Int64: AreaLabel], doubts: [(lat: Double, lon: Double)]) {
         var areas: [Area] = [], missing: [Int64: AreaLabel] = [:]
         let elements = try JSONDecoder().decode(Doc.self, from: data).elements
         func admin(_ e: Doc.El) -> Int { e.tags?["boundary"] == "administrative" ? Int(e.tags?["admin_level"] ?? "") ?? 0 : 12 }
         // Boxes come with the second mention of a border.
         var boxed: [Int64: Doc.El] = [:]
-        for e in try elements + (around.map { try JSONDecoder().decode(Doc.self, from: $0).elements } ?? []) where e.type == "relation" && (boxed[e.id] == nil || e.bounds != nil) { boxed[e.id] = e }
-        let borders = Array(boxed.values), cities = cityBorders(borders, elements.filter { $0.type == "node" && $0.tags?["place"] != nil }, admin)
-        let whole = borders.filter { cities[$0.id] != nil && admin($0) < 8 }
+        for e in elements where e.type == "relation" && (boxed[e.id] == nil || e.bounds != nil) { boxed[e.id] = e }
+        let borders = Array(boxed.values)
+        let truth = try holding.map { try JSONDecoder().decode(Doc.self, from: $0).elements.split(omittingEmptySubsequences: false) { $0.type == "count" }.map(Array.init) }
+        let found = cityBorders(borders, elements.filter { $0.type == "node" && $0.tags?["place"] != nil }, truth, admin), cities = Set(found.map(\.id))
+        let whole = borders.filter { cities.contains($0.id) && admin($0) < 8 }
         // Where no border has a city's or town's name: the finest one, so every village has its municipality.
         let finest = elements.filter { $0.type == "relation" }.map(admin).filter((4...8).contains).max()
         func level(_ e: Doc.El) -> Int? {
             let own = admin(e)
             guard own <= 8 else { return own }
-            if cities[e.id] != nil { return own == 8 ? 8 : 7 }
+            if cities.contains(e.id) { return own == 8 ? 8 : 7 }
             guard own > 3 else { return nil }
             return own == finest || whole.contains { w in admin(w) < own && boxed[e.id]?.bounds.map { w.bounds?.holds($0) ?? false } ?? false } ? 8 : nil
         }
@@ -237,7 +246,7 @@ public enum OSM {
                 areas.append(Area(id: -e.id, level: 12, name: name, rings: [g.map { ($0.lat, $0.lon) }], holes: []))
             }
         }
-        return (areas, missing, cities.values.filter { (4..<8).contains($0.level) }.map { ($0.lat, $0.lon) })
+        return (areas, missing, found.filter(\.doubt).map { ($0.lat, $0.lon) })
     }
 
     /// Public-transport routes (train, metro, tram, bus, ferry) passing within 400 m of both ends of one ride, with their shapes: a

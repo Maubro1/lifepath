@@ -486,7 +486,7 @@ enum StreetService {
         let b = tile.bounds
         let answer = try await post(OSM.areaQuery(minLat: b.minLat, minLon: b.minLon, maxLat: b.maxLat, maxLon: b.maxLon), session)
         var index = try OSM.parseAreas(answer)
-        if !index.doubts.isEmpty { index = try OSM.parseAreas(answer, around: await post(OSM.pointsQuery(index.doubts), session)) }
+        if !index.doubts.isEmpty { index = try OSM.parseAreas(answer, holding: await post(OSM.pointsQuery(index.doubts), session)) }
         let stored = try diary.storedAreas(Array(index.missing.keys))
         let needed = index.missing.filter { stored[$0.key] != $0.value }
         guard !needed.isEmpty else { return index.areas }

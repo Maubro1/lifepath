@@ -118,9 +118,14 @@ final class AreasTests: XCTestCase {
         let tile = doc(border(4, 4, "Groningen", 0, 9), border(8, 8, "Westerkwartier", 3, 4), point)
         let first = try OSM.parseAreas(tile)
         XCTAssertEqual(first.doubts.map(\.lat), [1])
-        let r = try OSM.parseAreas(tile, around: doc(border(4, 4, "Groningen", 0, 9), border(9, 8, "Groningen", 0, 2)))
+        let count = "{\"type\":\"count\",\"id\":0}"
+        let r = try OSM.parseAreas(tile, holding: doc(border(4, 4, "Groningen", 0, 9), border(9, 8, "Groningen", 0, 2), count))
         XCTAssertEqual(r.missing.mapValues(\.level), [8: 8])
-        XCTAssertTrue(r.doubts.isEmpty)
+        // The box of a borough with the city's name in its own holds the city's point, the borough does not.
+        let london = "{\"type\":\"node\",\"id\":1,\"lat\":1,\"lon\":1,\"tags\":{\"place\":\"city\",\"name\":\"London\"}}"
+        let greater = border(5, 5, "Greater London", 0, 9), all = doc(greater, border(8, 8, "London Borough of Lambeth", 0, 2), london)
+        XCTAssertEqual(try OSM.parseAreas(all).doubts.count, 1)
+        XCTAssertEqual(try OSM.parseAreas(all, holding: doc(greater, count)).missing.mapValues(\.level), [5: 7, 8: 8])
     }
 
     func testDistricts() {
