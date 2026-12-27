@@ -27,28 +27,28 @@ xcrun simctl location "$UDID" set 52.08899,5.16457 || true
 xcrun simctl ui "$UDID" appearance dark
 for look in dark light; do
   xcrun simctl ui "$UDID" appearance $look
-  xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen streets -appearance $look -satellite $([ $look = dark ] && echo YES || echo NO) -mapLabels Few -span 600 -film 40
+  xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen streets -appearance $look -satellite $([ $look = dark ] && echo YES || echo NO) -mapLabels None -span 600 -film 40
   sleep 35
   xcrun simctl io "$UDID" screenshot "screens/still-$look.png"
   xcrun simctl io "$UDID" recordVideo --codec h264 --force "screens/film-$look.mov" & P=$!
   sleep 45; kill -INT $P; wait $P || true
 done
-for span in 1500 200 4000 20000; do go "sat-$span" 35 -screen streets -appearance dark -satellite YES -mapLabels Few -span "$span"; done
-go "speed" 35 -screen streets -appearance dark -satellite YES -mapLabels Few -span 1500 -lineColour "By speed"
+for span in 1500 200 4000 20000; do go "sat-$span" 35 -screen streets -appearance dark -satellite YES -mapLabels None -span "$span"; done
+go "speed" 35 -screen streets -appearance dark -satellite YES -mapLabels None -span 1500 -lineColour "By speed"
 go "layers" 20 -screen streets -appearance dark -satellite YES -layers 2
-for l in None Few All "Most visited streets"; do
+for l in None Some All "Most visited streets"; do
   n=${l%% *}; go "names-$n" 35 -screen streets -appearance dark -satellite YES -mapLabels "$l" -span 3000
   go "names-panel-$n" 15 -screen streets -appearance dark -satellite YES -mapLabels "$l" -layers 2
 done
 go "names-panel-None-map" 15 -screen streets -appearance light -satellite NO -mapLabels None -layers 2
 go "layers-light" 20 -screen streets -appearance light -satellite NO -layers 2 -lineColour "By age"
 go "layers-half" 20 -screen streets -appearance light -satellite NO -layers 1
-go "age" 35 -screen streets -appearance light -satellite NO -mapLabels Few -span 1500 -lineColour "By age"
+go "age" 35 -screen streets -appearance light -satellite NO -mapLabels None -span 1500 -lineColour "By age"
 go "settings-lines-dark" 10 -screen settings -appearance dark -scroll lines
 D() { xcrun simctl spawn "$UDID" defaults write app.lifepath.LifePath "$1" -float "$2"; }
 for w in "0.4 0.4" "0.8 0.8" "0.8 5.0" "0.4 5.0" "5.0 5.0"; do
   set -- $w; D lineWidth "$1"; D lineWidthOften "$2"
-  go "thick-$1-$2" 25 -screen streets -appearance light -satellite NO -mapLabels Few -span 1500
+  go "thick-$1-$2" 25 -screen streets -appearance light -satellite NO -mapLabels None -span 1500
   go "slider-$1-$2" 8 -screen settings -appearance light -scroll lines
 done
 xcrun simctl spawn "$UDID" defaults delete app.lifepath.LifePath lineWidth || true
