@@ -11,6 +11,7 @@ struct DayPage: View {
     @State private var picture: UIImage?
     @State private var renaming: Place?
     @State private var confirmingDelete = false
+    @State private var deleteFailed = false
     @Environment(\.dismiss) private var dismiss
     @AppStorage("countCycling") private var countCycling = false
     @Environment(\.colorScheme) private var scheme
@@ -65,8 +66,9 @@ struct DayPage: View {
             } label: { Image(systemName: "ellipsis") }
             .accessibilityLabel("More")
         }
+        .alert(DeletePeriodSheet.failed, isPresented: $deleteFailed) { Button("OK") {} }
         .confirmationDialog("Delete \(DeletePeriodSheet.label(day, day))?", isPresented: $confirmingDelete, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) { Task { _ = await DeleteData.days(day, day); dismiss() } }
+            Button("Delete", role: .destructive) { Task { if await DeleteData.days(day, day) != nil { dismiss() } else { deleteFailed = true } } }
         } message: {
             Text("Everything recorded on this day goes: its lines, places you stayed, steps. This cannot be undone.")
         }

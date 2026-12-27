@@ -77,7 +77,10 @@ enum SmoothingService {
             after = chunk[chunk.count - 1].t
         }
         try await process(Trips.split(carry))
-        if !resmooth || lastEnd != nil { try diary.deleteTripLines(from: linesFrom, except: kept) }   // a finished run drops what it did not save
+        if !resmooth || lastEnd != nil {   // a finished run drops what it did not save
+            try diary.deleteTripLines(from: linesFrom, except: kept)
+            try diary.deleteLeftoverMatches()
+        }
         if resmooth { try diary.setMeta(versionKey, version) }
         return (trips, points, lines)
     }

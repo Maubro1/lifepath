@@ -307,6 +307,10 @@ public final class Diary: Sendable {
             }
             try db.execute(sql: "DELETE FROM visit WHERE start < ? AND end >= ?", arguments: [b, a])
             try db.execute(sql: "DELETE FROM activity WHERE t >= ? AND t < ?", arguments: [a, b])
+            // iOS keeps the last week's steps and hands them over again on every run: `saveSteps` leaves these days out.
+            let recent = Days.key(Date().addingTimeInterval(-8 * 86_400), .current)
+            let gone = try Self.deletedDays(db).union(days).filter { $0 >= recent }
+            try db.execute(sql: "INSERT OR REPLACE INTO meta(key, value) VALUES ('deletedDays', ?)", arguments: [gone.sorted().joined(separator: ",")])
             for d in days {
                 try db.execute(sql: "DELETE FROM day WHERE day = ?", arguments: [d])
                 try db.execute(sql: "DELETE FROM daySteps WHERE day = ?", arguments: [d])
@@ -316,6 +320,23 @@ public final class Diary: Sendable {
             try db.execute(sql: "DELETE FROM place WHERE id NOT IN (SELECT DISTINCT placeId FROM visit WHERE placeId IS NOT NULL)")
             try db.execute(sql: "INSERT OR REPLACE INTO meta(key, value) VALUES ('coverageDirty', '1')")
             return removed
+        }
+    }
+
+    private static func deletedDays(_ db: Database) throws -> Set<String> {
+        Set((try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'deletedDays'") ?? "").split(separator: ",").map(String.init))
+    }
+
+    /// Drops the matching of trips that no longer have a line, because they were cut differently since: it still counted along in the
+    /// walked distance. The days are counted again from the first of them.
+    public func deleteLeftoverMatches() throws {
+        try pool.write { db in
+            let old = "tripStart NOT IN (SELECT start FROM tripLine)"
+            let first = try Double.fetchOne(db, sql: "SELECT MIN(tripStart) FROM modeStretch WHERE \(old)")
+            for table in ["matchedStretch", "modeStretch", "segmentHit"] { try db.execute(sql: "DELETE FROM \(table) WHERE \(old)") }
+            guard let first else { return }
+            let until = try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'streetsUntil'").flatMap(Double.init) ?? .infinity
+            try db.execute(sql: "INSERT OR REPLACE INTO meta(key, value) VALUES ('streetsUntil', ?)", arguments: [String(min(first, until))])
         }
     }
 
@@ -369,7 +390,8 @@ public final class Diary: Sendable {
     /// Permanent: a later, partial pedometer query never lowers a stored value, and a NULL never replaces a number.
     public func saveSteps(_ s: [DaySteps]) throws {
         try pool.write { db in
-            for x in s {
+            let gone = try Self.deletedDays(db)
+            for x in s where !gone.contains(x.day) {
                 try db.execute(sql: """
                     INSERT INTO daySteps(day, steps, distance, floorsUp) VALUES (?,?,?,?)
                     ON CONFLICT(day) DO UPDATE SET

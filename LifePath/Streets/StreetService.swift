@@ -181,7 +181,6 @@ enum StreetService {
     /// map, else with `net` from the servers. Returns whether it now has everything it needs.
     @discardableResult private static func match(_ line: (start: Date, end: Date, fresh: Bool), _ diary: Diary, _ net: Downloads?, _ maps: [MapFile],
                                                  tiles: Bool, _ count: inout Count) async throws -> Bool {
-        // shortcut: a trip re-cut with a new start leaves its old matches as an unread cache row, upgrade if the diary grows from it
         guard let trip = try Trips.split(diary.points(from: line.start, to: line.end)).first(where: { $0.start == line.start }) else {
             try diary.setMatched(tripStart: line.start, version: version, complete: true)   // no trip any more: nothing to match
             return true

@@ -781,6 +781,37 @@ final class DiaryTests: XCTestCase {
         XCTAssertEqual(try diary.meta("coverageDirty"), "1")
     }
 
+    /// iOS hands over the last week's steps again on every run: a deleted day stays deleted.
+    func testStepsOfADeletedDayStayAway() throws {
+        let diary = try Diary(path: tempPath())
+        let today = Days.key(Date(), .current), before = Days.key(Date().addingTimeInterval(-3 * 86_400), .current)
+        let steps = [today, before].map { DaySteps(day: $0, steps: 1000, distance: nil, floorsUp: nil) }
+        try diary.saveSteps(steps)
+        try diary.deleteRecords(from: .distantPast, to: Date(timeIntervalSince1970: 1), days: [before])
+        try diary.saveSteps(steps)
+        XCTAssertEqual(try diary.lifeStats().steps, 1000)
+    }
+
+    /// Matching of a trip that was cut differently goes, and the days are counted again from there; that of a trip with a line stays.
+    func testLeftoverMatchesGo() throws {
+        let diary = try Diary(path: tempPath())
+        func save(_ t: Double) throws {
+            try diary.saveMatches(tripStart: d(t), [MatchedStretch(seq: 0, wayId: 1, fromM: 0, toM: 50, confidence: 0.9, start: d(t), end: d(t + 10))],
+                                  modes: [ModeStretch(seq: 0, mode: .walk, confidence: 1, start: d(t), end: d(t + 10))], hits: [SegmentHit(wayId: 1, seg: Int(t), bike: false)])
+        }
+        for t in [100.0, 150, 500] { try save(t) }
+        try diary.saveTripLines([TripLine(start: d(100), end: d(200), minLat: 52, maxLat: 52, minLon: 5, maxLon: 5, distance: 10, coords: [(52, 5, 1), (52, 5.001, 1)])],
+                                replacingFrom: .distantPast)
+        try diary.deleteLeftoverMatches()
+        XCTAssertEqual(try diary.modes(from: .distantPast, to: .distantFuture).keys.map { $0 }, [d(100)])
+        XCTAssertEqual(try diary.segmentHitsDated().map(\.tripStart), [d(100)])
+        XCTAssertTrue(try diary.matches(tripStart: d(150)).isEmpty)
+        XCTAssertEqual(try diary.meta("streetsUntil").flatMap(Double.init), d(150).timeIntervalSince1970)
+        try diary.setMeta("streetsUntil", "")
+        try diary.deleteLeftoverMatches()
+        XCTAssertEqual(try diary.meta("streetsUntil"), "")   // nothing left over: nothing to count again
+    }
+
     /// A transit stretch (seq 0) saved beside the matcher's stretches (also from seq 0) must not collide; they come back in time order.
     func testMatchesWithRepeatedSeqSaveInTimeOrder() throws {
         let diary = try Diary(path: tempPath())
