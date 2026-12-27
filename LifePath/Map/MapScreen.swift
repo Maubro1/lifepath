@@ -565,7 +565,8 @@ struct MapScreen: View {
 
     private func light(_ a: Area) {
         let b = a.bounds
-        target = MapTarget(rect: mapRect([(b.minLat, b.minLon), (b.maxLat, b.maxLon)], pad: 0), area: a)
+        let tight = mapRect([(b.minLat, b.minLon), (b.maxLat, b.maxLon)], pad: 0)
+        target = MapTarget(rect: tight.insetBy(dx: -0.15 * tight.width, dy: -0.15 * tight.height), area: a)   // some of its surroundings too (owner, 27 Dec)
     }
 
     /// Top left: the area under the map centre and how much of it is walked.

@@ -20,6 +20,7 @@ xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --ba
 mkdir -p screens
 shot() { xcrun simctl io "$UDID" screenshot "screens/$1.png"; }
 open() { xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo "$@"; }
+xcrun simctl ui "$UDID" content_size extra-large   # the size on the owner's phone
 for a in light dark; do
   xcrun simctl ui "$UDID" appearance $a
   open -screen settings -appearance $a; sleep 25; shot top-$a

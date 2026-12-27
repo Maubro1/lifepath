@@ -2,7 +2,11 @@
 
 Last updated: 2026-12-27 (update this line and the sections below whenever the handoff is refreshed).
 
+<<<<<<< HEAD
 ## Open after v0.9.62
+=======
+## Open after v0.9.64
+>>>>>>> 41b5de2 (Version 0.9.64: a tapped place shows more around it, shorter texts)
 
 - To check on the phone: panning, a fast fling, a pinch out to Europe, switching period or mode; heat glows of places. Fog pockets still appear only once the map stops. **Films of 27 Dec:** MapKit draws its own overlays per map tile, so fog and the shade around a lit district land a moment after a new tile (bright blocks when zooming out fast). The simulator showed 67 pictures in 44 s, so how long that takes on a phone is unknown: ask the owner first. If it shows there: draw the fog in a view of our own over the map instead.
 - To check on the phone: the notification after closing the app, the map download (closed halfway, Wi-Fi to mobile data, delete), battery with points 7 m apart between many streets.
@@ -22,7 +26,12 @@ Last updated: 2026-12-27 (update this line and the sections below whenever the h
 | v0.1.0-preview.1 / .2 | Stage 1: the recorder. IMM Kalman filter with Doppler, motion engine (moving/settling/still, wander backoff, fidget-proof wakes, tunnels, indoor fallback), deep-sleep automatic mix (thermal fair only counts off the charger), diary, status box, health report, onboarding, SideStore reminder. |
 | v0.2.0-preview.1 | Stage 2a: map tab (lines by date or speed, time filters, satellite, heat map, rest dots, locate-me), offline RTS trip smoothing (open or charging only). |
 | v0.2.1-preview.1 | Life-long map: per-trip level-of-detail line cache; every trip shown at every zoom; chunked reads instead of any cap; heat and rest dots from all points. |
+<<<<<<< HEAD
 | v0.9.62-preview.1-intel | Calmer everywhere (owner, 27 Dec: "a lot more to cover"): You page with the status at the top, all places in one card and a labelled year; Recording as one card; welcome pages with a picture; date, delete and map rows in the same style. |
+=======
+| v0.9.64-preview.1-intel | A tapped place shows 30% more around it, shorter texts, the district note under the places, no cut-off button at larger text (owner, 27 Dec; the owner's text is one size up, `extra-large`). |
+| v0.9.63-preview.1-intel (0.9.62 did not build) | Calmer everywhere (owner, 27 Dec: "a lot more to cover"): You page with the status at the top, all places in one card and a labelled year; Recording as one card; welcome pages with a picture; date, delete and map rows in the same style. |
+>>>>>>> 41b5de2 (Version 0.9.64: a tapped place shows more around it, shorter texts)
 | v0.9.61-preview.1-intel | The same calm style elsewhere (owner, 27 Dec): two-way and three-way switches stand on the page instead of in a card, short facts in pairs (value still under its title, owner 19 Nov), main buttons filled, place, city, export and restore windows as paper cards. |
 | v0.9.60-preview.1-intel | One compact backup card in Settings: how the backup is doing, when, how large, with Save and Restore side by side (owner, 27 Dec: the two half-empty cards "don't look super good"). |
 | v0.9.59-preview.1-intel | A tapped place never lies under the panel at the bottom: the map checks where it landed and lifts it. |
