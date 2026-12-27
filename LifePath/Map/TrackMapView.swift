@@ -262,6 +262,7 @@ struct TrackMapView: UIViewRepresentable {
             guard !centered, let loc = userLocation.location else { return }
             centered = true
             map.setRegion(MKCoordinateRegion(center: loc.coordinate, latitudinalMeters: 1500, longitudinalMeters: 1500), animated: false)
+            LabelProbe.run(map)
         }
 
         func mapView(_ map: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
@@ -369,5 +370,94 @@ final class PlaceMarkerView: MKAnnotationView {
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         super.traitCollectionDidChange(previous)
         square.layer.borderColor = UIColor(Palette.card).cgColor   // a CGColor does not follow the appearance by itself
+    }
+}
+
+
+/// Test only: which switches the map has for its names, and what each does.
+@MainActor enum LabelProbe {
+    static var log = ""
+    static func write(_ s: String) {
+        log += s + "\n"
+        let n = UserDefaults.standard.integer(forKey: "probeRun")
+        try? log.write(to: URL.documentsDirectory.appending(path: "labels\(n).txt"), atomically: true, encoding: .utf8)
+    }
+    static func methods(_ c: AnyClass) -> [(name: String, types: String, method: Method)] {
+        var n: UInt32 = 0
+        guard let list = class_copyMethodList(c, &n) else { return [] }
+        defer { free(list) }
+        return (0..<Int(n)).map { (NSStringFromSelector(method_getName(list[$0])), method_getTypeEncoding(list[$0]).map { String(cString: $0) } ?? "", list[$0]) }
+    }
+    static func run(_ map: MKMapView) {
+        UserDefaults.standard.set(UserDefaults.standard.integer(forKey: "probeRun") + 1, forKey: "probeRun")
+        var objects: [NSObject] = [], seen = Set<ObjectIdentifier>()
+        func take(_ o: NSObject?) { if let o, seen.insert(ObjectIdentifier(o)).inserted { objects.append(o) } }
+        func layers(_ l: CALayer) { take(l); for s in l.sublayers ?? [] { layers(s) } }
+        func views(_ v: UIView) { take(v); for s in v.subviews { views(s) } }
+        views(map); layers(map.layer)
+        take(map.preferredConfiguration)
+        for name in ["_mapLayer", "mapLayer", "_basicMapView", "vkMapView"] {
+            for o in objects where o.responds(to: Selector((name))) { take(o.perform(Selector((name)))?.takeUnretainedValue() as? NSObject) }
+        }
+        var tries: [(object: NSObject, name: String, imp: IMP)] = [], had = Set<String>()
+        for o in objects {
+            var c: AnyClass? = object_getClass(o)
+            while let k = c, k != NSObject.self, k != UIView.self, k != CALayer.self {
+                for m in methods(k) where m.name.lowercased().contains("label") {
+                    let line = "\(NSStringFromClass(k)) \(m.name) \(m.types)"
+                    guard had.insert(line).inserted else { continue }
+                    write("ON THE MAP \(line)")
+                    let low = m.name.lowercased()
+                    if low.hasPrefix("set") || low.hasPrefix("_set"), m.name.filter({ $0 == ":" }).count == 1, m.types.hasSuffix("B16") || m.types.hasSuffix("c16") {
+                        tries.append((o, m.name, method_getImplementation(m.method)))
+                    }
+                }
+                c = class_getSuperclass(k)
+            }
+        }
+        var images: UInt32 = 0
+        let list = objc_copyImageNames(&images)
+        for i in 0..<Int(images) {
+            let path = String(cString: list[i])
+            guard path.hasSuffix("/VectorKit") || path.hasSuffix("/MapKit") else { continue }
+            var n: UInt32 = 0
+            guard let names = objc_copyClassNamesForImage(list[i], &n) else { continue }
+            for j in 0..<Int(n) {
+                guard let c = objc_getClass(names[j]) as? AnyClass else { continue }
+                for m in methods(c) where m.name.lowercased().contains("label") && m.name.lowercased().contains("set") { write("EXISTS \(String(cString: names[j])) \(m.name) \(m.types)") }
+            }
+        }
+        let sign = UILabel(frame: CGRect(x: 10, y: 300, width: 380, height: 60))
+        sign.backgroundColor = .yellow; sign.textColor = .black; sign.numberOfLines = 0; sign.font = .boldSystemFont(ofSize: 14)
+        map.addSubview(sign)
+        sign.text = "as it is"
+        let all = tries
+        write("TRIES \(all.count)")
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(20))
+            typealias Set = @convention(c) (AnyObject, Selector, Bool) -> Void
+            typealias Get = @convention(c) (AnyObject, Selector) -> Bool
+            while true {
+                let i = UserDefaults.standard.integer(forKey: "probeNext")
+                guard i < all.count else { sign.text = "done"; write("DONE"); return }
+                UserDefaults.standard.set(i + 1, forKey: "probeNext")
+                let t = all[i]
+                let bare = String(t.name.drop { $0 == "_" }.dropFirst(3).dropLast())
+                let small = bare.prefix(1).lowercased() + String(bare.dropFirst())
+                let getters: [String] = [small, "is" + bare, "_" + small]
+                var old = false
+                for g in getters where t.object.responds(to: Selector((g))) {
+                    let s = Selector((g))
+                    old = unsafeBitCast(t.object.method(for: s), to: Get.self)(t.object, s)
+                    break
+                }
+                write("TRY \(i) \(type(of: t.object)) \(t.name) was \(old)")
+                sign.text = "\(i) \(t.name) \(!old)"
+                unsafeBitCast(t.imp, to: Set.self)(t.object, Selector((t.name)), !old)
+                try? await Task.sleep(for: .seconds(9))
+                unsafeBitCast(t.imp, to: Set.self)(t.object, Selector((t.name)), old)
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
     }
 }
