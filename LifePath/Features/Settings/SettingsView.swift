@@ -21,8 +21,8 @@ struct SettingsView: View {
     @State private var movingBackup = false
     @State private var backupError: String?
     @State private var savingBackup = false   // shown while the copy is written, so a long wait never looks like nothing
-    @State private var exportingTracks = false
-    @State private var deletingDays = false
+    @State private var exportingTracks = DemoData.argument("-sheet") == "export"
+    @State private var deletingDays = DemoData.argument("-sheet") == "delete"
     @AppStorage("lastBackup") private var lastBackup: Double = 0   // seconds since 1970; 0 = never
     @AppStorage("lastBackupSize") private var lastBackupSize = 0      // bytes; 0 = made before 0.9.56, which did not keep it
     @State private var backupSize = 0                                // of the one being saved: it counts once it is in Files
@@ -81,6 +81,8 @@ struct SettingsView: View {
             .onChange(of: scenePhase) { _, phase in if phase == .active { refresh() } }
             .background {   // each file dialog on its own leaf: nested file modifiers silently cancel each other
                 ZStack {
+                    Color.clear.sheet(isPresented: .constant(DemoData.argument("-sheet") == "place")) { if let p = PlaceService.shared.places.first { PlaceSheet(place: p) } }
+                    Color.clear.sheet(isPresented: .constant(DemoData.argument("-sheet") == "city")) { PlaceCard(cityId: 1) { _ in } }
                     Color.clear.fileExporter(isPresented: $exporting, document: report, contentType: .plainText, defaultFilename: filename) { _ in }
                     Color.clear.fileMover(isPresented: $movingBackup, file: backup) { result in
                         switch result {

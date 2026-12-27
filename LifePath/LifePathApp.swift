@@ -43,7 +43,7 @@ private struct Root: View {
     var body: some View { themed }
 
     @ViewBuilder private var content: some View {
-        if settings.onboarded || startedBefore {
+        if DemoData.argument("-sheet") != "welcome", settings.onboarded || startedBefore {
             TabView(selection: $nav.tab) {
                 Tab("Map", systemImage: "map", value: 0) { MapScreen() }
                 Tab("You", systemImage: "person.crop.circle", value: 1) { YouScreen() }

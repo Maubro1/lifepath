@@ -484,7 +484,7 @@ struct MapScreen: View {
     @AppStorage("showSlowTrips") private var showSlow = true
     @AppStorage("showFastTrips") private var showFast = true
     @State private var onScreen = false
-    @State private var choosingDates = false
+    @State private var choosingDates = DemoData.argument("-sheet") == "dates"
     @State private var choosingLayers = false
     @State private var openPlace: Place?
     @State private var openCity: CityRef?
