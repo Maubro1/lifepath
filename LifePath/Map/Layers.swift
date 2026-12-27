@@ -258,8 +258,10 @@ struct LinesContent: LayerContent {
         let near = Self.snapped(rect.insetBy(dx: -reach, dy: -reach), to: g)
         let lines = self.lines.filter { $0.rect.intersects(near) }
         let rough = lines.filter { $0.line.rough && $0.line.coords.count > 1 }, smooth = lines.filter { !$0.line.rough && $0.line.coords.count > 1 }
+        let lift = Self.lift(MKMetersPerMapPointAtLatitude(MKMapPoint(x: near.midX, y: near.midY).coordinate.latitude) / Double(shape(scale)))
+        let shade = UIColor(white: 0, alpha: shadow * lift.strength).cgColor
         if !rough.isEmpty {
-            ctx.setShadow(offset: CGSize(width: 0, height: 1.2 * ctx.ctm.d / shape(scale)), blur: 2.6 * device / shape(scale), color: UIColor(white: 0, alpha: shadow).cgColor)
+            ctx.setShadow(offset: CGSize(width: 0, height: 1.2 * lift.size * ctx.ctm.d / shape(scale)), blur: 2.6 * lift.size * device / shape(scale), color: shade)
             ctx.beginTransparencyLayer(auxiliaryInfo: nil)   // one shadow under all: crossings don't shadow each other
             for (_, l) in rough { stroke(l, by: width, scale: scale, in: ctx, renderer: renderer) }
             ctx.endTransparencyLayer()
@@ -272,7 +274,7 @@ struct LinesContent: LayerContent {
             return
         }
         // The shadow is painted from the lines' own shape: Core Graphics' shadow never showed under what is painted through a mask (0.9.42 to 0.9.44).
-        renderer.paint(look.rect, through: look.shadow, colour: UIColor(white: 0, alpha: shadow).cgColor, in: ctx)
+        renderer.paint(look.rect, through: look.shadow, colour: shade, in: ctx)
         if colour == .plain {
             renderer.paint(look.rect, through: look.lines, colour: cgColor(Palette.line, dark: dark), in: ctx)
         } else {
@@ -294,6 +296,13 @@ struct LinesContent: LayerContent {
     /// Thinner zoomed out (3 pt in the street, ~1.5 pt over a city, 1 pt over a region), so trips side by side stay lines.
     private static func thin(_ metresPerPoint: Double) -> Double { Swift.max(1 / 3, Swift.min(1, 1 - 0.47 * log10(Swift.max(metresPerPoint, 2) / 2))) }
 
+    /// The shadow under the lines, as shares of the one in the street: smaller and lighter as the lines get thinner
+    /// (owner, 27 Dec: "too much when zoomed out").
+    static func lift(_ metresPerPoint: Double) -> (size: Double, strength: Double) {
+        let k = thin(metresPerPoint)
+        return (Swift.max(0.4, k), k)
+    }
+
     /// Never under 1 pt.
     private static func held(_ k: Double) -> Double { Swift.max(1 / 3, k) }
 
@@ -312,7 +321,7 @@ struct LinesContent: LayerContent {
         }
         var solid = filled(f)
         // The shadow: 1.2 pt down, 1.3 pt soft, less under the thin lines of a zoomed out map.
-        let small: Double = Swift.max(0.6, f.thin) * point * fine, drop = Int((1.2 * small).rounded()) * w
+        let small: Double = Swift.max(0.4, f.thin) * point * fine, drop = Int((1.2 * small).rounded()) * w
         let spread = Self.softened(&solid, w, h, by: 1.3 * small)
         var shade = [UInt8](repeating: 0, count: w * h)
         for i in drop..<(w * h) { shade[i] = spread[i - drop] }

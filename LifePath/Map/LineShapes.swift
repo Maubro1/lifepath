@@ -2,13 +2,15 @@ import Core
 import MapKit
 
 /// The one-colour lines as shapes the map draws itself: sharp at every size, with nothing to redraw while it moves. Each zoom step has
-/// its own shape, made ahead for the steps around the screen's; while you zoom the next one blends in, so the lines never jump (owner, 27 Dec).
+/// its own shape, made ahead for the steps around the screen's. Only one step shows, always solid: blended by zoom (0.9.47 to 0.9.49), the next
+/// step stayed half see-through wherever the zoom stopped (owner, 27 Dec: "make it normal steps again").
 @MainActor final class LineShapes {
     private final class Level {
         let step: Int, box: MKMapRect, coarse: Bool   // coarse: made from thinned lines
         let overlays: [MKOverlay], renderers: [MKOverlayRenderer]   // the shadow, then the lines
-        var alpha: CGFloat = 0, stale = false
+        var stale = false
         init(step: Int, box: MKMapRect, coarse: Bool, shapes: [Contours.Shape], dark: Bool, shadow: Double) {
+            let lift = LinesContent.lift(MKMetersPerMapPointAtLatitude(MKMapPoint(x: box.midX, y: box.midY).coordinate.latitude) * pow(2, Double(step)))
             self.step = step; self.box = box; self.coarse = coarse
             guard !shapes.isEmpty else { overlays = []; renderers = []; return }
             func polygons(down d: Double) -> MKMultiPolygon {
@@ -18,9 +20,9 @@ import MapKit
                 }
                 return MKMultiPolygon(shapes.map { s in ring(s.outer, s.holes.map { ring($0) }) })
             }
-            let under = MKMultiPolygonRenderer(multiPolygon: polygons(down: 1.2 * pow(2, Double(step))))
-            under.fillColor = UIColor(white: 0, alpha: shadow * 0.6)
-            under.strokeColor = UIColor(white: 0, alpha: shadow * 0.35); under.lineWidth = 2; under.lineJoin = .round
+            let under = MKMultiPolygonRenderer(multiPolygon: polygons(down: 1.2 * lift.size * pow(2, Double(step))))
+            under.fillColor = UIColor(white: 0, alpha: shadow * 0.6 * lift.strength)
+            under.strokeColor = UIColor(white: 0, alpha: shadow * 0.35 * lift.strength); under.lineWidth = 2 * lift.size; under.lineJoin = .round
             let line = MKMultiPolygonRenderer(multiPolygon: polygons(down: 0))
             line.fillColor = UIColor(cgColor: cgColor(Palette.line, dark: dark))
             renderers = [under, line]; overlays = [under.multiPolygon, line.multiPolygon]
@@ -31,7 +33,9 @@ import MapKit
     private weak var map: MKMapView?
     private let below: MKOverlay   // the picture layer: shapes lie right above it
     private var near: (lines: LinesContent, box: MKMapRect)?, far: (lines: LinesContent, whole: Bool)?
-    private var levels: [Level] = [], making: Task<Void, Never>?, link: CADisplayLink?, before: CFTimeInterval = 0, round = 0
+    private var levels: [Level] = [], making: Task<Void, Never>?, link: CADisplayLink?, round = 0
+    private weak var shown: Level?   // the one step on the map, since `since`
+    private var since: CFTimeInterval = 0
     var onFailed: @MainActor () -> Void = {}   // too much to trace: the picture has to do it
 
     init(below: MKOverlay) { self.below = below }
@@ -54,21 +58,21 @@ import MapKit
         map?.removeOverlays(levels.flatMap(\.overlays)); levels = []
     }
 
-    /// Where the zoom lies between the steps: a whole number shows that step's shape alone, the rest is the share of the next one.
+    /// The zoom in steps; the whole part is the step that shows.
     /// Up close it stays at `LineLook.closest`; from there half a step on, so the lines keep the thickness they had.
     private func depth(_ map: MKMapView) -> Double {
         let t = log2(map.visibleMapRect.width / Swift.max(1, Double(map.bounds.width))), c = Double(LineLook.closest)
         return Swift.min(20, Swift.max(c, t + 0.5 * Swift.max(0, Swift.min(1, (t - c) / 2))))
     }
 
-    /// For every step of a moving map: blends the shapes and makes the ones that will be needed next.
+    /// For every step of a moving map: shows the right step and makes the ones that will be needed next.
     func moved() {
         guard let map, near != nil, map.bounds.width > 0 else { return }
         make()
         if link == nil {
             let l = CADisplayLink(target: self, selector: #selector(tick))
             l.add(to: .main, forMode: .common)
-            link = l; before = CACurrentMediaTime()
+            link = l
         }
     }
 
@@ -115,40 +119,24 @@ import MapKit
 
     @objc private func tick(_ link: CADisplayLink) {
         guard let map else { return }
-        let now = CACurrentMediaTime(), most = CGFloat(Swift.min(0.05, now - before) / 0.2); before = now   // a full blend takes 0.2 s
-        let view = map.visibleMapRect, d = depth(map), low = Int(d), share = CGFloat(d - Double(low))
-        func best(_ ok: (Level) -> Bool) -> Level? {   // covering the screen first, then fresh, then detailed, then the newest
-            levels.enumerated().filter { ok($0.element) }.max { a, b in
-                func rank(_ l: (offset: Int, element: Level)) -> [Int] {
-                    [l.element.box.contains(view) ? 1 : 0, l.element.stale ? 0 : 1, -abs(l.element.step - low), l.element.coarse ? 0 : 1, l.offset]
-                }
-                return rank(a).lexicographicallyPrecedes(rank(b))
-            }?.element
-        }
-        guard let main = best({ _ in true }) else { return }
-        let next = main.step == low && share > 0 ? best { $0.step == low + 1 && $0.box.contains(view) } : nil
-        var settled = true
-        func move(_ l: Level, to goal: CGFloat) {
-            let a = l.alpha < goal ? Swift.min(goal, l.alpha + most) : Swift.max(goal, l.alpha - most)
-            if a != goal { settled = false }
-            guard a != l.alpha else { return }
-            l.alpha = a
-            for r in l.renderers { r.alpha = a }
-        }
-        move(main, to: 1)
-        if let next { move(next, to: share) }
-        for l in levels where l !== main && l !== next {   // others go only once the new one is fully there
-            if main.alpha == 1 { move(l, to: 0) } else if l.alpha > 0 { settled = false }
-        }
-        if main.alpha == 1 {
-            let gone = levels.filter { l in
-                l !== main && l !== next && l.alpha == 0 && (l.stale || abs(l.step - low) > 2 || levels.contains { $0 !== l && $0.step == l.step && !$0.stale && $0.box.contains(view) && !l.box.contains(view) })
+        let now = CACurrentMediaTime(), view = map.visibleMapRect, low = Int(depth(map))
+        let first = levels.enumerated().max { a, b in   // covering the screen first, then fresh, then the nearest step, then detailed, then the newest
+            func rank(_ l: (offset: Int, element: Level)) -> [Int] {
+                [l.element.box.contains(view) ? 1 : 0, l.element.stale ? 0 : 1, -abs(l.element.step - low), l.element.coarse ? 0 : 1, l.offset]
             }
-            if !gone.isEmpty {
-                map.removeOverlays(gone.flatMap(\.overlays))
-                levels.removeAll { l in gone.contains { $0 === l } }
-            }
+            return rank(a).lexicographicallyPrecedes(rank(b))
+        }?.element
+        guard let best = first else { return }
+        if best !== shown { shown = best; since = now; for r in best.renderers { r.alpha = 1 } }
+        guard now - since > 0.2 else { return }   // the step before stays, solid, until the map has drawn this one: no blink
+        for l in levels where l !== best { for r in l.renderers where r.alpha != 0 { r.alpha = 0 } }
+        let gone = levels.filter { l in
+            l !== best && (l.stale || abs(l.step - low) > 2 || levels.contains { $0 !== l && $0.step == l.step && !$0.stale && $0.box.contains(view) && !l.box.contains(view) })
         }
-        if settled { link.invalidate(); self.link = nil }
+        if !gone.isEmpty {
+            map.removeOverlays(gone.flatMap(\.overlays))
+            levels.removeAll { l in gone.contains { $0 === l } }
+        }
+        link.invalidate(); self.link = nil
     }
 }
