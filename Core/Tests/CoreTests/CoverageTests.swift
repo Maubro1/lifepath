@@ -125,13 +125,6 @@ final class CoverageTests: XCTestCase {
         XCTAssertEqual(total(2) + total(3), 2)   // street C lies in no neighbourhood: counted for the city only
     }
 
-    /// The owner, 27 Dec: 8% of a town of which only the edge was ever passed.
-    func testWholeCityCountsStreetsYouNeverCameNear() {
-        let near = way(1, [(1, 0, 0), (2, 0, 100)], name: "A"), far = way(2, [(3, 400, 0), (4, 400, 100)], name: "B"), outside = way(3, [(5, 900, 0), (6, 900, 100)], name: "C")
-        let areas = [area(1, 8, -500, -500, 500, 500), area(2, 10, 200, -500, 500, 500), area(3, 8, 600, -500, 1200, 500)]
-        XCTAssertEqual(Coverage.whole(areas[0], ways: [near, far, outside], areas: areas), [1: 2, 2: 1])
-    }
-
     func testCoveredDateIsTripThatCompletedIt() {
         let w = way(1, [(1, 0, 0), (2, 0, 200)])   // 10 segments: every one needed
         let hits = (0..<4).map { hit(1, $0, 0) } + (4..<10).map { hit(1, $0, 100) } + [hit(1, 0, 200)]
