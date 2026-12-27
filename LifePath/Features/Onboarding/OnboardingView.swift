@@ -4,7 +4,7 @@ import UserNotifications
 
 struct OnboardingView: View {
     let settings = AppSettings()
-    @State private var page = 0
+    @State private var page = Int(DemoData.argument("-page") ?? "0") ?? 0
     /// Decided once: an empty diary (a fresh install) is offered a restore; never re-checked, so the page can't vanish mid-restore.
     @State private var offerRestore: Bool?
 

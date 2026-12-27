@@ -7,7 +7,7 @@ struct YouScreen: View {
     @State private var data: YouData?
     @State private var onScreen = false
     @State private var showLittle = DemoData.argument("-little") != nil   // open in a screenshot
-    @State private var opened: Set<Int64> = DemoData.argument("-districts") != nil ? [1] : []   // cities showing their districts, districts showing their neighbourhoods
+    @State private var opened: Set<Int64> = DemoData.argument("-districts") != nil ? [1, 2] : []   // cities showing their districts, districts showing their neighbourhoods
     @State private var path = NavigationPath()
     @AppStorage("countCycling") private var countCycling = false
     @Environment(\.scenePhase) private var scenePhase

@@ -302,9 +302,35 @@ struct TrackMapView: UIViewRepresentable {
             findNames(map, still: false)
         }
 
+        private var filming: Bool { get { Self.films } set { Self.films = newValue } }
+        private static var films = false
+        /// Test only: moves the way fingers do, while the screen is filmed.
+        private func film(_ map: MKMapView, _ home: CLLocationCoordinate2D, _ wait: Double) {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(wait))
+                let c0 = map.region.center, m0 = map.region.span.latitudeDelta * 111_320
+                @MainActor func go(_ s: Double, _ at: (Double) -> (metres: Double, east: Double)) async {
+                    let t0 = CACurrentMediaTime()
+                    while true {
+                        let f = min(1, (CACurrentMediaTime() - t0) / s), v = at(f * f * (3 - 2 * f))
+                        map.setRegion(MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: c0.latitude, longitude: c0.longitude + v.east / 68_500),
+                                                         latitudinalMeters: v.metres, longitudinalMeters: v.metres / 2), animated: false)
+                        if f == 1 { return }
+                        try? await Task.sleep(for: .milliseconds(16))
+                    }
+                }
+                await go(3) { (m0, 700 * $0) }; try? await Task.sleep(for: .seconds(2))
+                await go(3) { (m0, 700 - 2700 * $0) }; try? await Task.sleep(for: .seconds(3))
+                await go(3) { (m0 * pow(12, $0), -2000 + 2000 * $0) }; try? await Task.sleep(for: .seconds(3))
+                await go(3) { (m0 * pow(12, 1 - $0), 0) }
+            }
+        }
+
         /// The first fix centres the map once; after that the owner pans freely.
         func mapView(_ map: MKMapView, didUpdate userLocation: MKUserLocation) {
-            guard !centered, let loc = userLocation.location else { return }
+            guard let loc = userLocation.location else { return }
+            if !filming, let wait = Double(DemoData.argument("-film") ?? "") { filming = true; film(map, loc.coordinate, wait) }
+            guard !centered else { return }
             centered = true
             map.setRegion(MKCoordinateRegion(center: loc.coordinate, latitudinalMeters: 1500, longitudinalMeters: 1500), animated: false)
         }
