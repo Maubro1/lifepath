@@ -22,8 +22,8 @@ struct SettingsView: View {
     @AppStorage("autoBackup") private var autoBackup = true
     @AppStorage("autoBackupDays") private var autoBackupDays = 7
     private var backups: BackupStore { .shared }
-    @State private var exportingTracks = false
-    @State private var deletingDays = false
+    @State private var exportingTracks = DemoData.argument("-sheet") == "export"
+    @State private var deletingDays = DemoData.argument("-sheet") == "delete"
     @AppStorage("lastBackup") private var lastBackup: Double = 0   // seconds since 1970; 0 = never
     @AppStorage("lastBackupSize") private var lastBackupSize = 0      // bytes; 0 = made before 0.9.56, which did not keep it
     @AppStorage("appearance") private var appearance: Appearance = .system
@@ -141,7 +141,7 @@ struct SettingsView: View {
                      : "Also turns on by itself, like when your battery is low or at night.")
             }
             .fullSeparator()
-            Toggle("Show blue location arrow", isOn: settings.$showsIndicator).listRowSeparator(.hidden, edges: .bottom)
+            Toggle("Show blue location arrow", isOn: settings.$showsIndicator).id("arrow").listRowSeparator(.hidden, edges: .bottom)
             VStack(alignment: .leading, spacing: 8) {
                 LocationArrowDrawing(shown: settings.showsIndicator)
                 note(settings.showsIndicator ? "The arrow helps your iPhone keep LifePath running." : "Recording may stop more often without the arrow.")
