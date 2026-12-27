@@ -36,6 +36,18 @@ done
 for span in 1500 200 4000 20000; do go "sat-$span" 35 -screen streets -appearance dark -satellite YES -mapLabels Few -span "$span"; done
 go "speed" 35 -screen streets -appearance dark -satellite YES -mapLabels Few -span 1500 -lineColour "By speed"
 go "layers" 20 -screen streets -appearance dark -satellite YES -layers 2
+go "layers-light" 20 -screen streets -appearance light -satellite NO -layers 2 -lineColour "By age"
+go "layers-half" 20 -screen streets -appearance light -satellite NO -layers 1
+go "age" 35 -screen streets -appearance light -satellite NO -mapLabels Few -span 1500 -lineColour "By age"
+go "settings-lines-dark" 10 -screen settings -appearance dark -scroll lines
+D() { xcrun simctl spawn "$UDID" defaults write app.lifepath.LifePath "$1" -float "$2"; }
+for w in "0.4 0.4" "0.8 0.8" "0.8 5.0" "0.4 5.0" "5.0 5.0"; do
+  set -- $w; D lineWidth "$1"; D lineWidthOften "$2"
+  go "thick-$1-$2" 25 -screen streets -appearance light -satellite NO -mapLabels Few -span 1500
+  go "slider-$1-$2" 8 -screen settings -appearance light -scroll lines
+done
+xcrun simctl spawn "$UDID" defaults delete app.lifepath.LifePath lineWidth || true
+xcrun simctl spawn "$UDID" defaults delete app.lifepath.LifePath lineWidthOften || true
 go "settings" 10 -screen settings -appearance light
 go "settings-lines" 10 -screen settings -appearance light -scroll lines
 go "settings-map" 10 -screen settings -appearance dark -scroll map
