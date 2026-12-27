@@ -54,6 +54,7 @@ private struct MapRow: View {
             buttons(state, size)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .fullSeparator()
         .task { for await path in NWPathMonitor() { onMobile = path.status == .satisfied && path.isExpensive } }
         .confirmationDialog("Delete the map of \(name)?", isPresented: $deleting, titleVisibility: .visible) {
             Button("Delete map", role: .destructive) { store.delete(region) }
@@ -67,8 +68,10 @@ private struct MapRow: View {
             switch state {
             case .offered:
                 Button(onMobile ? "Download with mobile data (\(size))" : "Download") { store.download(region, onMobile: onMobile) }
+                    .buttonStyle(PillButton(main: true))
             case .failed:
                 Button(onMobile ? "Try again with mobile data (\(size))" : "Try again") { store.download(region, onMobile: onMobile) }
+                    .buttonStyle(PillButton(main: true))
             case .waiting, .downloading:
                 if onMobile, !store.mobile.contains(region.id) {
                     Button("Use mobile data (\(size))") { store.download(region, onMobile: true) }

@@ -13,14 +13,16 @@ struct LayersSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form { Group {
+            Form {
                 Section("Map") {
                     Picker("Map style", selection: $satellite) {
                         Text("Standard").tag(false)
                         Text("Satellite").tag(true)
                     }
                     .pickerStyle(.segmented)
+                    .withoutCard()
                 }
+                Group {
                 Section {
                     Picker("Show", selection: $period) {
                         ForEach(TimeFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }

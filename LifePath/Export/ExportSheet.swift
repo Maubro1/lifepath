@@ -86,7 +86,10 @@ struct ExportSheet: View {
                     Picker("Format", selection: $format) {
                         ForEach(ExportFormat.allCases, id: \.self) { Text(Self.label($0)).tag($0) }
                     }
-                    Text(Self.use(format)).font(.subheadline).foregroundStyle(Color.muted)
+                    .pickerStyle(.segmented)
+                    .withoutCard()
+                } footer: { Text(Self.use(format)) }
+                Group { Section {
                     Toggle("All history", isOn: $allHistory)
                     if !allHistory {
                         DatePicker("From", selection: $from, in: firstDay...Date(), displayedComponents: .date)
@@ -95,16 +98,24 @@ struct ExportSheet: View {
                 } footer: {
                     Text("Your trips as the map draws them, with start and end times. The newest may still be as recorded. Places you stayed are not included; a backup keeps those.")
                 }
-                Section {
-                    if task != nil {
-                        ProgressView("Saving your trips… \(trips.formatted()) done")
-                    } else {
-                        Button("Export") { start() }
-                            .accessibilityHint("Writes the trips to a file and asks where to save it")
+                    if task != nil || message != nil {
+                        Section {
+                            if task != nil { ProgressView("Saving your trips… \(trips.formatted()) done") }
+                            if let message { Text(message) }
+                        }
                     }
-                    if let message { Text(message) }
+                }
+                .listRowBackground(Color.card)
+                Section {
+                    Button("Export") { start() }
+                        .buttonStyle(PillButton(main: true))
+                        .disabled(task != nil)
+                        .accessibilityHint("Writes the trips to a file and asks where to save it")
+                        .withoutCard()
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Color.page)
             .task {
                 let first = Recorder.shared.readDiary.flatMap { try? $0.firstPointTime() } ?? Date()
                 firstDay = Calendar.current.startOfDay(for: min(first, Date()))

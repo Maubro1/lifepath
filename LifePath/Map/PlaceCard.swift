@@ -1,7 +1,7 @@
 import Core
 import SwiftUI
 
-/// A city's progress in big digits, then each of its neighbourhoods with a bar; tapping one flies the map there.
+/// A city's progress in digits, then each of its neighbourhoods with a bar; tapping one flies the map there.
 struct PlaceCard: View {
     let cityId: Int64
     let fly: (Area) -> Void
@@ -14,18 +14,19 @@ struct PlaceCard: View {
             List { Group {
                 if let city {
                     Section {
-                        VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 14) {
                             Text(city.share.formatted(.percent.precision(.fractionLength(0))))
-                                .font(.display(56, relativeTo: .largeTitle))
+                                .font(.display(30, relativeTo: .title))   // as the numbers on the You page
                                 .foregroundStyle(Color.satsuma)
-                            Text(countCycling ? "of streets walked or cycled" : "of streets walked").foregroundStyle(Color.muted)
-                            if let p = city.counts {
-                                Text("\(p.covered.formatted()) of \(p.total.formatted()) streets").font(.footnote.weight(.semibold)).foregroundStyle(Color.ink)
-                                Text("A street counts once you have covered 90% of it.").font(.footnote).foregroundStyle(Color.muted)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(countCycling ? "of streets walked or cycled" : "of streets walked").foregroundStyle(Color.ink)
+                                if let p = city.counts {
+                                    Text("\(p.covered.formatted()) of \(p.total.formatted()) streets").font(.subheadline).foregroundStyle(Color.muted)
+                                }
                             }
                         }
                         .accessibilityElement(children: .combine)
-                    }
+                    } footer: { Text("A street counts once you have covered 90% of it.") }
                     Section("Neighbourhoods") {
                         ForEach(parts, id: \.area.id) { p in
                             Button { fly(p.area) } label: { row(p.area.name, p.share) }

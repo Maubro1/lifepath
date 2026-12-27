@@ -49,14 +49,16 @@ struct SettingsView: View {
             signingExpiry: expiry, now: now, paused: recorder.paused)
         Group {   // pushed from the You tab, inside its navigation stack
             ScrollViewReader { proxy in
-            List { Group {
-                statusSection(s)
+            List {
+                Group { statusSection(s) }.listRowBackground(Color.card)
                 Section("Light or dark") {
                     Picker("Light or dark", selection: $appearance) {
                         ForEach(Appearance.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.segmented)
+                    .withoutCard()
                 }
+                Group {
                 Section { LineWidthRows() } header: { Text("Line thickness") }
                 recordingSections
                 mapSections
@@ -113,6 +115,7 @@ struct SettingsView: View {
                         .font(.subheadline).foregroundStyle(Color.muted)
                 }
             }
+            .fullSeparator()
             .accessibilityElement(children: .combine)
             let motionOff = ["Off", "Not set up"].contains(MotionService.stepCounting)
             if motionOff { Text("Steps are not counted. Allow Motion & Fitness for LifePath.") }
@@ -356,8 +359,7 @@ private struct DiagnosticsView: View {
             }
             Section {
                 InfoRow("Last location saved", value: Recorder.shared.lastPoint?.formatted(date: .abbreviated, time: .shortened) ?? "none yet")
-                InfoRow("Locations saved today", value: pointsToday.formatted())
-                InfoRow("Locations saved in total", value: stored?.formatted() ?? "…")
+                InfoPair(InfoRow("Saved today", value: pointsToday.formatted()), InfoRow("Saved in total", value: stored?.formatted() ?? "…"))
             }
             }
             .listRowBackground(Color.card)   // paper cards, as everywhere in LifePath

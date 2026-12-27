@@ -46,6 +46,35 @@ struct InfoRow<Value: View>: View {
     }
 }
 
+/// Two short facts beside each other, or below each other with large text.
+struct InfoPair: View {
+    let first: InfoRow<Text>, second: InfoRow<Text>
+    init(_ first: InfoRow<Text>, _ second: InfoRow<Text>) { self.first = first; self.second = second }
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 12) { first; second }
+            VStack(spacing: 10) { first; second }
+        }
+    }
+}
+
+/// A list of paper cards on the page colour, for the windows that open over a screen.
+struct PaperList<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        List { Group { content }.listRowBackground(Color.card) }
+            .scrollContentBackground(.hidden)
+            .background(Color.page)
+    }
+}
+
+extension View {
+    /// A control that is a shape of its own (a switch of two or three, a filled button) stands on the page, not in a card.
+    func withoutCard() -> some View { listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden) }
+    /// The line under a row starts at its left edge, also when the row begins with a picture.
+    func fullSeparator() -> some View { alignmentGuide(.listRowSeparatorLeading) { $0[.leading] } }
+}
+
 extension InfoRow where Value == Text {
     init(_ title: String, value: String) { self.init(title: title) { Text(value) } }
 }

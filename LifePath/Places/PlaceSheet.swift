@@ -19,14 +19,16 @@ struct PlaceSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                TextField("Name", text: $name, prompt: Text("Name this place"))
+            PaperList {
+                Section { TextField("Name", text: $name, prompt: Text("Name this place"))
                     .accessibilityLabel("Place name")
-                    .onSubmit(save)
-                InfoRow("Time spent", value: Duration.seconds(place.totalSeconds).formatted(.units(allowed: [.days, .hours], width: .wide)))
-                InfoRow("Days visited", value: days.map(String.init) ?? "…")
-                InfoRow("First visit", value: firstVisit?.formatted(date: .abbreviated, time: .omitted) ?? "unknown")
-                InfoRow("Last visit", value: place.lastVisit.formatted(date: .abbreviated, time: .omitted))
+                    .onSubmit(save) }
+                Section {
+                    InfoPair(InfoRow("Time spent", value: Duration.seconds(place.totalSeconds).formatted(.units(allowed: [.days, .hours], width: .wide))),
+                             InfoRow("Days visited", value: days.map(String.init) ?? "…"))
+                    InfoPair(InfoRow("First visit", value: firstVisit?.formatted(date: .abbreviated, time: .omitted) ?? "unknown"),
+                             InfoRow("Last visit", value: place.lastVisit.formatted(date: .abbreviated, time: .omitted)))
+                }
             }
             .navigationTitle(place.name ?? "Place")
             .task {

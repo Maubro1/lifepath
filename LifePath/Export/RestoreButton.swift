@@ -33,15 +33,15 @@ struct RestoreButton: View {
         switch service.phase {
         case .idle: EmptyView()
         case .reading:
-            List { ProgressView("Checking the backup…") }
+            PaperList { ProgressView("Checking the backup…") }
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { service.cancel() } } }
         case .ready(let s, _):
-            List {
+            PaperList {
                 if s.points > 0 { FlowDrawing.restore }
                 Section {
                     InfoRow("Saved locations", value: s.points.formatted())
-                    InfoRow("From", value: s.first?.formatted(date: .abbreviated, time: .omitted) ?? "–")
-                    InfoRow("To", value: s.last?.formatted(date: .abbreviated, time: .omitted) ?? "–")
+                    InfoPair(InfoRow("From", value: s.first?.formatted(date: .abbreviated, time: .omitted) ?? "–"),
+                             InfoRow("To", value: s.last?.formatted(date: .abbreviated, time: .omitted) ?? "–"))
                 } footer: {
                     Text(s.points == 0 ? "This backup is empty."
                          : "Nothing in your diary is removed. LifePath keeps a copy of it first.")
@@ -55,9 +55,9 @@ struct RestoreButton: View {
                         .accessibilityHint("Adds the backup's points to your diary")
                 }
             }
-        case .merging: List { ProgressView("Adding the backup to your diary…") }
+        case .merging: PaperList { ProgressView("Adding the backup to your diary…") }
         case .rebuilding:
-            List {
+            PaperList {
                 Section {
                     ProgressView("Drawing your map again…")
                 } footer: {
@@ -66,10 +66,10 @@ struct RestoreButton: View {
             }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { service.cancel() } } }
         case .done(let n):
-            List { Text("Restored. \(n.formatted()) saved locations added.") }
+            PaperList { Text("Restored. \(n.formatted()) saved locations added.") }
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { service.cancel() } } }
         case .failed(let message):
-            List { Label(message, systemImage: "exclamationmark.triangle") }
+            PaperList { Label(message, systemImage: "exclamationmark.triangle") }
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { service.cancel() } } }
         }
     }
