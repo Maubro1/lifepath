@@ -44,7 +44,8 @@ struct OnboardingView: View {
     }
 
     private func screen<Control: View>(_ symbol: String, _ title: String, _ text: String, @ViewBuilder _ control: () -> Control) -> some View {
-        GeometryReader { g in
+        let control = control()
+        return GeometryReader { g in
             ScrollView {   // at accessibility sizes the page scrolls, the button included
                 VStack(spacing: 14) {
                     Image(systemName: symbol).font(.system(size: 40, weight: .semibold)).foregroundStyle(Color.satsuma)
@@ -54,7 +55,7 @@ struct OnboardingView: View {
                         .accessibilityHidden(true)
                     Text(title).font(.display(28, relativeTo: .title)).foregroundStyle(Color.ink).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
                     Text(text).foregroundStyle(Color.muted).multilineTextAlignment(.center)
-                    control().padding(.top, 14)
+                    control.padding(.top, 14)
                 }
                 .padding(.horizontal, 28).padding(.bottom, 60)   // clear of the page dots
                 .frame(maxWidth: .infinity, minHeight: g.size.height)
