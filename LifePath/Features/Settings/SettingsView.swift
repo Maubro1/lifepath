@@ -55,7 +55,7 @@ struct SettingsView: View {
                     }
                     .pickerStyle(.segmented)
                 }
-                Section { LineWidthRows() } header: { Text("Line thickness") } footer: { Text("All other streets fall in between.") }
+                Section { LineWidthRows() } header: { Text("Line thickness") }
                 recordingSections
                 mapSections
                 dataSection
@@ -246,7 +246,7 @@ private struct LineWidthRows: View {
             .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 8, trailing: 12)).listRowSeparator(.hidden).id("lines")
         VStack(spacing: 4) {
             WidthSlider(once: $once, often: $often)
-            HStack(alignment: .top) { Text("Streets you rarely take"); Spacer(); Text("Streets you often take").multilineTextAlignment(.trailing) }
+            HStack(alignment: .top) { Text("Rarely taken"); Spacer(); Text("Often taken").multilineTextAlignment(.trailing) }
                 .font(.footnote).foregroundStyle(Color.muted).accessibilityHidden(true)   // the handles say it
         }
         if !usual { Button("Back to standard") { withAnimation { once = LineLook.once; often = LineLook.often } } }
@@ -266,7 +266,7 @@ private struct WidthSlider: View {
             let left = handle / 2 + room * LineLook.place(once), right = handle * 1.5 + room * LineLook.place(often)
             ZStack(alignment: .topLeading) {
                 Wedge().fill(Color.inset)
-                Wedge().fill(Color.satsuma).mask(alignment: .leading) { Rectangle().frame(width: max(0, right - left)).offset(x: left) }
+                Wedge().fill(Color.tripLine).mask(alignment: .leading) { Rectangle().frame(width: max(0, right - left)).offset(x: left) }
                 knob("Thickness of streets you rarely take", $once, LineLook.range.lowerBound...max(once, often)) { LineLook.width(at: ($0 - handle / 2) / room) }
                     .position(x: left, y: y)
                 knob("Thickness of streets you often take", $often, min(once, often)...LineLook.range.upperBound) { LineLook.width(at: ($0 - handle * 1.5) / room) }
@@ -300,8 +300,8 @@ private struct Wedge: Shape {
     func path(in r: CGRect) -> Path {
         var p = Path()
         p.move(to: CGPoint(x: r.minX + 1, y: r.midY - 1))
-        p.addLine(to: CGPoint(x: r.maxX - 7, y: r.midY - 7))
-        p.addArc(center: CGPoint(x: r.maxX - 7, y: r.midY), radius: 7, startAngle: .degrees(-90), endAngle: .degrees(90), clockwise: false)
+        p.addLine(to: CGPoint(x: r.maxX - 9, y: r.midY - 9))
+        p.addArc(center: CGPoint(x: r.maxX - 9, y: r.midY), radius: 9, startAngle: .degrees(-90), endAngle: .degrees(90), clockwise: false)
         p.addLine(to: CGPoint(x: r.minX + 1, y: r.midY + 1))
         p.addArc(center: CGPoint(x: r.minX + 1, y: r.midY), radius: 1, startAngle: .degrees(90), endAngle: .degrees(270), clockwise: false)
         return p
