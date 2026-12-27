@@ -493,7 +493,7 @@ struct MapScreen: View {
     @AppStorage("lineColour") private var colour = LineColour.plain
     @AppStorage("mapMode") private var mode = MapMode.streets
     @AppStorage("satellite") private var satellite = false
-    @AppStorage("mapLabels") private var labels = MapLabels.off   // also for who had Few, gone since 27 Dec
+    @AppStorage("mapLabels") private var labels = MapLabels.streets   // also for who had Few, gone since 27 Dec
     @AppStorage("lineWidth") private var lineWidth = LineLook.once
     @AppStorage("lineWidthOften") private var lineOften = LineLook.often
     @AppStorage("showSlowTrips") private var showSlow = true
