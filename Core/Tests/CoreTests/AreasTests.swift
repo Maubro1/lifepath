@@ -87,4 +87,14 @@ final class AreasTests: XCTestCase {
         XCTAssertTrue(OSM.areaGeometryQuery(ids: [10, 11]).hasSuffix("rel(id:10,11);out geom;"))
         XCTAssertTrue(OSM.areaIndexQuery(minLat: 52, minLon: 5, maxLat: 52.1, maxLon: 5.1).contains("(52.0,5.0,52.1,5.1)"))
     }
+
+    /// One rule worldwide: the municipality, or the smallest border above it where there is none.
+    func testCityWithoutAMunicipality() throws {
+        func doc(_ levels: [Int]) -> Data {
+            Data("{\"elements\":[\(levels.map { "{\"type\":\"relation\",\"id\":\($0),\"tags\":{\"boundary\":\"administrative\",\"admin_level\":\"\($0)\",\"name\":\"a\"},\"members\":[{\"type\":\"way\",\"role\":\"outer\",\"geometry\":[{\"lat\":0,\"lon\":0},{\"lat\":0,\"lon\":2},{\"lat\":2,\"lon\":2},{\"lat\":0,\"lon\":0}]}]}" }.joined(separator: ","))]}".utf8)
+        }
+        XCTAssertEqual(try OSM.parseAreas(doc([4, 6, 7, 10])).areas.map { [Int($0.id), $0.level] }, [[7, 8], [10, 10]])
+        XCTAssertEqual(try OSM.parseAreas(doc([7, 8])).areas.map { Int($0.id) }, [8])
+        XCTAssertFalse(try OSM.parseAreas(doc([9, 10])).city)
+    }
 }

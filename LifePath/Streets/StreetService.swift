@@ -282,7 +282,9 @@ enum StreetService {
     private static func finish(_ diary: Diary, _ count: inout Count) throws {
         let from = try diary.meta("linkFrom").flatMap(TimeInterval.init).map { Date(timeIntervalSince1970: $0) }   // set by `match`, cleared once linked
         let dirty = try !["", "0"].contains(diary.meta("coverageDirty") ?? "")   // days were deleted: count streets again without them
-        guard from != nil || dirty else { return }
+        // 0.9.52 counted places over the whole municipality, which is not the town you know: counted once more as before.
+        let recount = try diary.meta("countedFrom") ?? "" != ""
+        guard from != nil || dirty || recount else { return }
         // Rides cut into pieces by signal gaps or long station stops, linked across trips (looks back 3 h, so a ride still going links later).
         if let from {
             // Rides still off the rails are asked for by `askRides`, once downloads run.
@@ -316,6 +318,7 @@ enum StreetService {
         }
         try diary.saveCoverage(coverage)
         for bike in [false, true] { try diary.saveProgress(Array((places[bike] ?? [:]).values), covered: covered[bike] ?? [:], bike: bike) }
+        if recount { try diary.setMeta("countedFrom", "") }
         if try diary.meta("coverageDirty") == "counting" { try diary.setMeta("coverageDirty", "0") }   // else days were deleted meanwhile
         count.walked = " walked=\(coverage.onFoot)/\(coverage.total)"
     }
@@ -481,7 +484,10 @@ enum StreetService {
     /// A tile's borders: the light index first, then the shape of each relation not stored yet, in one request.
     private static func fetchAreas(_ tile: Tile, _ session: URLSession, _ diary: Diary) async throws -> [Area] {
         let b = tile.bounds
-        let index = try OSM.parseAreas(await post(OSM.areaIndexQuery(minLat: b.minLat, minLon: b.minLon, maxLat: b.maxLat, maxLon: b.maxLon), session))
+        var index = try OSM.parseAreas(await post(OSM.areaIndexQuery(minLat: b.minLat, minLon: b.minLon, maxLat: b.maxLat, maxLon: b.maxLon), session))
+        if !index.city {
+            index.missing += try OSM.parseAreas(await post(OSM.cityIndexQuery(minLat: b.minLat, minLon: b.minLon, maxLat: b.maxLat, maxLon: b.maxLon), session)).missing
+        }
         let stored = try diary.storedAreaIds(index.missing)
         let needed = index.missing.filter { !stored.contains($0) }
         guard !needed.isEmpty else { return index.areas }

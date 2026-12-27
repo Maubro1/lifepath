@@ -37,8 +37,8 @@ final class MapNamesTests: XCTestCase {
 
     func testTripsAlongAStreetCount() {
         var p = MapPasses(cell: 9)
-        for off in [0.0, 4, -5] { p.add([(0, off), (300, off), (0, off)]) }   // up and down is one trip
-        p.add([(150, -200), (150, 200)])   // across
+        for off in [0.0, 4, -5] { p.add([[(0, off), (300, off)], [(300, off), (0, off)]]) }   // up and down is one trip
+        p.add([[(150, -200), (150, 200)]])   // across
         XCTAssertEqual(p.along((50, 0), (200, 0)), 3)
         XCTAssertEqual(p.along((200, 2), (50, 2)), 3)
         XCTAssertEqual(p.along((0, 60), (300, 60)), 0)

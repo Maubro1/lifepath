@@ -115,6 +115,7 @@ struct TrackMapView: UIViewRepresentable {
         guard let data, data.generation != c.shownGeneration || colour != c.shownColour || lineWidth != c.shownWidth || lineOften != c.shownOften || dark != c.shownDark || satellite != c.shownSatellite else { return }
         let restyled = lineWidth != c.shownWidth || lineOften != c.shownOften || dark != c.shownDark || satellite != c.shownSatellite
         c.shownGeneration = data.generation
+        if data.changed { c.namer.forget() }
         c.shownColour = colour
         c.shownWidth = lineWidth
         c.shownOften = lineOften

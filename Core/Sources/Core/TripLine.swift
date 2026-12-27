@@ -15,6 +15,35 @@ public struct TripLine: Sendable, Equatable {
         self.distance = distance; self.coords = coords; self.topSpeed = topSpeed
     }
 
+    /// The parts that went along streets, without its `rides` on tracks or water: where each began and ended, in order, nil at the trip's own
+    /// start or end. Those and motorways have no street name, so a ride there gave its passes to the street beside it (owner, 27 Dec: street
+    /// names along the train rides). A line keeps no times, so each ride is cut where the line passes nearest to its two ends.
+    public func onStreets(rides: [(from: (lat: Double, lon: Double)?, to: (lat: Double, lon: Double)?)]) -> [[(lat: Double, lon: Double)]] {
+        guard coords.count >= 2 else { return [] }
+        // The best place for every end at once, each at or after the one before: the way back passes the same spots.
+        var best = [Double](repeating: 0, count: coords.count), back: [[Int]] = []
+        for (n, end) in rides.flatMap({ [$0.from, $0.to] }).enumerated() {
+            var least = Double.infinity, at = 0, from: [Int] = []
+            for i in coords.indices {
+                if best[i] < least || (n % 2 == 1 && best[i] == least) { least = best[i]; at = i }   // equally near: a ride begins late, ends early
+                from.append(at)
+                best[i] = least + (end.map { Geo.distance($0.lat, $0.lon, coords[i].lat, coords[i].lon) } ?? (i == (n % 2 == 0 ? 0 : coords.count - 1) ? 0 : 1e9))
+            }
+            back.append(from)
+        }
+        var i = best.indices.min { best[$0] < best[$1] }!, cuts: [Int] = []
+        for from in back.reversed() { cuts.append(i); i = from[i] }
+        cuts.reverse()
+        var off = coords.indices.dropLast().map { min(coords[$0].speed, coords[$0 + 1].speed) > 25 }   // 90 km/h
+        for k in stride(from: 0, to: cuts.count, by: 2) { for i in cuts[k]..<cuts[k + 1] { off[i] = true } }
+        var out: [[(lat: Double, lon: Double)]] = []
+        for i in off.indices where !off[i] {
+            if i == 0 || off[i - 1] { out.append([(coords[i].lat, coords[i].lon)]) }
+            out[out.count - 1].append((coords[i + 1].lat, coords[i + 1].lon))
+        }
+        return out
+    }
+
     public static func == (a: TripLine, b: TripLine) -> Bool {
         a.start == b.start && a.end == b.end && a.minLat == b.minLat && a.maxLat == b.maxLat
             && a.minLon == b.minLon && a.maxLon == b.maxLon && a.distance == b.distance && a.topSpeed == b.topSpeed

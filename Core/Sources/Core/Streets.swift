@@ -146,16 +146,26 @@ public enum OSM {
         return "[out:json][timeout:60];(rel[\"boundary\"=\"administrative\"][\"admin_level\"~\"^(8|9|10|11)$\"]\(b);rel[\"boundary\"=\"place\"][\"place\"~\"^(suburb|quarter|neighbourhood)$\"]\(b););out tags;way[\"place\"~\"^(suburb|quarter|neighbourhood)$\"]\(b);out tags geom;"
     }
 
+    /// The borders around a tile's middle, for a tile no city border crosses: deep inside a city, or where the map draws cities at level
+    /// 4 to 7 instead of 8 (Berlin, New York, Tokyo, Sydney).
+    public static func cityIndexQuery(minLat: Double, minLon: Double, maxLat: Double, maxLon: Double) -> String {
+        "[out:json][timeout:60];is_in(\((minLat + maxLat) / 2),\((minLon + maxLon) / 2))->.a;rel(pivot.a)[\"boundary\"=\"administrative\"][\"admin_level\"~\"^[4-8]$\"];out tags;"
+    }
+
     public static func areaGeometryQuery(ids: [Int64]) -> String {
         "[out:json][timeout:90];rel(id:\(ids.map(String.init).joined(separator: ",")));out geom;"   // not "out tags geom": that leaves the members, and so every shape, out
     }
 
-    /// Areas with a shape, and the relation ids whose shape still has to be fetched.
-    public static func parseAreas(_ data: Data) throws -> (areas: [Area], missing: [Int64]) {
+    /// Areas with a shape, and the relation ids whose shape still has to be fetched. The city is level 8, the same rule everywhere: the
+    /// municipality, or the smallest border above it where the answer holds none (`cityIndexQuery`), which becomes level 8. `city`: there is one.
+    public static func parseAreas(_ data: Data) throws -> (areas: [Area], missing: [Int64], city: Bool) {
         var areas: [Area] = [], missing: [Int64] = []
-        for e in try JSONDecoder().decode(Doc.self, from: data).elements {
+        let elements = try JSONDecoder().decode(Doc.self, from: data).elements
+        func admin(_ e: Doc.El) -> Int? { e.tags?["boundary"] == "administrative" ? Int(e.tags?["admin_level"] ?? "") ?? 0 : nil }
+        let city = elements.compactMap { e in e.type == "relation" ? admin(e) : nil }.filter { (4...8).contains($0) }.max()
+        for e in elements {
             guard let t = e.tags, let name = t["name"] else { continue }
-            let level = t["boundary"] == "administrative" ? Int(t["admin_level"] ?? "") ?? 0 : 12
+            let own = admin(e) ?? 12, level = own == city ? 8 : own
             if e.type == "relation" {
                 guard (8...12).contains(level) else { continue }
                 guard let members = e.members else { missing.append(e.id); continue }
@@ -168,7 +178,7 @@ public enum OSM {
                 areas.append(Area(id: -e.id, level: 12, name: name, rings: [g.map { ($0.lat, $0.lon) }], holes: []))
             }
         }
-        return (areas, missing)
+        return (areas, missing, city != nil)
     }
 
     /// Public-transport routes (train, metro, tram, bus, ferry) passing within 400 m of both ends of one ride, with their shapes: a

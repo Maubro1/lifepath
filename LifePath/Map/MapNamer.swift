@@ -56,6 +56,10 @@ struct Sight: Sendable {
     private var sights: [String: Sight] = [:]
     private var searched = Set<String>()
     private var search: Task<Void, Never>?
+    private var recount = false
+
+    /// Trips changed, or how they were travelled: count them per street again.
+    func forget() { recount = true; done = nil; if asked != nil { start() } }
 
     /// Called for every step of a moving map: works only when names could run out or into each other.
     func update(_ v: NameView, labels: MapLabels, own: Bool, places: [Place], still: Bool) {
@@ -79,7 +83,10 @@ struct Sight: Sendable {
         let old = names, known = Array(sights.values), pins = pins, source = source
         // While you zoom, names only leave; new ones come once the map rests (owner, 27 Dec: keep it calm).
         let calm = !resting && done.map { $0.asked == a && abs(v.scale / $0.view.scale - 1) > 0.03 } ?? false
+        let recount = recount
+        self.recount = false
         task = Task {
+            if recount { await source.forget() }
             let found = await source.names(v, labels: a.labels, own: a.own, sights: known, pins: pins, old: old, calm: calm, diary: diary)
             names = found.names; done = (v, a, calm); task = nil
             show(found.names, found.apple)
@@ -294,6 +301,16 @@ actor NameSource {
         return p
     }
 
+    func forget() { countedTo = .distantPast }
+
+    /// Where the trip's rides on tracks or water began and ended.
+    private static func rides(_ modes: [ModeStretch], _ diary: Diary) -> [(from: (lat: Double, lon: Double)?, to: (lat: Double, lon: Double)?)] {
+        modes.indices.filter { [.train, .tram, .boat].contains(modes[$0].mode) }.compactMap { i in
+            guard let p = try? diary.points(from: modes[i].start, to: modes[i].end), let a = p.first, let b = p.last else { return nil }
+            return (i == 0 ? nil : (a.lat, a.lon), i == modes.count - 1 ? nil : (b.lat, b.lon))
+        }
+    }
+
     /// Counts the trips on these tiles, each tile once until new trips are ready.
     private func count(from low: Tile, to high: Tile, _ diary: Diary) {
         let until = try? diary.tripLinesUntil()
@@ -303,8 +320,9 @@ actor NameSource {
         let b = new.map(\.bounds)
         guard let trips = try? diary.tripLines(minLat: b.map(\.minLat).min()!, maxLat: b.map(\.maxLat).max()!, minLon: b.map(\.minLon).min()!,
                                                maxLon: b.map(\.maxLon).max()!, from: .distantPast, to: .distantFuture) else { return }
+        let modes = trips.isEmpty ? [:] : (try? diary.modes(from: trips.map(\.start).min()!, to: .distantFuture)) ?? [:]
         for t in trips {
-            passes.add(t.coords.map { Self.point($0.lat, $0.lon) }) { p in
+            passes.add(t.onStreets(rides: Self.rides(modes[t.start] ?? [], diary)).map { $0.map { Self.point($0.lat, $0.lon) } }) { p in
                 let c = MKMapPoint(x: p.x, y: p.y).coordinate
                 return new.contains(Tile(lat: c.latitude, lon: c.longitude))
             }

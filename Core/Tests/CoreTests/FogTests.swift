@@ -29,6 +29,19 @@ final class FogTests: XCTestCase {
         XCTAssertEqual(s.first?.coords.count, 11)
     }
 
+    /// The owner, 27 Dec: no street names along train rides, nor beside a motorway.
+    func testOnlyWhatWentAlongStreetsCountsForThem() {
+        let slow = line(1000, 1000), at = { (e: Double) in Geo.offset(lat: 52, lon: 5, north: 8, east: e) }
+        XCTAssertEqual(slow.onStreets(rides: []).map(\.count), [11])
+        XCTAssertEqual(slow.onStreets(rides: [(at(310), at(690))]).map(\.count), [4, 4])
+        XCTAssertEqual(slow.onStreets(rides: [(at(500), nil)]).map(\.count), [6])
+        XCTAssertTrue(slow.onStreets(rides: [(nil, nil)]).isEmpty)
+        XCTAssertTrue(line(1000, 30).onStreets(rides: []).isEmpty)
+        // There and back over the same track: a walk of 200 m before, between and after.
+        var both = slow; both.coords += slow.coords.reversed().dropFirst()
+        XCTAssertEqual(both.onStreets(rides: [(at(200), at(800)), (at(800), at(200))]).map(\.count), [3, 5, 3])
+    }
+
     func testUnsureAndUnclassifiedAre6m() {
         XCTAssertEqual(Fog.strokes(line: line(500, 500), modes: [mode(.walk, 0, 500, 0.3)]).map(\.halfWidth), [6])
         XCTAssertEqual(Fog.strokes(line: line(500, 500), modes: []).map(\.halfWidth), [6])

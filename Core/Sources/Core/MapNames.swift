@@ -191,10 +191,10 @@ public struct MapPasses: Sendable {
     /// One of four directions, both ways the same.
     private func way(_ angle: Double) -> Int { ((Int((angle / (.pi / 4)).rounded()) % 4) + 4) % 4 }
 
-    /// One trip: it counts once wherever it goes up and down, and also one cell to the side, so trips a few metres apart add up.
-    public mutating func add(_ trip: [MapNames.Point], where inside: (MapNames.Point) -> Bool = { _ in true }) {
+    /// One trip in one or more parts: it counts once wherever it goes up and down, and also one cell to the side, so trips a few metres apart add up.
+    public mutating func add(_ parts: [[MapNames.Point]], where inside: (MapNames.Point) -> Bool = { _ in true }) {
         var seen = Set<Int64>(), own = Set<Int64>()
-        for (a, b) in zip(trip, trip.dropFirst()) {
+        for (a, b) in parts.flatMap({ zip($0, $0.dropFirst()) }) {
             let n = max(1, Int(hypot(b.x - a.x, b.y - a.y) / cell * 1.5)), w = way(atan2(b.y - a.y, b.x - a.x))
             for k in 0...n {
                 let f = Double(k) / Double(n), p = (x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f)
