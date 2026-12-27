@@ -36,6 +36,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
+        GoogleClientID: ""   # of the owner's own Google Cloud project; empty hides Google Drive
         UIFileSharingEnabled: true   # the Backups folder shows in the Files app
         LSSupportsOpeningDocumentsInPlace: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]

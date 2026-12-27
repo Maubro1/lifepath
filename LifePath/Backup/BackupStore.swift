@@ -66,6 +66,7 @@ import UIKit
         Recorder.shared.log("backup", "saved bytes=\(bytes) auto=\(automatic) fell=\(fellBack)")
         await refresh()
         updateApp()
+        Task { await DriveStore.shared.upload() }
     }
 
     /// Every time LifePath opens or charges: a backup when it is time for one.
@@ -75,7 +76,7 @@ import UIKit
         let saved = settings.object(forKey: "backupSaved") as? Double
         guard automatic, !saving, Backups.due(last: saved.map(Date.init(timeIntervalSince1970:)), days: everyDays, now: Date()),
               (try? Recorder.shared.readDiary?.lastPoint()) != nil else {
-            if !items.isEmpty { updateApp() }
+            if !items.isEmpty { updateApp(); await DriveStore.shared.upload() }
             return
         }
         do { try await save(automatic: true) } catch {

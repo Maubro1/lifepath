@@ -57,6 +57,7 @@ private struct RoundStyle: ButtonStyle {
 /// Settings: where backups live, how they are kept, and the backups themselves.
 struct BackupsScreen: View {
     private var store: BackupStore { .shared }
+    private var drive: DriveStore { .shared }
     @AppStorage("autoBackup") private var automatic = true
     @AppStorage("autoBackupKeep") private var keep = 8
     @AppStorage("backupApp") private var keepsApp = true
@@ -89,6 +90,19 @@ struct BackupsScreen: View {
             } footer: {
                 if let problem = store.problem { Label(problem, systemImage: "exclamationmark.triangle") }
                 else if store.folder.kind == .app { Text("A folder in iCloud Drive stays when LifePath or your iPhone is gone.") }
+            }
+            if drive.available {
+                Section {
+                    HStack {
+                        IconRow(icon: "externaldrive.badge.icloud", title: "Google Drive", value: driveLine)
+                        Spacer(minLength: 8)
+                        if drive.busy { ProgressView() } else if drive.account != nil {
+                            Button("Disconnect") { drive.disconnect() }.buttonStyle(.borderless)
+                        } else {
+                            Button("Connect") { Task { await drive.connect() } }.buttonStyle(.borderless)
+                        }
+                    }
+                } footer: { if let problem = drive.problem { Label(problem, systemImage: "exclamationmark.triangle") } }
             }
             if store.items.isEmpty {
                 Section { IconRow(icon: "archivebox", title: store.saving ? "Making a backup…" : "No backups here yet") }
@@ -128,6 +142,10 @@ struct BackupsScreen: View {
         .onChange(of: keepsApp) { store.updateApp() }
     }
 
+    private var driveLine: String {
+        guard let account = drive.account else { return "A second copy of every backup" }
+        return drive.busy ? "Uploading…" : account + (drive.last.map { "\nNewest there: \(Self.date($0))" } ?? "")
+    }
     private var safety: String {
         switch store.folder.kind {
         case .app: "Gone if you delete LifePath"
