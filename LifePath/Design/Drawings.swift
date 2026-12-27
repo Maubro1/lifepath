@@ -107,20 +107,20 @@ struct LinesDrawing: View {
     var body: some View {
         Canvas { g, size in
             let w = size.width, h = size.height
-            func street(_ points: [(CGFloat, CGFloat)]) -> Path {   // in shares of the drawing, corners rounded
+            func street(_ points: [(CGFloat, CGFloat)], bend: CGFloat = 14) -> Path {   // in shares of the drawing, corners rounded
                 let p = points.map { CGPoint(x: $0.0 * w, y: $0.1 * h) }
                 var path = Path()
                 path.move(to: p[0])
-                for i in 1..<(p.count - 1) { path.addArc(tangent1End: p[i], tangent2End: p[i + 1], radius: 14) }
+                for i in 1..<(p.count - 1) { path.addArc(tangent1End: p[i], tangent2End: p[i + 1], radius: bend) }
                 path.addLine(to: p[p.count - 1])
                 return path
             }
             func draw(_ path: Path, _ colour: Color, _ line: CGFloat) {
                 g.stroke(path, with: .color(colour), style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round))
             }
-            let main = street([(-0.05, 0.42), (0.3, 0.34), (0.68, 0.44), (1.05, 0.3)])
+            let main = street([(-0.05, 0.42), (0.3, 0.34), (0.68, 0.44), (1.05, 0.3)], bend: 120)
             let side = street([(0.24, 0.355), (0.3, 0.8), (0.62, 0.74), (0.56, 0.41)])
-            let middle = street([(0.62, 0.74), (0.8, 0.7), (1.05, 0.78)])
+            let middle = street([(0.585, 0.746), (0.8, 0.7), (1.05, 0.78)], bend: 120)
             for other in [main, side, middle, street([(0.8, 0.7), (0.77, 0.415), (0.72, -0.1)]),
                           street([(0.3, 0.8), (0.31, 0.9), (0.33, 1.1)]), street([(0.42, 0.37), (0.44, 0.2), (0.41, -0.1)]),
                           street([(-0.05, 0.86), (0.1, 0.84), (0.3, 0.8)]), street([(0.1, 0.4), (0.12, 0.2), (0.1, -0.1)])] {
