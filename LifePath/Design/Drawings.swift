@@ -213,8 +213,8 @@ struct LabelsDrawing: View {
     private static let names: [(text: String, kind: MapName.Kind, x: Double, y: Double, turn: Double, from: Int, photo: Bool?)] = [   // photo nil: on both maps
         ("Riverton", .area, 0.5, 0.17, 0, 0, true), ("Old Town", .area, 0.86, 0.6, 0, 1, true),   // the town, a neighbourhood
         ("Main Street", .street, 0.17, 0.44, -9, 0, true), ("Mill Lane", .street, 0.42, 0.835, -7, 0, true),
-        ("Church Street", .street, 0.86, 0.785, 11, 1, true), ("Quay", .street, 0.105, 0.15, 84, 1, true),
-        ("Museum", .sight, 0.6, 0.6, 0, 0, nil), ("Central Station", .sight, 0.84, 0.18, 0, 0, nil),
+        ("Church Street", .street, 0.86, 0.785, 11, 0, true), ("Quay", .street, 0.105, 0.15, 84, 0, true),
+        ("Museum", .sight, 0.6, 0.6, 0, 1, nil), ("Central Station", .sight, 0.84, 0.18, 0, 1, nil),
         ("Library", .sight, 0.33, 0.61, 0, 1, nil), ("Park", .sight, 0.12, 0.7, 0, 1, nil),
         ("Main Street", .street, 0.17, 0.44, -9, 0, false), ("Mill Lane", .street, 0.42, 0.835, -7, 0, false),
     ]
@@ -266,13 +266,12 @@ struct LabelsDrawing: View {
     private var words: String {
         switch (satellite, labels) {
         case (true, .off): "Only the photo and your lines"
-        case (false, .off): "Street and town names are part of this map and always stay. Satellite can do without."
-        case (true, .some): "Towns, the longer streets, stations and well-known sights"
-        case (true, .all): "Also neighbourhoods, smaller streets, parks, libraries, hospitals and universities"
-        case (true, .mine): "Towns and the streets you take most"
+        case (false, .off), (false, .streets): "Apple's own street and town names, which always stay on this map"
+        case (true, .streets): "Streets, and the city when you zoom out"
+        case (true, .all): "Streets, neighbourhoods, stations, sights and parks, and the city when you zoom out"
+        case (true, .mine): "The streets you take most, and the city when you zoom out"
         case (false, .mine): "The streets you take most, on top of the names of the map itself"
-        case (false, .some): "Also stations and well-known sights"
-        case (false, .all): "Also parks, libraries, hospitals and universities"
+        case (false, .all): "Also stations, sights, parks, libraries, hospitals and universities"
         }
     }
 }
