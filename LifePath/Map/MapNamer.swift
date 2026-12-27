@@ -132,6 +132,7 @@ actor NameSource {
     private var files: [MapFile]?, looked = Date.distantPast
 
     func names(_ v: NameView, labels: MapLabels, satellite: Bool, sights: [Sight], pins: [Place], old: [MapName], diary: Diary) -> (names: [MapName], apple: Bool) {
+        if labels == .off { return ([], false) }
         if files == nil || Date().timeIntervalSince(looked) > 60 { files = MapStore.files(); looked = Date() }   // a map can come or go
         let metres = v.metresPerPoint, half = v.reach * v.scale
         let a = MKMapPoint(x: v.x - half, y: v.y + half).coordinate, b = MKMapPoint(x: v.x + half, y: v.y - half).coordinate
@@ -218,8 +219,8 @@ actor NameSource {
                 let p = MKMapPoint(CLLocationCoordinate2D(latitude: (n.minLat + n.maxLat) / 2, longitude: (n.minLon + n.maxLon) / 2))
                 return (n, p.x, p.y, (n.maxLon - n.minLon) * 111_320 * cos(n.minLat * .pi / 180) / metres)
             }
-            // Those that fill a fair part of the screen; a city once its neighbourhoods get too small to name.
-            for z in sized.filter({ $0.n.level == 8 ? metres > 9 : $0.across < v.width * 2 }).sorted(by: { ($0.across, $0.n.id) > ($1.across, $1.n.id) }) {
+            // Those that fill a fair part of the screen; a city once its neighbourhoods get too small to name. Neighbourhoods only in All (owner, 27 Dec).
+            for z in sized.filter({ $0.n.level == 8 ? metres > (labels == .all ? 9 : 3) : labels == .all && $0.across < v.width * 2 }).sorted(by: { ($0.across, $0.n.id) > ($1.across, $1.n.id) }) {
                 let p = v.screen(z.x, z.y), size = NameLook.size(z.n.name, .area)
                 guard near(p), size.width < z.across * 1.2 else { continue }
                 add(MapName(id: "a\(z.n.id)", text: z.n.name, kind: .area, x: z.x, y: z.y, angle: 0, left: false), size, gap: 10,
