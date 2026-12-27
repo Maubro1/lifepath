@@ -275,7 +275,7 @@ struct TrackMapView: UIViewRepresentable {
         private func film(_ map: MKMapView, _ home: CLLocationCoordinate2D) {
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(Double(DemoData.argument("-film") ?? "") ?? 30))
-                func go(_ seconds: Double, _ at: (Double) -> (metres: Double, east: Double)) async {
+                @MainActor func go(_ seconds: Double, _ at: (Double) -> (metres: Double, east: Double)) async {
                     let start = CACurrentMediaTime()
                     while true {
                         let f = min(1, (CACurrentMediaTime() - start) / seconds), v = at(f)
