@@ -2,8 +2,13 @@ name: CI
 
 on:
   push:
-    branches: ["**"]
+    branches: ["**", "!main"]   # main only gets commits that a tag or another branch already tests
     tags: ["v*"]
+
+# A newer push to the same branch cancels the older build: GitHub runs few Macs at a time. Never a release.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 # A tag ending in -intel builds on GitHub's Intel Macs (same Xcode), which have their own queue: for when no macos-26 one is free.
 jobs:
@@ -29,17 +34,15 @@ jobs:
           grep -E "error:|failed" test.log | head -10 | while read -r line; do echo "::error::$line"; done
           exit $status
 
+  # Next to the tests, not after them; `release` waits for both. A screenshot run compiles the app itself.
   build:
-    needs: test
+    if: startsWith(github.ref, 'refs/tags/v') || !contains(github.event.head_commit.message, '[screens]')
     runs-on: ${{ endsWith(github.ref_name, '-intel') && 'macos-26-intel' || 'macos-26' }}
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
       - name: Generate project
         run: |
-          brew install xcodegen
-          xcodegen generate
+          bash scripts/xcodegen.sh
       - name: Archive (unsigned)
         run: |
           xcodebuild archive -project LifePath.xcodeproj -scheme LifePath \
@@ -68,17 +71,25 @@ jobs:
         with:
           name: LifePath-ipa
           path: build/LifePath.ipa
-      - name: Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+
+  release:
+    needs: [test, build]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
         with:
-          files: build/LifePath.ipa
+          name: LifePath-ipa
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: LifePath.ipa
           # Tags with a suffix (v0.1.1-preview.2) are marked as pre-releases: installable, not yet tested on the phone.
           prerelease: ${{ contains(github.ref_name, '-') }}
 
   # Screenshots for visual checks: only when the commit message asks with [screens]. Pushed to the `screens` branch.
   screens:
-    needs: test
     if: contains(github.event.head_commit.message, '[screens]')
     runs-on: ${{ endsWith(github.ref_name, '-intel') && 'macos-26-intel' || 'macos-26' }}
     permissions:
@@ -87,8 +98,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Generate project
         run: |
-          brew install xcodegen
-          xcodegen generate
+          bash scripts/xcodegen.sh
       - name: Screenshots
         run: bash scripts/screens.sh
       - name: Publish to the screens branch
