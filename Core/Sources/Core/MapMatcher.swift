@@ -14,16 +14,24 @@ public struct MatchedStretch: Sendable, Equatable, Codable {
 
 /// Hidden Markov Model map matching with Viterbi decoding (Newson & Krumm 2009), in log space.
 public enum MapMatcher {
-    public static let version = 8   // 3: one candidate per way, bad fixes on rails skipped; 4: the line follows the route through every corner; 5: no street along a jump; 6: streets followed where GPS dropped out; 7: also to a vague fix clearly farther on, and past poor fixes on a bike or in a car; 8: also by slip roads; re-matches history once
+    public static let version = 9   // 3: one candidate per way, bad fixes on rails skipped; 4: the line follows the route through every corner; 5: no street along a jump; 6: streets followed where GPS dropped out; 7: also to a vague fix clearly farther on, and past poor fixes on a bike or in a car; 8: also by slip roads; 9: driving fast, only onto roads that join; re-matches history once
     public static let confident = 0.6
+    /// From 45 km/h a car is on a road the map knows, and from one road it only gets onto another where they join. So the right one is
+    /// looked for this far (m) from a fix: in a slip road's bend GPS lay 47 m outside while it claimed 8 m (owner, 27 Dec). Slower (a car
+    /// park, a track over a hill) and on foot or by bike the fixes are believed as before; a bus has its own rule (`bridged`).
+    static let onRoad = (speed: 12.5, reach: 60.0)
 
     /// A used point: its candidates, their log emissions, and the best log score of a path ending in each (forward Viterbi).
-    struct Step { var i: Int; var sigma: Double; var rough: Bool; var walking: Bool; var mode: TravelMode?; var cands: [Candidate]; var emis: [Double]; var fwd: [Double] }
+    struct Step { var i: Int; var sigma: Double; var rough: Bool; var walking: Bool; var driving: Bool; var mode: TravelMode?; var cands: [Candidate]; var emis: [Double]; var fwd: [Double] }
 
     /// Points inside a stretch of `modes` with confidence ≥ `TravelModes.confident` match only that mode's networks.
+    /// Driving fast (`onRoad`) GPS's own positions are used: the filtered ones overshoot in a bend, there up to 25 m farther.
     public static func match(_ points: [FilteredPoint], graph: RoadGraph, modes: [ModeStretch] = []) -> [MatchedStretch] {
-        let fast = roughRunSpeed(points).map { $0 > 15 }
         let modeAt = modesAt(points, modes)
+        var points = points
+        let driving = points.indices.map { points[$0].kind == .moving && modeAt[$0] == .car && points[$0].speed >= onRoad.speed }
+        for i in points.indices where driving[i] { points[i].lat = points[i].rawLat; points[i].lon = points[i].rawLon }
+        let fast = roughRunSpeed(points).map { $0 > 15 }
         var out: [MatchedStretch] = [], chain: [Step] = [], trans: [[[Double]]] = []  // trans[k]: log transition chain[k-1] -> chain[k]
         func flush() { out += stretches(chain, trans, points, graph: graph, seq: out.count); chain = []; trans = [] }
 
@@ -48,7 +56,7 @@ public enum MapMatcher {
             // The nearest point of each of the 8 nearest ways (64 routes a step): 8 nearest segments were often 8 bits of one or two
             // ways, crowding out the way actually taken (a train ride broke into 1-minute pieces, 2026-11-24).
             var seenWays = Set<Int64>()
-            let cands = Array(graph.candidates(lat: p.lat, lon: p.lon, radius: rough ? min(p.hAcc, 1500) : max(30, 2 * p.hAcc))
+            let cands = Array(graph.candidates(lat: p.lat, lon: p.lon, radius: rough ? min(p.hAcc, 1500) : max(driving[i] ? onRoad.reach : 30, 2 * p.hAcc))
                 .filter { kinds.contains(graph.ways[graph.index[$0.wayId]!].kind) && seenWays.insert($0.wayId).inserted }.prefix(8))
             if cands.isEmpty {
                 // On rails a fix with no track near it is a bad fix (in trains a quarter of "precise" fixes lie 190 m+ off): skip it.
@@ -63,7 +71,7 @@ public enum MapMatcher {
                 let kind = graph.ways[graph.index[c.wayId]!].kind, off = c.distance / sigma
                 return -0.5 * off * off - (mode != .bike ? 0 : kind == .foot ? 3 : kind == .road ? 2 : 0)
             }
-            var step = Step(i: i, sigma: sigma, rough: rough, walking: walking, mode: mode, cands: cands, emis: emis, fwd: emis)
+            var step = Step(i: i, sigma: sigma, rough: rough, walking: walking, driving: driving[i], mode: mode, cands: cands, emis: emis, fwd: emis)
             if let prev = chain.last {
                 let straight = distance(points[prev.i], p), beta = rough || prev.rough ? 50.0 : 3.0
                 let t = prev.cands.map { a in
@@ -267,7 +275,7 @@ public enum MapMatcher {
             let j = m.indices.first { m[$0] >= best - 1e-6 && s.cands[$0].wayId == picks.last?.c.wayId } ?? m.firstIndex(of: best)!
             let c = s.cands[j], runner = m.indices.filter { s.cands[$0].wayId != c.wayId && Geo.distance(s.cands[$0].lat, s.cands[$0].lon, c.lat, c.lon) > 10 }.map { m[$0] }.max() ?? -.infinity
             let onRoad = s.rough || s.mode == .car || s.mode == .bus   // no short cuts off the map: a car or bus is on a road
-            picks.append((c, c.distance <= (onRoad ? 2 * s.sigma : min(2 * s.sigma, 15)), 1 - exp(runner - best)))
+            picks.append((c, c.distance <= (s.driving ? max(2 * s.sigma, Self.onRoad.reach) : onRoad ? 2 * s.sigma : min(2 * s.sigma, 15)), 1 - exp(runner - best)))
         }
         var runs: [(way: Int64, a: Int, b: Int)] = []  // picks a..<b on one way
         for (k, p) in picks.enumerated() {

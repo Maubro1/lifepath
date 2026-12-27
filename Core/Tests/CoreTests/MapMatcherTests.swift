@@ -143,6 +143,17 @@ final class MapMatcherTests: XCTestCase {
         XCTAssertFalse(MapMatcher.match(pts, graph: g).contains { $0.confidence >= MapMatcher.confident })
     }
 
+    /// The filter overshoots in a bend: driving fast GPS's own positions decide, on a bike the filtered ones as before.
+    func testOwnPositionsWhileDrivingFastOnly() {
+        let g = RoadGraph(ways: [way(1, .road, [(1, 0, 0), (2, 1000, 0)]), way(2, .road, [(3, 0, 40), (4, 1000, 40)])])
+        let pts = (0..<40).map { k -> FilteredPoint in
+            let c = Geo.offset(lat: 52.37, lon: 4.90, north: Double(k) * 24, east: 36), raw = Geo.offset(lat: 52.37, lon: 4.90, north: Double(k) * 24, east: 2)
+            return FilteredPoint(t: t0.addingTimeInterval(Double(k) * 2), lat: c.lat, lon: c.lon, rawLat: raw.lat, rawLon: raw.lon, hAcc: 5, speed: 13, kind: .moving)
+        }
+        XCTAssertEqual(Set(MapMatcher.match(pts, graph: g, modes: [whole(.car, pts)]).map(\.wayId)), [1])
+        XCTAssertEqual(Set(MapMatcher.match(pts, graph: g, modes: [whole(.bike, pts)]).map(\.wayId)), [2])
+    }
+
     func testStillPointsSkipped() {
         // A pause on the true street whose still fixes wander onto the parallel street.
         let w = walk(path: [(0, 0), (600, 0)], speed: 1.4, every: 1, noise: 3, seed: 11, start: t0)
@@ -272,6 +283,33 @@ final class MapMatcherTests: XCTestCase {
         let links = { (m: TravelMode) in MapMatcher.match(pts, graph: g, modes: [self.whole(m, pts)]).filter { $0.start == $0.end }.map(\.wayId) }
         XCTAssertTrue(Set(links(.car)).isSuperset(of: [2, 3]))
         XCTAssertFalse(links(.bike).contains(2))   // a bike has other ways to go: as recorded
+    }
+
+    /// Fast in a slip road's bend GPS drifts 45 m out, onto another road that passes over it without a junction, and claims 8 m: a car stays
+    /// on its own road, as it can't get onto the other. Slowly, on foot, or fast where no road goes (a track over a hill) nothing is pulled.
+    func testFastCarStaysOnTheRoadItCanReach() {
+        let bend = (0...30).map { k -> (Int64, Double, Double) in let a = Double(k) * .pi / 30; return (Int64(k), 150 * sin(a), 150 * (1 - cos(a))) }
+        let ramp = way(1, .road, [(100, -600, 0)] + bend + [(101, -600, 300)])
+        let over = way(2, .road, [(200, 400, -200), (201, 195, 150), (202, 400, 500)])   // touches the bend's outside, 45 m away
+        func share(_ g: RoadGraph, _ mode: TravelMode, speed: Double, out: Double, on id: Int64) -> Double {
+            var pts: [FilteredPoint] = [], t = 0.0
+            func add(_ n: Double, _ e: Double) {
+                let c = Geo.offset(lat: 52.37, lon: 4.90, north: n, east: e)
+                pts.append(FilteredPoint(t: t0.addingTimeInterval(t), lat: c.lat, lon: c.lon, rawLat: c.lat, rawLon: c.lon, hAcc: 8, speed: speed, kind: .moving)); t += 20 / speed
+            }
+            for k in 0..<30 { add(Double(k) * 20 - 600, 0) }
+            for k in 0...23 { let a = Double(k) * .pi / 23, r = 150 + out * sin(a); add(r * sin(a), 150 - r * cos(a)) }
+            for k in 1..<30 { add(Double(-k) * 20, 300) }
+            let m = MapMatcher.match(pts, graph: g, modes: [whole(mode, pts)]).filter { $0.confidence >= MapMatcher.confident && $0.start < $0.end }
+            let top = pts[30...53]
+            return Double(top.filter { p in m.contains { $0.wayId == id && $0.start <= p.t && p.t <= $0.end } }.count) / Double(top.count)
+        }
+        let g = RoadGraph(ways: [ramp, over])
+        XCTAssertGreaterThan(share(g, .car, speed: 20, out: 45, on: 1), 0.95)
+        XCTAssertEqual(share(g, .car, speed: 20, out: 45, on: 2), 0)
+        XCTAssertLessThan(share(g, .car, speed: 5, out: 45, on: 1), 0.7)
+        XCTAssertLessThan(share(g, .walk, speed: 1.4, out: 45, on: 1), 0.7)
+        XCTAssertLessThan(share(g, .car, speed: 20, out: 150, on: 1), 0.7)   // farther out than GPS drifts: it did leave the road
     }
 
     /// Poor GPS beside the streets on a bike or in a car: the line keeps to the streets and none of it counts as passed. Fixes are
