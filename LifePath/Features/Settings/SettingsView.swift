@@ -55,7 +55,7 @@ struct SettingsView: View {
                     }
                     .pickerStyle(.segmented)
                 }
-                Section { LineWidthRows() } header: { Text("Your lines on the map") } footer: { Text("In between, a street slowly gets thicker the more often you take it.") }
+                Section { LineWidthRows() } header: { Text("Line thickness") } footer: { Text("All other streets fall in between.") }
                 recordingSections
                 mapSections
                 dataSection
@@ -235,8 +235,7 @@ struct SettingsView: View {
     }
 }
 
-/// How thick the lines on the map are, shown on a small piece of map while you slide. A street taken often is never thinner than
-/// one taken once: the slider you hold takes the other along.
+/// How thick the lines on the map are, shown on a small piece of map while you slide.
 private struct LineWidthRows: View {
     @AppStorage("lineWidth") private var once = LineLook.once
     @AppStorage("lineWidthOften") private var often = LineLook.often
@@ -245,22 +244,67 @@ private struct LineWidthRows: View {
     var body: some View {
         LinesDrawing(once: once, often: often)
             .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 8, trailing: 12)).listRowSeparator(.hidden).id("lines")
-        row("Streets you took once", Binding { once } set: { once = $0; often = max(often, $0) }, LineLook.onceRange).listRowSeparator(.hidden)
-        row("Streets you take a lot", Binding { often } set: { often = $0; once = min(once, $0) }, LineLook.oftenRange)
+        VStack(spacing: 4) {
+            WidthSlider(once: $once, often: $often)
+            HStack(alignment: .top) { Text("Streets you rarely take"); Spacer(); Text("Streets you often take").multilineTextAlignment(.trailing) }
+                .font(.footnote).foregroundStyle(Color.muted).accessibilityHidden(true)   // the handles say it
+        }
         if !usual { Button("Back to standard") { withAnimation { once = LineLook.once; often = LineLook.often } } }
     }
+}
 
-    private func row(_ name: String, _ value: Binding<Double>, _ range: ClosedRange<Double>) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(name).foregroundStyle(Color.ink)
-            Slider(value: value, in: range, step: 0.1) { Text(name) } minimumValueLabel: { mark(6 * range.lowerBound) } maximumValueLabel: { mark(6 * range.upperBound) }
-                .tint(Color.satsuma)
-                .accessibilityValue("\(Int((value.wrappedValue / LineLook.once * 100).rounded())) percent")
+/// One slider with two handles, the two ends of one scale: every street lies between them, by how often it was taken (owner, 27 Dec).
+/// The handles never pass each other; at the same thickness they stand side by side, so either can still be taken.
+private struct WidthSlider: View {
+    @Binding var once: Double
+    @Binding var often: Double
+    private let handle: CGFloat = 28
+
+    var body: some View {
+        GeometryReader { g in
+            let room = g.size.width - 2 * handle, y = g.size.height / 2
+            let left = handle / 2 + room * LineLook.place(once), right = handle * 1.5 + room * LineLook.place(often)
+            ZStack(alignment: .topLeading) {
+                Wedge().fill(Color.inset)
+                Wedge().fill(Color.satsuma).mask(alignment: .leading) { Rectangle().frame(width: max(0, right - left)).offset(x: left) }
+                knob("Thickness of streets you rarely take", $once, LineLook.range.lowerBound...max(once, often)) { LineLook.width(at: ($0 - handle / 2) / room) }
+                    .position(x: left, y: y)
+                knob("Thickness of streets you often take", $often, min(once, often)...LineLook.range.upperBound) { LineLook.width(at: ($0 - handle * 1.5) / room) }
+                    .position(x: right, y: y)
+            }
+            .coordinateSpace(.named("width"))
         }
+        .frame(height: 44)
+        .environment(\.layoutDirection, .leftToRight)
     }
 
-    private func mark(_ height: CGFloat) -> some View {
-        Capsule().fill(Color.tripLine).frame(width: 22, height: height).accessibilityHidden(true)
+    private func knob(_ name: String, _ value: Binding<Double>, _ limits: ClosedRange<Double>, at width: @escaping (CGFloat) -> Double) -> some View {
+        Circle().fill(.white).shadow(color: .black.opacity(0.25), radius: 3, y: 1.5)
+            .frame(width: handle, height: handle)
+            .frame(width: handle, height: 44).contentShape(.rect)
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("width")).onChanged {
+                value.wrappedValue = max(limits.lowerBound, min(limits.upperBound, width($0.location.x)))
+            })
+            .accessibilityElement()
+            .accessibilityLabel(name)
+            .accessibilityValue("\(Int((value.wrappedValue / LineLook.once * 100).rounded())) percent")
+            .accessibilityAdjustableAction { way in
+                let next = LineLook.width(at: LineLook.place(value.wrappedValue) + (way == .increment ? 0.05 : -0.05))
+                value.wrappedValue = max(limits.lowerBound, min(limits.upperBound, next))
+            }
+    }
+}
+
+/// The track: a line that goes from thin to thick.
+private struct Wedge: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX + 1, y: r.midY - 1))
+        p.addLine(to: CGPoint(x: r.maxX - 7, y: r.midY - 7))
+        p.addArc(center: CGPoint(x: r.maxX - 7, y: r.midY), radius: 7, startAngle: .degrees(-90), endAngle: .degrees(90), clockwise: false)
+        p.addLine(to: CGPoint(x: r.minX + 1, y: r.midY + 1))
+        p.addArc(center: CGPoint(x: r.minX + 1, y: r.midY), radius: 1, startAngle: .degrees(90), endAngle: .degrees(270), clockwise: false)
+        return p
     }
 }
 
