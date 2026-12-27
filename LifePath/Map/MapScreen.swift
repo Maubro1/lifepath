@@ -13,7 +13,7 @@ enum MapMode: String, CaseIterable {
 
 /// How much the map names (`MapNamer`). Streets and towns always have a name on the standard map: Apple has no switch for those.
 enum MapLabels: String, CaseIterable {
-    case off = "None", few = "Few", some = "Some", all = "All"
+    case off = "None", some = "Some", all = "All"
     case mine = "Most visited streets"
     var sights: Bool { self == .some || self == .all }
 }
@@ -493,7 +493,7 @@ struct MapScreen: View {
     @AppStorage("lineColour") private var colour = LineColour.plain
     @AppStorage("mapMode") private var mode = MapMode.streets
     @AppStorage("satellite") private var satellite = false
-    @AppStorage("mapLabels") private var labels = MapLabels.few
+    @AppStorage("mapLabels") private var labels = MapLabels.off   // also for who had Few, gone since 27 Dec
     @AppStorage("lineWidth") private var lineWidth = LineLook.once
     @AppStorage("lineWidthOften") private var lineOften = LineLook.often
     @AppStorage("showSlowTrips") private var showSlow = true

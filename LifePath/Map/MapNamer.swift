@@ -138,7 +138,7 @@ actor NameSource {
         let a = MKMapPoint(x: v.x - half, y: v.y + half).coordinate, b = MKMapPoint(x: v.x + half, y: v.y - half).coordinate
         let streetsUpTo = labels == .some ? 4.0 : labels == .all ? 6.0 : labels == .mine ? NameSource.mineUpTo : 0
         var streets: [Int64: Street] = [:], stations: [(x: Double, y: Double)] = [], known = false
-        if labels != .few, metres <= max(streetsUpTo, NameSource.sightsUpTo) {
+        if metres <= max(streetsUpTo, NameSource.sightsUpTo) {
             let low = Tile(lat: a.latitude, lon: a.longitude), high = Tile(lat: b.latitude, lon: b.longitude)
             if parts.count > 150 { parts = parts.filter { (low.x...high.x).contains($0.key.x) && (low.y...high.y).contains($0.key.y) } }
             for x in low.x...high.x {
