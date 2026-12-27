@@ -5,10 +5,20 @@ public enum LineLook {
     /// The zoom (a screen point is 2^5 map points, about 3 m in the Netherlands) whose lines closer zooms show enlarged: more detail than
     /// this looked messy. Measured from the owner's own screenshot (26 Dec).
     public static let closest = 5
-    /// Line thickness as a share of 3 points, the two sliders in Settings: streets taken once, and streets taken `many` times or more
+    /// Line thickness as a share of 3 points, the slider with two handles in Settings: the two ends of one scale, from a street
+    /// taken once to one taken `many` times or more, with every other street in between
     /// (owner, 26 and 27 Dec).
-    public static let once = 0.8, onceRange = 0.4...1.6, often = 2.0, oftenRange = 0.4...3.6
+    public static let once = 0.8, often = 2.6, range = 0.4...5.0
     public static let many = 40.0
+
+    /// Where a thickness is on the slider, 0 to 1, and back in steps of 0.05. By ratio: thin lines need the finest control.
+    public static func place(_ width: Double) -> Double {
+        log(Swift.max(range.lowerBound, Swift.min(range.upperBound, width)) / range.lowerBound) / log(range.upperBound / range.lowerBound)
+    }
+    public static func width(at place: Double) -> Double {
+        let w = range.lowerBound * pow(range.upperBound / range.lowerBound, Swift.max(0, Swift.min(1, place)))
+        return (w * 20).rounded() / 20
+    }
 
     /// The thickness after `passes` trips. A few more trips hardly show at first (owner, 25 Dec: it got thick too quickly).
     public static func width(_ passes: Double, once: Double, often: Double) -> Double {

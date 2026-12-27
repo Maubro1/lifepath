@@ -100,7 +100,7 @@ struct BlueBarDrawing: View {
     }
 }
 
-/// Line thickness: a street taken often and one taken once, as thick as on the map when a few blocks fill the screen.
+/// Line thickness: the most travelled street, one in the middle and the least travelled, as thick as on the map when a few blocks fill the screen.
 struct LinesDrawing: View {
     let once: Double, often: Double
 
@@ -120,7 +120,8 @@ struct LinesDrawing: View {
             }
             let main = street([(-0.05, 0.42), (0.3, 0.34), (0.68, 0.44), (1.05, 0.3)])
             let side = street([(0.24, 0.355), (0.3, 0.8), (0.62, 0.74), (0.56, 0.41)])
-            for other in [main, side, street([(0.62, 0.74), (0.8, 0.7), (1.05, 0.78)]), street([(0.8, 0.7), (0.77, 0.415), (0.72, -0.1)]),
+            let middle = street([(0.62, 0.74), (0.8, 0.7), (1.05, 0.78)])
+            for other in [main, side, middle, street([(0.8, 0.7), (0.77, 0.415), (0.72, -0.1)]),
                           street([(0.3, 0.8), (0.31, 0.9), (0.33, 1.1)]), street([(0.42, 0.37), (0.44, 0.2), (0.41, -0.1)]),
                           street([(-0.05, 0.86), (0.1, 0.84), (0.3, 0.8)]), street([(0.1, 0.4), (0.12, 0.2), (0.1, -0.1)])] {
                 draw(other, .inset, 10)
@@ -129,13 +130,14 @@ struct LinesDrawing: View {
             g.drawLayer { l in   // one shadow under both
                 let style = { (line: CGFloat) in StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round) }
                 l.stroke(side, with: .color(.tripLine), style: style(6 * CGFloat(once)))
+                l.stroke(middle, with: .color(.tripLine), style: style(6 * CGFloat(LineLook.width(12, once: once, often: often))))
                 l.stroke(main, with: .color(.tripLine), style: style(6 * CGFloat(often)))
             }
         }
         .frame(height: 130)
         .background(Color.page)
         .clipShape(.rect(cornerRadius: 14, style: .continuous))
-        .accessibilityHidden(true)   // the sliders say how thick
+        .accessibilityHidden(true)   // the slider says how thick
     }
 }
 

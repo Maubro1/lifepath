@@ -438,6 +438,9 @@ struct LinesContent: LayerContent {
                 a = b
             }
         }
+        // Slits under 8 m and holes under 18 m between lines fill up; zoomed out, any narrower than a line.
+        let gap = Swift.max(8 / metres, 3 * Self.held(k * Swift.min(width, often)) * Swift.max(0, Swift.min(1, (metres - 2) / 3)))
+        withExtendedLifetime(c) { SmallGaps.fill(data.assumingMemoryBound(to: UInt8.self), width: w, height: h, radius: gap) }
         // Softened a little and cut halfway: corners where streets meet get round, a line keeps its thickness.
         let soft = withExtendedLifetime(c) { Self.softened(data.assumingMemoryBound(to: UInt8.self), w, h, by: 0.27 * 6 * Self.held(k * Swift.min(width, often))) }
         guard !Task.isCancelled else { return nil }
