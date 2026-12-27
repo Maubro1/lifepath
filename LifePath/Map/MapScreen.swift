@@ -13,7 +13,7 @@ enum MapMode: String, CaseIterable {
 
 /// How much the map names (`MapNamer`). Streets and towns always have a name on the standard map: Apple has no switch for those.
 enum MapLabels: String, CaseIterable {
-    case few = "Few", some = "Some", all = "All"
+    case off = "None", few = "Few", some = "Some", all = "All"
     case mine = "Most visited streets"
     var sights: Bool { self == .some || self == .all }
 }
@@ -59,7 +59,7 @@ struct Here: Sendable, Equatable {
 }
 
 enum TimeFilter: String, CaseIterable {
-    case today = "Today", week = "Week", month = "Month", year = "Year", all = "All", custom = "Custom", off = "Off"
+    case all = "All", year = "Year", month = "Month", week = "Week", today = "Today", custom = "Custom", off = "Off"
 }
 
 /// The period and its custom dates are remembered across launches (saved by `MapScreen`); first launch shows all time.

@@ -39,7 +39,7 @@ struct LayersSheet: View {
                             VStack(spacing: 10) { speeds }
                         }
                     }
-                } header: { Text("Your lines") } footer: {
+                } footer: {
                     Text("Also for Fog and Heat. Heat is warmest where you go most and stay longest.")
                 }
                 Section("Names on the map") {
