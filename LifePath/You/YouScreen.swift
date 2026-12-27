@@ -49,7 +49,7 @@ struct YouScreen: View {
                 if DemoData.argument("-screen") == "settings" { path.append("settings") }
             }
         }
-        .onAppear { onScreen = true }
+        .onAppear { onScreen = true; if DemoData.argument("-progress") != nil { Processing.shared.sample() } }
         .onDisappear { onScreen = false }
         .onChange(of: visible, initial: true) { _, v in if v { Task { await load() } } }
         .onChange(of: countCycling) { Task { await load() } }
