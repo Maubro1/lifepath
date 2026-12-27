@@ -27,14 +27,9 @@ for appearance in light dark; do
     xcrun simctl io "$UDID" screenshot "screens/$screen-$appearance.png"
   done
 done
-# Look variants side by side: heat 1-4, fog 1-3, in both appearances.
+# Other looks and choices, in both appearances.
 for appearance in light dark; do
   xcrun simctl ui "$UDID" appearance "$appearance"
-  for v in ${HEAT_VARIANTS:-}; do
-    xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen heat -variant "$v" -appearance "$appearance"
-    sleep "$WAIT"
-    xcrun simctl io "$UDID" screenshot "screens/heat-v$v-$appearance.png"
-  done
   # Lines coloured by speed (the stored choice, passed as a launch argument).
   xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen streets -appearance "$appearance" -lineColour "By speed"
   sleep "$WAIT"
@@ -76,10 +71,5 @@ for appearance in light dark; do
   xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen streets -appearance "$appearance" -lineColour "By age" -layers 1
   sleep "$WAIT"
   xcrun simctl io "$UDID" screenshot "screens/layers-age-$appearance.png"
-  for v in ${FOG_VARIANTS:-}; do
-    xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen fog -variant "$v" -appearance "$appearance"
-    sleep "$WAIT"
-    xcrun simctl io "$UDID" screenshot "screens/fog-v$v-$appearance.png"
-  done
 done
 ls -l screens

@@ -92,12 +92,12 @@ final class MapFileTests: XCTestCase {
         let diary = try Diary(path: tempPath()), t = Date(timeIntervalSince1970: 100)
         var moved = line
         moved.path = [(48.2, 16.3), (48.21, 16.301), (48.2, 16.302)]
-        try diary.saveRoutes([line], tile: nil)
+        try diary.saveRoutes([line])
         try diary.saveMatches(tripStart: t, [MatchedStretch(seq: 0, wayId: -5, fromM: 0, toM: 20, confidence: 1, start: t, end: t + 60)], modes: [])
-        try diary.saveRoutes([moved], tile: nil)
+        try diary.saveRoutes([moved])
         XCTAssertEqual(try diary.routes(ids: [5]), [line])
         try diary.saveMatches(tripStart: t, [], modes: [])
-        try diary.saveRoutes([moved], tile: nil)
+        try diary.saveRoutes([moved])
         XCTAssertEqual(try diary.routes(ids: [5]), [moved])
     }
 

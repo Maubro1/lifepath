@@ -319,7 +319,6 @@ struct MapOptions: Equatable {
             after = max(after, min(until, q.to), cached.map(\.end).max() ?? after).addingTimeInterval(-0.001)
         }
         let tripsAfter = after
-        var ways: [Int64: Way] = [:]   // the streets confident stretches use, each read once
         func add(_ split: [Trip]) throws {
             for trip in split {
                 try Task.checkCancellation()
@@ -331,31 +330,9 @@ struct MapOptions: Equatable {
                     let byT = Dictionary(smooth.map { ($0.t, (lat: $0.lat, lon: $0.lon)) }, uniquingKeysWith: { a, _ in a })
                     for (i, p) in trip.points.enumerated() where p.kind != .rough { if let s = byT[p.t] { coords[i] = s } }   // rough points stay raw
                 }
-                var speeds = MapColors.filledSpeeds(trip.points.map(\.speed))
-                var rough = trip.points.map { $0.kind == .rough }
-                var modes = MapColors.pointModes(modesByTrip[trip.start] ?? [], times: trip.points.map(\.t))   // the trip's, recorded or matched
-                if !q.recorded {
-                    let stretches = try diary.matches(tripStart: trip.start).filter { $0.confidence >= MapMatcher.confident }
-                    let missing = Set(stretches.map(\.wayId)).filter { ways[$0] == nil }
-                    if !missing.isEmpty { for w in try diary.ways(ids: Array(missing)) { ways[w.id] = w } }
-                    // Confident stretches draw along their street, rail or ferry line, solid even when the fixes were rough; vertices borrow the nearest fix's speed.
-                    var nc: [(lat: Double, lon: Double)] = [], ns: [Double] = [], nm: [TravelMode?] = [], nr: [Bool] = [], next = 0
-                    // Stretches are timed, not indexed: this trip's points were read in a box and chunks, so only a stretch whose end points are both here applies.
-                    let at = Dictionary(trip.points.enumerated().map { ($1.t, $0) }, uniquingKeysWith: { a, _ in a })
-                    for (k, m) in stretches.enumerated() {   // the rules of `TripLines.snapped`
-                        guard let first = at[m.start], let last = at[m.end], first >= next, first <= last, let way = ways[m.wayId] else { continue }
-                        let street = way.slice(fromM: m.fromM, toM: m.toM, near: Array(coords[first...last]))
-                        let joined = nc.last.map { l in street.first.map { Geo.distance(l.lat, l.lon, $0.lat, $0.lon) <= 1 } ?? false } ?? false
-                        if !joined { nc += coords[next..<first]; ns += speeds[next..<first]; nm += modes[next..<first]; nr += rough[next..<first] }
-                        var j = first   // vertices run in travel order, so the nearest fix only moves forward
-                        for v in street {
-                            while j < last, Geo.distance(v.lat, v.lon, coords[j + 1].lat, coords[j + 1].lon) < Geo.distance(v.lat, v.lon, coords[j].lat, coords[j].lon) { j += 1 }
-                            nc.append(v); ns.append(speeds[j]); nm.append(modes[j]); nr.append(false)
-                        }
-                        next = k + 1 < stretches.count && stretches[k + 1].start == m.end ? last : last + 1
-                    }
-                    if next > 0 { nc += coords[next...]; ns += speeds[next...]; nm += modes[next...]; nr += rough[next...]; coords = nc; speeds = ns; modes = nm; rough = nr }
-                }
+                let speeds = MapColors.filledSpeeds(trip.points.map(\.speed))
+                let rough = trip.points.map { $0.kind == .rough }
+                let modes = MapColors.pointModes(modesByTrip[trip.start] ?? [], times: trip.points.map(\.t))   // the trip's, recorded or matched
                 // Runs of rough and precise points become separate lines; a rough run takes its precise neighbours, so every edge touching a rough point is dashed.
                 var first = 0, segment = 0
                 while first < rough.count {
@@ -397,49 +374,7 @@ struct MapOptions: Equatable {
         let key = Days.key(Date(), .current)
         let day = try diary.days().first { $0.summary.day == key }
         out.today = (day?.summary.distance ?? 0, day?.steps, try diary.newStreets(from: start, to: .distantFuture, bike: q.bike))
-        if q.mode == .heat {
-            // Heat: every cached trip in the region in the chosen period (owner, 23 Nov 2026); the busiest cell (4 screen points) sets the scale
-            // for everything loaded, so the colours hold still while you pan.
-            let cached = try diary.tripLines(minLat: q.minLat, maxLat: q.maxLat, minLon: q.minLon, maxLon: q.maxLon, from: q.from, to: q.to)
-            let cell = 4 * 2.0.squareRoot() * q.metresPerPoint, k = cos((q.minLat + q.maxLat) / 2 * .pi / 180)
-            var passes: [Int64: Double] = [:]
-            for l in cached {
-                guard q.keep(l.topSpeed) else { continue }   // the top-speed choice holds in Heat too
-                var seen = Set<Int64>()
-                for (a, b) in zip(l.coords, l.coords.dropFirst()) {
-                    let n = max(1, Int(Geo.distance(a.lat, a.lon, b.lat, b.lon) / cell * 2))
-                    for i in 0...n {
-                        let f = Double(i) / Double(n), lat = a.lat + (b.lat - a.lat) * f, lon = a.lon + (b.lon - a.lon) * f
-                        seen.insert(Int64((lat * 111_320 / cell).rounded(.down)) << 32 | Int64((lon * 111_320 * k / cell).rounded(.down)) & 0xFFFF_FFFF)
-                    }
-                }
-                for c in seen { passes[c, default: 0] += 1 }
-                let c = l.coords.map { (lat: $0.lat, lon: $0.lon) }
-                out.heatLines.append(("h\(l.start.timeIntervalSince1970)-\(q.area.step)", Simplify.douglasPeucker(c, tolerance: q.metresPerPoint / 2).map { c[$0] }))
-            }
-            let stays = HeatRamp.stays(try diary.visits(from: q.from, to: q.to), from: q.from, to: q.to)
-            out.heatMax = max(passes.values.max() ?? 0, stays.values.max() ?? 0)   // the hottest place counts wherever it is, so colours mean the same everywhere
-            out.heatPlaces = q.places.compactMap { p in
-                guard let pin = p.pin, let count = stays[p.id] else { return nil }
-                return (lat: pin.lat, lon: pin.lon, count: count)
-            }
-        } else if q.mode == .fog {
-            // Fog: every cached trip line in the region in the chosen period, plus this period's live lines so a trip clears at once.
-            // At least 3 km across, so a closed pocket reaching past the screen edge is still seen whole when zoomed in.
-            let dLat: Double = max(0, 1500 / 111_320.0 - (q.maxLat - q.minLat) / 2)
-            let dLon: Double = max(0, 1500 / (111_320 * cos((q.minLat + q.maxLat) / 2 * .pi / 180)) - (q.maxLon - q.minLon) / 2)
-            let cached = try diary.tripLines(minLat: q.minLat - dLat, maxLat: q.maxLat + dLat, minLon: q.minLon - dLon, maxLon: q.maxLon + dLon, from: q.from, to: q.to)   // the chosen period, like Streets
-            let modes = cached.isEmpty ? [:] : try diary.modes(from: cached.map(\.start).min()!, to: q.to)
-            for l in cached where q.keep(l.topSpeed) {   // the top-speed choice holds in Fog too
-                for (i, st) in Fog.strokes(line: l, modes: modes[l.start] ?? []).enumerated() {
-                    // Thinned to half a screen point at this zoom: invisible under the soft fog edge, far lighter to draw.
-                    let keep = Simplify.douglasPeucker(st.coords, tolerance: q.metresPerPoint / 2)
-                    out.fog.append(("c\(l.start.timeIntervalSince1970)-\(i)-\(q.area.step)", FogStroke(coords: keep.map { st.coords[$0] }, halfWidth: st.halfWidth)))
-                }
-            }
-            for st in Fog.joins(cached.filter { q.keep($0.topSpeed) }) { out.fog.append(("j\(st.coords[0].lat),\(st.coords[0].lon)", st)) }
-            for st in Fog.circles(places: q.places) { out.fog.append(("p\(st.coords[0].lat),\(st.coords[0].lon)", st)) }
-        }
+        if q.mode == .heat { try addHeat(diary, q, to: &out) } else if q.mode == .fog { try addFog(diary, q, to: &out) }
         // Ages run from the first to the last trip of the period (owner, 27 Dec), not of those in view: a key holds the age, so ends that
         // differ per view would re-key every line on each pan and make the map redraw all of them.
         let ends = try diary.tripLinesSpan(from: q.from, to: q.to), span = ends.map { $0.upperBound.timeIntervalSince($0.lowerBound) } ?? 0
@@ -463,20 +398,69 @@ struct MapOptions: Equatable {
                                      locations: along.enumerated().map { total > 0 ? $1 / total : Double($0) / Double(max(1, keep.count - 1)) },
                                      dateFraction: fraction, importance: Simplify.visvalingam(shown)))
         }
-        if q.mode == .fog {
-            for l in out.lines where l.coords.count > 1 {
-                var a = 0
-                func width(_ m: TravelMode?) -> Double {
-                    switch m { case .walk?, .run?, .bike?: Fog.onFoot; default: Fog.road }
-                }
-                for b in 1..<l.coords.count where b == l.coords.count - 1 || width(l.modes[b]) != width(l.modes[a]) {
-                    let w = width(l.modes[a]), run = Array(l.coords[a...b])
-                    out.fog += w > 0 ? [("l\(l.key)-\(a)", FogStroke(coords: run, halfWidth: w))] : []
-                    a = b
+        if q.mode == .fog { clearFogAlongLines(&out) }
+        return out
+    }
+
+    private nonisolated static func addHeat(_ diary: Diary, _ q: Query, to out: inout MapData) throws {
+        // Heat: every cached trip in the region in the chosen period (owner, 23 Nov 2026); the busiest cell (4 screen points) sets the scale
+        // for everything loaded, so the colours hold still while you pan.
+        let cached = try diary.tripLines(minLat: q.minLat, maxLat: q.maxLat, minLon: q.minLon, maxLon: q.maxLon, from: q.from, to: q.to)
+        let cell = 4 * 2.0.squareRoot() * q.metresPerPoint, k = cos((q.minLat + q.maxLat) / 2 * .pi / 180)
+        var passes: [Int64: Double] = [:]
+        for l in cached {
+            guard q.keep(l.topSpeed) else { continue }   // the top-speed choice holds in Heat too
+            var seen = Set<Int64>()
+            for (a, b) in zip(l.coords, l.coords.dropFirst()) {
+                let n = max(1, Int(Geo.distance(a.lat, a.lon, b.lat, b.lon) / cell * 2))
+                for i in 0...n {
+                    let f = Double(i) / Double(n), lat = a.lat + (b.lat - a.lat) * f, lon = a.lon + (b.lon - a.lon) * f
+                    seen.insert(Int64((lat * 111_320 / cell).rounded(.down)) << 32 | Int64((lon * 111_320 * k / cell).rounded(.down)) & 0xFFFF_FFFF)
                 }
             }
+            for c in seen { passes[c, default: 0] += 1 }
+            let c = l.coords.map { (lat: $0.lat, lon: $0.lon) }
+            out.heatLines.append(("h\(l.start.timeIntervalSince1970)-\(q.area.step)", Simplify.douglasPeucker(c, tolerance: q.metresPerPoint / 2).map { c[$0] }))
         }
-        return out
+        let stays = HeatRamp.stays(try diary.visits(from: q.from, to: q.to), from: q.from, to: q.to)
+        out.heatMax = max(passes.values.max() ?? 0, stays.values.max() ?? 0)   // the hottest place counts wherever it is, so colours mean the same everywhere
+        out.heatPlaces = q.places.compactMap { p in
+            guard let pin = p.pin, let count = stays[p.id] else { return nil }
+            return (lat: pin.lat, lon: pin.lon, count: count)
+        }
+    }
+
+    private nonisolated static func addFog(_ diary: Diary, _ q: Query, to out: inout MapData) throws {
+        // Fog: every cached trip line in the region in the chosen period, plus this period's live lines so a trip clears at once.
+        // At least 3 km across, so a closed pocket reaching past the screen edge is still seen whole when zoomed in.
+        let dLat: Double = max(0, 1500 / 111_320.0 - (q.maxLat - q.minLat) / 2)
+        let dLon: Double = max(0, 1500 / (111_320 * cos((q.minLat + q.maxLat) / 2 * .pi / 180)) - (q.maxLon - q.minLon) / 2)
+        let cached = try diary.tripLines(minLat: q.minLat - dLat, maxLat: q.maxLat + dLat, minLon: q.minLon - dLon, maxLon: q.maxLon + dLon, from: q.from, to: q.to)   // the chosen period, like Streets
+        let modes = cached.isEmpty ? [:] : try diary.modes(from: cached.map(\.start).min()!, to: q.to)
+        for l in cached where q.keep(l.topSpeed) {   // the top-speed choice holds in Fog too
+            for (i, st) in Fog.strokes(line: l, modes: modes[l.start] ?? []).enumerated() {
+                // Thinned to half a screen point at this zoom: invisible under the soft fog edge, far lighter to draw.
+                let keep = Simplify.douglasPeucker(st.coords, tolerance: q.metresPerPoint / 2)
+                out.fog.append(("c\(l.start.timeIntervalSince1970)-\(i)-\(q.area.step)", FogStroke(coords: keep.map { st.coords[$0] }, halfWidth: st.halfWidth)))
+            }
+        }
+        for st in Fog.joins(cached.filter { q.keep($0.topSpeed) }) { out.fog.append(("j\(st.coords[0].lat),\(st.coords[0].lon)", st)) }
+        for st in Fog.circles(places: q.places) { out.fog.append(("p\(st.coords[0].lat),\(st.coords[0].lon)", st)) }
+    }
+
+    /// This period's live lines clear the fog too, each piece as wide as its way of travelling.
+    private nonisolated static func clearFogAlongLines(_ out: inout MapData) {
+        for l in out.lines where l.coords.count > 1 {
+            var a = 0
+            func width(_ m: TravelMode?) -> Double {
+                switch m { case .walk?, .run?, .bike?: Fog.onFoot; default: Fog.road }
+            }
+            for b in 1..<l.coords.count where b == l.coords.count - 1 || width(l.modes[b]) != width(l.modes[a]) {
+                let w = width(l.modes[a]), run = Array(l.coords[a...b])
+                out.fog += w > 0 ? [("l\(l.key)-\(a)", FogStroke(coords: run, halfWidth: w))] : []
+                a = b
+            }
+        }
     }
 
     /// The screen and a tenth more on every side, at least 3 km across each way.

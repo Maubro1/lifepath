@@ -226,12 +226,7 @@ public final class Diary: Sendable {
     public func saveTripLines(_ lines: [TripLine], replacingFrom: Date) throws {
         try pool.write { db in
             try db.execute(sql: "DELETE FROM tripLine WHERE end >= ?", arguments: [replacingFrom.timeIntervalSince1970])
-            for l in lines {
-                try db.execute(
-                    sql: "INSERT OR REPLACE INTO tripLine(start, end, minLat, maxLat, minLon, maxLon, distance, coords, topSpeed) VALUES (?,?,?,?,?,?,?,?,?)",
-                    arguments: [l.start.timeIntervalSince1970, l.end.timeIntervalSince1970, l.minLat, l.maxLat, l.minLon, l.maxLon,
-                                l.distance, Self.encode(l.coords), l.topSpeed])
-            }
+            for l in lines { try Self.insert(db, l) }
         }
     }
 
@@ -241,12 +236,7 @@ public final class Diary: Sendable {
         guard let end = lines.last?.end else { return }
         try pool.write { db in
             try db.execute(sql: "DELETE FROM tripLine WHERE end > ? AND start <= ?", arguments: [from.timeIntervalSince1970, end.timeIntervalSince1970])
-            for l in lines {
-                try db.execute(
-                    sql: "INSERT OR REPLACE INTO tripLine(start, end, minLat, maxLat, minLon, maxLon, distance, coords, topSpeed) VALUES (?,?,?,?,?,?,?,?,?)",
-                    arguments: [l.start.timeIntervalSince1970, l.end.timeIntervalSince1970, l.minLat, l.maxLat, l.minLon, l.maxLon,
-                                l.distance, Self.encode(l.coords), l.topSpeed])
-            }
+            for l in lines { try Self.insert(db, l) }
         }
     }
 
@@ -299,7 +289,7 @@ public final class Diary: Sendable {
             // Trips touching the range go whole, with their matching: no line may still show a deleted moment.
             let trips = try Double.fetchAll(db, sql: "SELECT start FROM tripLine WHERE start < ? AND end >= ?", arguments: [b, a])
             for t in trips {
-                for table in ["tripLine"] { try db.execute(sql: "DELETE FROM \(table) WHERE start = ?", arguments: [t]) }
+                try db.execute(sql: "DELETE FROM tripLine WHERE start = ?", arguments: [t])
                 for table in ["matchedStretch", "modeStretch", "segmentHit"] { try db.execute(sql: "DELETE FROM \(table) WHERE tripStart = ?", arguments: [t]) }
             }
             for table in ["matchedStretch", "modeStretch", "segmentHit"] {
@@ -357,11 +347,7 @@ public final class Diary: Sendable {
             TripLines.joined(try Row.fetchAll(db, sql: """
                 SELECT * FROM tripLine WHERE maxLat >= ? AND minLat <= ? AND maxLon >= ? AND minLon <= ?
                 AND end >= ? AND start <= ? ORDER BY start
-                """, arguments: [minLat, maxLat, minLon, maxLon, from.timeIntervalSince1970, to.timeIntervalSince1970]).map { r in
-                TripLine(start: Date(timeIntervalSince1970: r["start"]), end: Date(timeIntervalSince1970: r["end"]),
-                         minLat: r["minLat"], maxLat: r["maxLat"], minLon: r["minLon"], maxLon: r["maxLon"],
-                         distance: r["distance"], coords: Self.decode(r["coords"]), topSpeed: r["topSpeed"] ?? -1)
-            })
+                """, arguments: [minLat, maxLat, minLon, maxLon, from.timeIntervalSince1970, to.timeIntervalSince1970]).map(Self.tripLine))
         }
     }
 
@@ -419,11 +405,7 @@ public final class Diary: Sendable {
     public func tripLines(from: Date, to: Date) throws -> [TripLine] {
         try pool.read { db in
             TripLines.joined(try Row.fetchAll(db, sql: "SELECT * FROM tripLine WHERE start >= ? AND start < ? AND end >= ? ORDER BY start",
-                             arguments: [from.timeIntervalSince1970 - 86400, to.timeIntervalSince1970, from.timeIntervalSince1970]).map { r in
-                TripLine(start: Date(timeIntervalSince1970: r["start"]), end: Date(timeIntervalSince1970: r["end"]),
-                         minLat: r["minLat"], maxLat: r["maxLat"], minLon: r["minLon"], maxLon: r["maxLon"],
-                         distance: r["distance"], coords: Self.decode(r["coords"]), topSpeed: r["topSpeed"] ?? -1)
-            })
+                             arguments: [from.timeIntervalSince1970 - 86400, to.timeIntervalSince1970, from.timeIntervalSince1970]).map(Self.tripLine))
         }
     }
 
@@ -450,19 +432,26 @@ public final class Diary: Sendable {
         }
     }
 
+    private static func insert(_ db: Database, _ l: TripLine) throws {
+        try db.execute(
+            sql: "INSERT OR REPLACE INTO tripLine(start, end, minLat, maxLat, minLon, maxLon, distance, coords, topSpeed) VALUES (?,?,?,?,?,?,?,?,?)",
+            arguments: [l.start.timeIntervalSince1970, l.end.timeIntervalSince1970, l.minLat, l.maxLat, l.minLon, l.maxLon,
+                        l.distance, encode(l.coords), l.topSpeed])
+    }
+
+    private static func tripLine(_ r: Row) -> TripLine {
+        TripLine(start: Date(timeIntervalSince1970: r["start"]), end: Date(timeIntervalSince1970: r["end"]),
+                 minLat: r["minLat"], maxLat: r["maxLat"], minLon: r["minLon"], maxLon: r["maxLon"],
+                 distance: r["distance"], coords: decode(r["coords"]), topSpeed: r["topSpeed"] ?? -1)
+    }
+
     /// Little-endian Float64 triples (lat, lon, speed).
     private static func encode(_ coords: [(lat: Double, lon: Double, speed: Double)]) -> Data {
-        var d = Data(capacity: coords.count * 24)
-        for c in coords {
-            for v in [c.lat, c.lon, c.speed] { withUnsafeBytes(of: v.bitPattern.littleEndian) { d.append(contentsOf: $0) } }
-        }
-        return d
+        pack(coords.flatMap { [$0.lat.bitPattern, $0.lon.bitPattern, $0.speed.bitPattern] })
     }
 
     private static func decode(_ d: Data) -> [(lat: Double, lon: Double, speed: Double)] {
-        let vals = (0..<d.count / 8).map { i in
-            Double(bitPattern: UInt64(littleEndian: d.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: i * 8, as: UInt64.self) }))
-        }
+        let vals = unpack(d).map { Double(bitPattern: $0) }
         return (0..<vals.count / 3).map { (vals[$0 * 3], vals[$0 * 3 + 1], vals[$0 * 3 + 2]) }
     }
 
@@ -566,8 +555,7 @@ public final class Diary: Sendable {
         }
     }
 
-    /// Ways by id, in id order; ids are bound 500 at a time, under SQLite's argument limit.
-    /// Ways by id. A negative id is a public-transport route (-relation id), returned as its track, so a ride snapped to its
+    /// Ways by id, in id order; ids are bound 500 at a time, under SQLite's argument limit. A negative id is a public-transport route (-relation id), returned as its track, so a ride snapped to its
     /// line is drawn wherever matched stretches are.
     public func ways(ids: [Int64]) throws -> [Way] {
         let routes = try self.routes(ids: ids.filter { $0 < 0 }.map { -$0 }).map { r in
@@ -624,15 +612,6 @@ public final class Diary: Sendable {
     /// A full re-match starts from none: hits of re-cut trips would otherwise stay under their old start.
     public func clearSegmentHits() throws {
         try pool.write { db in try db.execute(sql: "DELETE FROM segmentHit") }
-    }
-
-    /// Distinct hits over all trips.
-    public func segmentHits() throws -> [SegmentHit] {
-        try pool.read { db in
-            try Row.fetchAll(db, sql: "SELECT DISTINCT wayId, seg, bike FROM segmentHit ORDER BY wayId, seg, bike").map {
-                SegmentHit(wayId: $0["wayId"], seg: $0["seg"], bike: $0["bike"])
-            }
-        }
     }
 
     /// Hits with the start of the trip that made them, oldest first.
@@ -726,28 +705,8 @@ public final class Diary: Sendable {
         }
     }
 
-    /// One transaction: replaces every covered way and the tally "onFoot withBike total".
-    public func saveCoverage(_ r: CoverageResult) throws {
-        try pool.write { db in
-            try db.execute(sql: "DELETE FROM coveredWay")
-            for (id, bike) in r.ways {
-                try db.execute(sql: "INSERT INTO coveredWay(wayId, bike) VALUES (?,?)", arguments: [id, bike])
-            }
-            try db.execute(sql: "INSERT OR REPLACE INTO meta(key, value) VALUES (?,?)",
-                           arguments: ["streetsWalked", "\(r.onFoot) \(r.withBike) \(r.total)"])
-        }
-    }
-
-    /// Covered ways whose box overlaps the box; without bike, ways covered only by cycling are left out.
-    public func coveredWays(minLat: Double, maxLat: Double, minLon: Double, maxLon: Double, bike: Bool) throws -> [Way] {
-        try pool.read { db in
-            try Row.fetchAll(db, sql: """
-                SELECT way.* FROM way JOIN coveredWay ON coveredWay.wayId = way.id
-                WHERE way.maxLat >= ? AND way.minLat <= ? AND way.maxLon >= ? AND way.minLon <= ? AND (? OR coveredWay.bike = 0)
-                ORDER BY way.id
-                """, arguments: [minLat, maxLat, minLon, maxLon, bike]).map(Self.way)
-        }
-    }
+    /// The tally "onFoot withBike total".
+    public func saveCoverage(_ r: CoverageResult) throws { try setMeta("streetsWalked", "\(r.onFoot) \(r.withBike) \(r.total)") }
 
     public func streetsWalked(bike: Bool) throws -> (covered: Int, total: Int)? {
         guard let m = try meta("streetsWalked") else { return nil }
@@ -790,7 +749,6 @@ public final class Diary: Sendable {
         }
     }
 
-    /// Little-endian 64-bit words (Float64 bit patterns or Int64 node ids).
     /// Borders found for a tile; the tile is then marked so its borders are not asked for again.
     public func saveAreas(_ areas: [Area], tile: Tile) throws {
         try pool.write { db in
@@ -830,10 +788,9 @@ public final class Diary: Sendable {
         }
     }
 
-    /// Routes found for a tile; the tile is then marked so its routes are not asked for again.
-    /// `tile`: marks that tile's routes as stored; nil for the routes of one ride (asked for by its two ends).
+    /// The routes of a ride, asked for by its two ends.
     /// A stored route a ride uses keeps its track, as `saveTile` does for ways.
-    public func saveRoutes(_ routes: [Route], tile: Tile?) throws {
+    public func saveRoutes(_ routes: [Route]) throws {
         try pool.write { db in
             for r in routes {
                 if let old = try Row.fetchOne(db, sql: "SELECT * FROM route WHERE id = ?", arguments: [r.id]).flatMap(Self.route),
@@ -843,12 +800,7 @@ public final class Diary: Sendable {
                 row += [Self.pack(r.stops.flatMap { [UInt64(bitPattern: $0.id), $0.lat.bitPattern, $0.lon.bitPattern] }), Self.packRings([r.path])]
                 try db.execute(sql: "INSERT OR REPLACE INTO route(id, mode, minLat, maxLat, minLon, maxLon, stops, path) VALUES (?,?,?,?,?,?,?,?)", arguments: row)
             }
-            if let tile { try db.execute(sql: "INSERT OR REPLACE INTO routeTile(x, y) VALUES (?, ?)", arguments: [tile.x, tile.y]) }
         }
-    }
-
-    public func hasRoutes(_ tile: Tile) throws -> Bool {
-        try pool.read { db in try Row.fetchOne(db, sql: "SELECT 1 FROM routeTile WHERE x = ? AND y = ?", arguments: [tile.x, tile.y]) != nil }
     }
 
     public func routes(minLat: Double, maxLat: Double, minLon: Double, maxLon: Double) throws -> [Route] {
@@ -890,6 +842,7 @@ public final class Diary: Sendable {
         return out
     }
 
+    /// Little-endian 64-bit words (Float64 bit patterns or Int64 node ids).
     private static func pack(_ words: [UInt64]) -> Data {
         var d = Data(capacity: words.count * 8)
         for w in words { withUnsafeBytes(of: w.littleEndian) { d.append(contentsOf: $0) } }
@@ -1086,7 +1039,7 @@ public final class Diary: Sendable {
 
     /// Every table `merge` handles; `event` is never imported and `meta` is handled apart.
     public static let mergedTables = ["point", "activity", "way", "tile", "stop", "daySteps", "place", "placeCell", "visit",
-                                      "smoothedPoint", "tripLine", "matchedStretch", "modeStretch", "segmentHit", "coveredWay", "day"]
+                                      "smoothedPoint", "tripLine", "matchedStretch", "modeStretch", "segmentHit", "day"]
 
     /// Merges a backup that `backupSummary` already migrated, in one transaction: nothing here is deleted or overwritten
     /// (the current row wins on the same key), except the cache versions, which are cleared so the caches rebuild.
@@ -1121,7 +1074,7 @@ public final class Diary: Sendable {
                 if result.fresh {
                     // The backup's caches and cursors describe exactly its points; its rests were checked only if it says so.
                     try db.execute(sql: "DELETE FROM main.meta WHERE key = 'restsChecked'")
-                    for t in ["smoothedPoint", "tripLine", "matchedStretch", "modeStretch", "segmentHit", "coveredWay", "day"] { try copy(t) }
+                    for t in ["smoothedPoint", "tripLine", "matchedStretch", "modeStretch", "segmentHit", "day"] { try copy(t) }
                     try db.execute(sql: "INSERT OR REPLACE INTO main.meta(key, value) SELECT key, value FROM b.meta WHERE key NOT LIKE 'ride %'")   // routes don't travel along, so rides ask again
                 } else if result.addedPoints > 0 {
                     try db.execute(sql: "DELETE FROM main.meta WHERE key IN ('smoothingVersion', 'matcherVersion', 'daysVersion', 'restsChecked')")

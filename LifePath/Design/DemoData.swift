@@ -13,8 +13,6 @@ enum DemoData {
         return a.firstIndex(of: name).flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil }
     }
 
-    /// Look variant for comparing screenshots (`-variant 2`); 1 is the shipped look.
-    static let variant = argument("-variant").flatMap(Int.init) ?? 1
 
     static let origin = (lat: 52.0860, lon: 5.1640)   // Utrecht Science Park area
     static func at(_ north: Double, _ east: Double) -> (lat: Double, lon: Double) {
@@ -40,8 +38,7 @@ enum DemoData {
         try diary.saveTile(Tile(lat: origin.lat, lon: origin.lon), ways: ways + [rail],
                            stops: [Stop(id: 1, kind: .rail, lat: at(-400, 0).lat, lon: at(-400, 0).lon)], version: OSM.version)
         let walked = ways.filter { [102, 103, 104, 105, 203, 204, 205, 206].contains($0.id) }
-        try diary.saveCoverage(CoverageResult(ways: Dictionary(uniqueKeysWithValues: walked.map { ($0.id, false) }),
-                                              onFoot: walked.count, withBike: walked.count, total: ways.count))
+        try diary.saveCoverage(CoverageResult(onFoot: walked.count, withBike: walked.count, total: ways.count))
 
         // Borders: the town and two neighbourhoods.
         func square(_ id: Int64, _ level: Int, _ name: String, _ s: Double, _ w: Double, _ n: Double, _ e: Double) -> Area {

@@ -17,11 +17,10 @@ public struct AreaProgress: Sendable, Equatable {
 }
 
 public struct CoverageResult: Sendable, Equatable {
-    public var ways: [Int64: Bool]   // covered way → true when covered only with cycling
     public var onFoot: Int
     public var withBike: Int
     public var total: Int
-    public init(ways: [Int64: Bool], onFoot: Int, withBike: Int, total: Int) { self.ways = ways; self.onFoot = onFoot; self.withBike = withBike; self.total = total }
+    public init(onFoot: Int, withBike: Int, total: Int) { self.onFoot = onFoot; self.withBike = withBike; self.total = total }
 }
 
 /// Streets walked, by the CityStrides rule: ways cut into ~20 m segments, a street covered at ≥ 90% of its length (every segment when 10 or fewer).
@@ -72,23 +71,21 @@ public enum Coverage {
             if !h.bike { footSegs[h.wayId, default: []].insert(h.seg) }
         }
         // Per street: length, segments, hit length and hit segments, on foot and with bike.
-        var streets: [Int: (l: Double, s: Int, hf: Double, nf: Int, ha: Double, na: Int, ids: [Int64])] = [:]
+        var streets: [Int: (l: Double, s: Int, hf: Double, nf: Int, ha: Double, na: Int)] = [:]
         for (i, w) in ways.enumerated() {
             let l = zip(w.coords, w.coords.dropFirst()).map { (a: (lat: Double, lon: Double), b: (lat: Double, lon: Double)) -> Double in
                 Geo.distance(a.lat, a.lon, b.lat, b.lon) }.reduce(0, +)
             let s = segments(l), nf = footSegs[w.id]?.filter { $0 < s }.count ?? 0, na = anySegs[w.id]?.filter { $0 < s }.count ?? 0
-            var t = streets[root[i]] ?? (0, 0, 0, 0, 0, 0, [])
-            t.l += l; t.s += s; t.hf += Double(nf) * l / Double(s); t.nf += nf; t.ha += Double(na) * l / Double(s); t.na += na; t.ids.append(w.id)
+            var t = streets[root[i]] ?? (0, 0, 0, 0, 0, 0)
+            t.l += l; t.s += s; t.hf += Double(nf) * l / Double(s); t.nf += nf; t.ha += Double(na) * l / Double(s); t.na += na
             streets[root[i]] = t
         }
-        var r = CoverageResult(ways: [:], onFoot: 0, withBike: 0, total: streets.count)
+        var r = CoverageResult(onFoot: 0, withBike: 0, total: streets.count)
         for t in streets.values {
             func covered(_ h: Double, _ n: Int) -> Bool { t.s <= 10 ? n == t.s : h >= 0.9 * t.l - 1e-6 }
-            let onFoot = covered(t.hf, t.nf)
             guard covered(t.ha, t.na) else { continue }
             r.withBike += 1
-            if onFoot { r.onFoot += 1 }
-            for id in t.ids { r.ways[id] = !onFoot }
+            if covered(t.hf, t.nf) { r.onFoot += 1 }
         }
         return r
     }

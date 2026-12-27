@@ -424,21 +424,15 @@ final class DiaryTests: XCTestCase {
         let diary = try Diary(path: tempPath())
         let hits = Set((0..<3).map { SegmentHit(wayId: 1, seg: $0, bike: false) })
         try diary.saveMatches(tripStart: d(100), [], modes: [], hits: hits)
-        XCTAssertEqual(try diary.segmentHits().count, 3)
+        XCTAssertEqual(try diary.segmentHitsDated().count, 3)
         try diary.saveMatches(tripStart: d(100), [], modes: [], hits: [SegmentHit(wayId: 1, seg: 0, bike: false)])
-        XCTAssertEqual(try diary.segmentHits().count, 1)
+        XCTAssertEqual(try diary.segmentHitsDated().count, 1)
     }
 
-    func testCoveredWaysRespectBike() throws {
+    func testStreetsWalkedRespectBike() throws {
         let diary = try Diary(path: tempPath())
         XCTAssertNil(try diary.streetsWalked(bike: false))
-        try diary.saveTile(Tile(x: 0, y: 0), ways: [way(1), way(2)], stops: [], version: 1)
-        try diary.saveCoverage(CoverageResult(ways: [1: false, 2: true], onFoot: 1, withBike: 2, total: 5))
-        func ids(_ bike: Bool) throws -> [Int64] {
-            try diary.coveredWays(minLat: 0, maxLat: 90, minLon: 0, maxLon: 90, bike: bike).map(\.id)
-        }
-        XCTAssertEqual(try ids(false), [1])
-        XCTAssertEqual(try ids(true), [1, 2])
+        try diary.saveCoverage(CoverageResult(onFoot: 1, withBike: 2, total: 5))
         XCTAssertEqual(try diary.streetsWalked(bike: false)?.covered, 1)
         XCTAssertEqual(try diary.streetsWalked(bike: true)?.covered, 2)
         XCTAssertEqual(try diary.streetsWalked(bike: true)?.total, 5)
@@ -692,7 +686,7 @@ final class DiaryTests: XCTestCase {
         _ = try Diary(path: path)
         let tables = try DatabaseQueue(path: path).read { try String.fetchSet($0, sql: "SELECT name FROM sqlite_master WHERE type = 'table'") }
         // Borders and progress are caches: downloaded and recomputed again after a restore, never merged.
-        let rebuilt = ["area", "areaTile", "areaProgress", "streetCovered", "route", "routeTile"]
+        let rebuilt = ["area", "areaTile", "areaProgress", "streetCovered", "route", "routeTile", "coveredWay"]
         XCTAssertEqual(tables.subtracting(Diary.mergedTables + rebuilt + ["event", "meta", "grdb_migrations", "sqlite_sequence"]), [])
     }
 
@@ -742,10 +736,7 @@ final class DiaryTests: XCTestCase {
         let diary = try Diary(path: tempPath())
         let r = Route(id: 7, mode: .train, stops: [Route.Stop(id: 11, lat: 52, lon: 5), Route.Stop(id: 13, lat: 52, lon: 5.2)],
                       path: [(52, 5), (52, 5.1), (52, 5.2)])
-        let tile = Tile(lat: 52, lon: 5.05)
-        XCTAssertFalse(try diary.hasRoutes(tile))
-        try diary.saveRoutes([r], tile: tile)
-        XCTAssertTrue(try diary.hasRoutes(tile))
+        try diary.saveRoutes([r])
         XCTAssertEqual(try diary.routes(minLat: 51.9, maxLat: 52.1, minLon: 5.05, maxLon: 5.06), [r])
         XCTAssertEqual(try diary.routes(ids: [7, 8]), [r])
         let ways = try diary.ways(ids: [-7])

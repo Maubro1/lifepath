@@ -35,7 +35,7 @@ final class CoverageTests: XCTestCase {
         let h = Coverage.hits([matched(1, 0, 200, 0, 140)], modes: [mode(.walk, 0, 140)], graph: RoadGraph(ways: [w]))
         XCTAssertEqual(segs(h, 1), Set(0..<10))
         let r = Coverage.streets(ways: [w], hits: Array(h))
-        XCTAssertEqual(r.onFoot, 1); XCTAssertEqual(r.total, 1); XCTAssertEqual(r.ways, [1: false])
+        XCTAssertEqual(r.onFoot, 1); XCTAssertEqual(r.total, 1)
     }
 
     func testBusPartNeverCounts() {
@@ -78,14 +78,14 @@ final class CoverageTests: XCTestCase {
         XCTAssertEqual(Coverage.streets(ways: [a, joined], hits: []).total, 1)
         let h = Coverage.hits([matched(1, 0, 200, 0, 140)], modes: [mode(.walk, 0, 140)], graph: RoadGraph(ways: [a, b]))
         let r = Coverage.streets(ways: [a, b], hits: Array(h))
-        XCTAssertEqual(r.onFoot, 1); XCTAssertEqual(r.total, 2); XCTAssertEqual(r.ways, [1: false])
+        XCTAssertEqual(r.onFoot, 1); XCTAssertEqual(r.total, 2)
     }
 
     func testCyclingCountsOnlyWithBike() {
         let w = way(1, [(1, 0, 0), (2, 0, 200)])
         let h = Coverage.hits([matched(1, 0, 200, 0, 40)], modes: [mode(.bike, 0, 40)], graph: RoadGraph(ways: [w]))
         let r = Coverage.streets(ways: [w], hits: Array(h))
-        XCTAssertEqual(r.onFoot, 0); XCTAssertEqual(r.withBike, 1); XCTAssertEqual(r.ways[1], true)
+        XCTAssertEqual(r.onFoot, 0); XCTAssertEqual(r.withBike, 1)
     }
 
     func testZeroLengthWayDoesNotTrap() {

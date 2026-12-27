@@ -32,16 +32,6 @@ extension Font {
     }
 }
 
-/// A filled paper card: no outline, 12 pt continuous corners.
-struct Card<Content: View>: View {
-    @ViewBuilder var content: Content
-    var body: some View {
-        content
-            .padding(12)
-            .background(Color.card, in: .rect(cornerRadius: 22, style: .continuous))
-    }
-}
-
 /// A list row: its title with the value underneath, the same in every list of LifePath.
 struct InfoRow<Value: View>: View {
     let title: String

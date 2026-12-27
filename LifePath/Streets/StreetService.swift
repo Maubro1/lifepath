@@ -296,13 +296,12 @@ enum StreetService {
         // shortcut: every downloaded street is counted again after each run that matched or fetched, upgrade to per-tile if the run time shows it
         let hits = Dictionary(grouping: try diary.segmentHitsDated(), by: \.hit.wayId)
         let areas = try diary.areas(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180)
-        var coverage = CoverageResult(ways: [:], onFoot: 0, withBike: 0, total: 0)
+        var coverage = CoverageResult(onFoot: 0, withBike: 0, total: 0)
         // Progress per city and neighbourhood, for both counting rules so the cycling setting switches at once.
         var places: [Bool: [Int64: AreaProgress]] = [:], covered: [Bool: [String: Date]] = [:]
         try diary.countableWays { ways in
             let passed = ways.flatMap { hits[$0.id] ?? [] }
             let r = Coverage.streets(ways: ways, hits: passed.map(\.hit))
-            coverage.ways.merge(r.ways) { a, _ in a }
             coverage.onFoot += r.onFoot; coverage.withBike += r.withBike; coverage.total += r.total
             for bike in [false, true] {
                 try Task.checkCancellation()
@@ -444,7 +443,7 @@ enum StreetService {
                 if !found.isEmpty { net.pieces += 1 }
             } catch { try net.failed(error); return nil }
         } else { return nil }
-        if !found.isEmpty { try diary.saveRoutes(found, tile: nil) }
+        if !found.isEmpty { try diary.saveRoutes(found) }
         try diary.setMeta(asked(p, q), "1")
         return found.isEmpty ? nil : try diary.routes(ids: found.map(\.id))   // as stored: a route in use keeps its older track
     }

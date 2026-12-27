@@ -59,18 +59,6 @@ func mapRect(_ coords: [(lat: Double, lon: Double)], pad: Double) -> MKMapRect {
     return r.insetBy(dx: -pad, dy: -pad)
 }
 
-extension MKOverlayRenderer {
-    func path(_ coords: [(lat: Double, lon: Double)], closed: Bool = false) -> CGPath {
-        let p = CGMutablePath()
-        for (i, c) in coords.enumerated() {
-            let q = point(for: MKMapPoint(CLLocationCoordinate2D(latitude: c.lat, longitude: c.lon)))
-            if i == 0 { p.move(to: q) } else { p.addLine(to: q) }
-        }
-        if closed { p.closeSubpath() }
-        return p
-    }
-}
-
 /// Items by grid cell (1/4096 of the world's width, about 10 km at 52°), so a tile visits only the items near it.
 struct GridIndex: Sendable {
     static let cell = MKMapRect.world.width / 4096
@@ -512,8 +500,8 @@ struct HeatContent: LayerContent {
         let r = Int((3 * sigma).rounded(.up)), w = (-r...r).map { exp(-Double($0 * $0) / (2 * sigma * sigma)) }, s = w.reduce(0, +)
         return w.map { Float($0 / s) }
     }
-    /// Passes for full heat; variant 2 (screenshots only) heats up sooner, for comparison.
-    static let full: Double = DemoData.variant == 2 ? 15 : 40
+    /// Passes for full heat.
+    static let full: Double = 40
     /// Restores one trip to a count of 1 on its centre line after the blur spreads it out, so counts stay true passes.
     static func gain(width: CGFloat, row: [Float]) -> Double {
         let n = 81, r = row.count / 2, k = row.map(Double.init)
