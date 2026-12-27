@@ -13,6 +13,7 @@ import UIKit
     private(set) var saving = false, moving = false, fetchingApp = false
     var problem: String?
 
+    private static let lost = "Your folder can't be reached, so new backups are kept on this iPhone. Choose the folder again."
     @ObservationIgnored private let settings = UserDefaults.standard
     // The same keys and standards as the switches in `BackupsScreen` and `SettingsView`.
     private var automatic: Bool { settings.object(forKey: "autoBackup") as? Bool ?? true }
@@ -33,6 +34,7 @@ import UIKit
         }.value
         self.folder = folder
         items = found.items; trash = found.trash; appVersion = app
+        if folder.lost { problem = Self.lost }
     }
 
     /// Makes a backup and puts it in the folder. If the owner's folder can't take it, LifePath's own one does: a backup is never lost for that.
@@ -62,7 +64,7 @@ import UIKit
         }.value
         settings.set(name.date.timeIntervalSince1970, forKey: "backupSaved")
         settings.set(name.date.timeIntervalSince1970, forKey: "lastBackup"); settings.set(Int(bytes), forKey: "lastBackupSize")
-        problem = fellBack ? "Your folder can't be reached, so the backup is kept on this iPhone. Choose the folder again." : nil
+        problem = fellBack ? Self.lost : nil
         Recorder.shared.log("backup", "saved bytes=\(bytes) auto=\(automatic) fell=\(fellBack)")
         await refresh()
         updateApp()
