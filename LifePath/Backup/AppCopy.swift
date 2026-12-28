@@ -49,9 +49,13 @@ enum AppCopy {
             else { throw URLError(.cannotDecodeContentData) }
             try folder.add(file, as: name)
         }
+        try remove(from: folder, except: [installer(v), source(v)])
+    }
+
+    static func remove(from folder: BackupFolder, except kept: [String] = []) throws {
         try folder.open { url in
-            for old in BackupFolder.files(url) where isOurs(old.lastPathComponent) && ![installer(v), source(v)].contains(old.lastPathComponent) {
-                try FileManager.default.removeItem(at: old)
+            for file in BackupFolder.files(url) where isOurs(file.lastPathComponent) && !kept.contains(file.lastPathComponent) {
+                try FileManager.default.removeItem(at: file)
             }
         }
     }

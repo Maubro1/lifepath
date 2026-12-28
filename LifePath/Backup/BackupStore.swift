@@ -96,13 +96,13 @@ import UIKit
         }
     }
 
-    /// The installer and source code of this version, when they are wanted and not there yet. Without Wi-Fi the next opening tries again.
+    /// The installer and source code of this version, when they are wanted and not there yet, or gone when they are not wanted. Without Wi-Fi the next opening tries again.
     func updateApp() {
-        guard keepsApp, !fetchingApp, appVersion != AppCopy.version, !DemoData.active else { return }
-        fetchingApp = true
-        let folder = folder
+        guard !fetchingApp, keepsApp ? appVersion != AppCopy.version : appVersion != nil, !DemoData.active else { return }
+        let folder = folder, wanted = keepsApp
+        fetchingApp = wanted
         Task {
-            do { try await AppCopy.update(in: folder) } catch { Recorder.shared.log("backup", "app copy failed") }
+            do { if wanted { try await AppCopy.update(in: folder) } else { try AppCopy.remove(from: folder) } } catch { Recorder.shared.log("backup", "app copy failed") }
             fetchingApp = false
             await refresh()
         }
