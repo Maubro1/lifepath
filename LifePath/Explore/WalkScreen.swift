@@ -46,7 +46,7 @@ struct WalkScreen: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(off > 60 ? "Off the line" : s.next.map { "Next: \($0)" } ?? (open.goingHome ? "On your way home" : "Back where you began"))
                     .font(.display(22, relativeTo: .title2)).foregroundStyle(Color.ink)
-                Text(off > 60 ? "That's fine, pick it up anywhere." : "in \(ExploreDetail.metres(s.distance))").font(.subheadline).foregroundStyle(Color.muted)
+                Text(off > 60 ? "That's fine, pick it up anywhere." : s.distance < 20 ? "Right here" : "in \(ExploreDetail.metres(s.distance))").font(.subheadline).foregroundStyle(Color.muted)
             }
             ProgressView(value: min(open.done / max(w.length, 1), 1)).tint(Color.satsuma)
             HStack {
