@@ -38,4 +38,10 @@ open -screen settings -appearance light -restore 1; sleep 30; shot restore
 xcrun simctl ui "$UDID" content_size accessibility-large
 open -screen settings -appearance light -scroll data; sleep 15; shot data-huge
 open -screen settings -appearance light -backups list; sleep 15; shot backups-huge
+xcrun simctl ui "$UDID" content_size extra-large
+open -screen settings -backups list -selftest 1; 
+D=$(xcrun simctl get_app_container "$UDID" app.lifepath.LifePath data)
+for i in $(seq 30); do sleep 10; grep -q done "$D/Documents/selftest.txt" 2>/dev/null && break; done
+cp "$D/Documents/selftest.txt" screens/ || echo "no result" > screens/selftest.txt
+shot after-selftest
 ls -la ~/Library/Logs/DiagnosticReports | grep -i lifepath > screens/crashes.txt 2>&1 || true

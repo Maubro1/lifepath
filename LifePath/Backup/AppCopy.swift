@@ -8,7 +8,7 @@ enum AppCopy {
         let tag_name: String, assets: [Asset]
     }
 
-    static var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "" }
+    static var version: String { DemoData.argument("-selftest") != nil ? "0.9.65" : Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "" }
     private static func installer(_ v: String) -> String { "LifePath \(v).ipa" }
     private static func source(_ v: String) -> String { "LifePath \(v) source code.zip" }
 

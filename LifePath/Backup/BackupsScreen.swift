@@ -128,6 +128,7 @@ struct BackupsScreen: View {
             if case .success(let url) = result { Task { await store.choose(url) } }
         }
         .task {
+            if DemoData.argument("-selftest") != nil { await SelfTest.run() }
             await store.refresh()
             if DemoData.argument("-backups") == "trash" { showingTrash = true }
         }
