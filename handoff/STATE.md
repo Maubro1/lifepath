@@ -2,8 +2,9 @@
 
 Last updated: 2026-12-27 (update this line and the sections below whenever the handoff is refreshed).
 
-## Open after v0.9.65
+## Open after v0.9.66
 
+- To check on the phone: how long a backup takes, a folder in iCloud Drive, the weekly backup by itself, a restore (its map comes in one file, over Wi-Fi). Google Drive: the owner registers a client ID, then try signing in, uploading and signing out.
 - To check on the phone: panning, a fast fling, a pinch out to Europe, switching period or mode; heat glows of places. Fog pockets still appear only once the map stops. How fast the fog of 0.9.65 is on the phone: ask the owner.
 - To check on the phone: the notification after closing the app, the map download (closed halfway, Wi-Fi to mobile data, delete), battery with points 7 m apart between many streets.
 - **Next: downloadable map of the Netherlands** (owner, 25 Dec: whole country, detailed, max 1 GB). Measured: 2.9 million ways, 122 MB in small blocks without node ids; keep node ids. Then other countries the same way; public servers only as fallback.
@@ -22,6 +23,7 @@ Last updated: 2026-12-27 (update this line and the sections below whenever the h
 | v0.1.0-preview.1 / .2 | Stage 1: the recorder. IMM Kalman filter with Doppler, motion engine (moving/settling/still, wander backoff, fidget-proof wakes, tunnels, indoor fallback), deep-sleep automatic mix (thermal fair only counts off the charger), diary, status box, health report, onboarding, SideStore reminder. |
 | v0.2.0-preview.1 | Stage 2a: map tab (lines by date or speed, time filters, satellite, heat map, rest dots, locate-me), offline RTS trip smoothing (open or charging only). |
 | v0.2.1-preview.1 | Life-long map: per-trip level-of-detail line cache; every trip shown at every zoom; chunked reads instead of any cap; heat and rest dots from all points. |
+| v0.9.66-preview.1-intel | **Backups a thirteenth of the size** (`Slim`, `Columns`: the street map stays out but for the streets under your lines, long tables as packed columns, LZMA), opened again and counted before they count as made. **By themselves every week** (`BackupStore`), in a folder (on the phone, or one the owner picks) with a list, a trashcan and the installer plus source code (`AppCopy`, Wi-Fi). A restored trip keeps its line until all its streets are back (`Diary.Unmatched`). **Streets in the area of a map file that is on its way are never asked from the public servers** (`MapStore.coming`). Google Drive (`DriveStore`) is ready but hidden until `GoogleClientID` in `project.yml` is filled in; never tried against Google. Dynamic Island in the location drawing. |
 | v0.9.65-preview.1-intel | **Fog and the shade around a lit place in views of our own** (`MapCover`: `FogCover`, `AreaSpotlight`), right on `MKBasicMapView`: as see-through map overlays wide as the world they came slowly on the phone (owner, 27 Dec). Fog is one picture of the screen and half a screen around it (`FogContent.picture`), plain fog beyond, remade while moving. **You: a district opens to its neighbourhoods** (`Areas.neighbourhoods`: the smallest parts); a town that is the only district makes way for its own. Opened steps no taller than they are, windows start close under their title, shorter welcome texts. |
 | v0.9.64-preview.1-intel | A tapped place shows 30% more around it, shorter texts, the district note under the places, no cut-off button at larger text (owner, 27 Dec; the owner's text is one size up, `extra-large`). |
 | v0.9.63-preview.1-intel (0.9.62 did not build) | Calmer everywhere (owner, 27 Dec: "a lot more to cover"): You page with the status at the top, all places in one card and a labelled year; Recording as one card; welcome pages with a picture; date, delete and map rows in the same style. |
