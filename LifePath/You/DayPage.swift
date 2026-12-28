@@ -9,6 +9,10 @@ struct DayPage: View {
     @State private var story: [StoryItem] = []
     @State private var facts: (distance: Double, moving: TimeInterval, steps: Int?, new: Int)?
     @State private var picture: UIImage?
+    @State private var frame: DaySnapshot.Frame?
+    @State private var moments: DayMoments?
+    @State private var at = 12.0
+    @State private var listed = false
     @State private var renaming: Place?
     @State private var confirmingDelete = false
     @State private var deleteFailed = false
@@ -19,20 +23,17 @@ struct DayPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                if facts == nil || !lines.isEmpty { Button {
-                    AppNav.shared.showDay = day
-                    AppNav.shared.tab = 0
-                } label: {
-                    ZStack {
-                        Rectangle().fill(Color.inset)
-                        if let picture { Image(uiImage: picture).resizable().scaledToFill() }
+                VStack(spacing: 0) {
+                    if facts == nil || picture != nil { map }
+                    if let moments {
+                        DayStrip(moments: moments, at: $at) { stay in
+                            Task { renaming = await PlaceService.pin(lat: stay.lat, lon: stay.lon, placeId: stay.placeId) }
+                        }
+                        .padding(16)
                     }
-                    .frame(height: 220)
-                    .clipShape(.rect(cornerRadius: 22, style: .continuous))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Map of this day")
-                .accessibilityHint("Shows this day on the map") }
+                .background(Color.card, in: .rect(cornerRadius: 22, style: .continuous))
+                .clipShape(.rect(cornerRadius: 22, style: .continuous))
                 if let f = facts {
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 16) {
                         fact(Format.distance(f.distance), "moved")
@@ -43,15 +44,17 @@ struct DayPage: View {
                     .padding(16)
                     .background(Color.card, in: .rect(cornerRadius: 22, style: .continuous))
                 }
-                Text("The day").font(.display(22, relativeTo: .title2)).foregroundStyle(Color.ink).padding(.top, 8)
                 if story.isEmpty {
-                    Text("Nothing recorded").font(.subheadline).foregroundStyle(Color.muted)
+                    if facts != nil { Text("Nothing recorded").font(.subheadline).foregroundStyle(Color.muted) }
                 } else {
+                    DisclosureGroup(isExpanded: $listed) {
                     // The places of the day on a line; the line between two places is the trip, dashed where nothing was recorded.
                     VStack(spacing: 0) {
                         ForEach(Array(story.enumerated()), id: \.offset) { i, item in row(item, first: i == 0, last: i == story.count - 1) }
                     }
-                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    } label: { Text("Stops and trips").foregroundStyle(Color.ink).frame(minHeight: 40) }
+                    .tint(Color.satsuma)
+                    .padding(.horizontal, 16).padding(.vertical, 4)
                     .background(Color.card, in: .rect(cornerRadius: 22, style: .continuous))
                 }
             }
@@ -75,6 +78,33 @@ struct DayPage: View {
         .task(id: scheme) { await load() }
         .sheet(item: $renaming, onDismiss: { Task { await load() } }) { PlaceSheet(place: $0) }
     }
+
+    /// The day on the map, with a dot where you were at the time below it.
+    private var map: some View {
+        Button {
+            AppNav.shared.showDay = day
+            AppNav.shared.tab = 0
+        } label: {
+            GeometryReader { g in
+                ZStack(alignment: .topLeading) {
+                    Rectangle().fill(Color.inset)
+                    if let picture { Image(uiImage: picture).resizable().frame(width: g.size.width, height: g.size.height) }
+                    if let frame, let p = moments?.position(at: at) {
+                        Circle().fill(Color.satsuma).stroke(Color.page, lineWidth: 3).frame(width: 18, height: 18)
+                            .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                            .position(frame.point(p.lat, p.lon, in: g.size))
+                    }
+                }
+            }
+            .aspectRatio(Self.shape.width / Self.shape.height, contentMode: .fit)
+            .clipped()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Map of this day")
+        .accessibilityHint("Shows this day on the map")
+    }
+
+    private static let shape = CGSize(width: 360, height: 220)
 
     private func fact(_ value: String, _ caption: String, accent: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -146,9 +176,23 @@ struct DayPage: View {
     private func load() async {
         guard let diary = Recorder.shared.readDiary else { return }
         let day = day, bike = countCycling, places = PlaceService.shared.places
-        let end = Calendar.current.date(byAdding: .day, value: 1, to: day)!
+        let end = Calendar.current.date(byAdding: .day, value: 1, to: day)!, key = Days.key(day, .current), now = Date()
+        let names = Dictionary(places.filter { $0.isVisible(at: now) }.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        // In the clock of where you were that day, also after a trip across time zones.
+        moments = await Task.detached(priority: .userInitiated) { () -> DayMoments? in
+            guard let local = try? diary.zones().days(from: day.addingTimeInterval(-86_400), to: end.addingTimeInterval(86_400)).first(where: { $0.key == key }),
+                  let spans = try? diary.spans(from: local.start, to: local.end), let stays = try? diary.stays(from: local.start, to: local.end),
+                  let points = try? diary.points(from: local.start, to: local.end) else { return nil }
+            return DayMoments(day: local, stays: stays.compactMap { s in
+                local.hours(s.span.start, s.span.end).map {
+                    DayMoments.Stay(hours: $0, start: s.span.start, end: s.span.end, lat: s.span.lat, lon: s.span.lon,
+                                    placeId: s.placeId, name: s.placeId.flatMap { names[$0] ?? nil })
+                }
+            }, recorded: spans.filter { $0.kind != .stay }.compactMap { local.hours($0.start, $0.end) },
+               track: points.filter { $0.hAcc <= 200 }.map { (local.clock($0.t), $0.lat, $0.lon) })
+        }.value
         let read = await Task.detached(priority: .userInitiated) { () -> ([TripLine], [StoryItem], (Double, TimeInterval, Int?, Int))? in
-            guard let lines = try? diary.tripLines(from: day, to: end), let visits = try? diary.visits(from: day, to: end),
+            guard let lines = try? diary.tripLines(from: day, to: end), let visits = try? diary.stayVisits(from: day, to: end),
                   let points = try? diary.points(from: day, to: end) else { return nil }
             let story = DayStory.build(day: day, visits: visits, places: places, lines: lines, recorded: points.map(\.t)) { lat, lon in
                 // The nearest named street within about 60 m, from the downloaded street maps only.
@@ -158,7 +202,6 @@ struct DayPage: View {
                         a.coords.map { Geo.distance(lat, lon, $0.lat, $0.lon) }.min()! < b.coords.map { Geo.distance(lat, lon, $0.lat, $0.lon) }.min()!
                     }?.name
             }
-            let key = Days.key(day, .current)
             let summary = (try? diary.days())?.first { $0.summary.day == key }
             let new = (try? diary.newStreets(from: day, to: end, bike: bike)) ?? 0
             return (lines, story, (summary?.summary.distance ?? 0, summary?.summary.movingTime ?? 0, summary?.steps, new))
@@ -167,8 +210,12 @@ struct DayPage: View {
         lines = read.0.map { $0.coords.map { (lat: $0.lat, lon: $0.lon) } }
         story = read.1
         facts = (read.2.0, read.2.1, read.2.2, read.2.3)
-        picture = await DaySnapshot.image(key: Days.key(day, .current), lines: lines, dark: scheme == .dark,
-                                          size: CGSize(width: 360, height: 220))
+        // A day at home has no line, but still a place.
+        let shown = lines + (moments?.stays.map { [(lat: $0.lat, lon: $0.lon)] } ?? [])
+        if picture == nil { at = moments?.stays.max { a, b in a.hours.lowerBound == 0 ? true : b.hours.lowerBound == 0 ? false : a.end.timeIntervalSince(a.start) < b.end.timeIntervalSince(b.start) }
+            .map { ($0.hours.lowerBound + $0.hours.upperBound) / 2 } ?? 12 }   // start at the longest stay away from where the day began
+        picture = await DaySnapshot.image(key: key, lines: shown, dark: scheme == .dark, size: Self.shape)
+        frame = DaySnapshot.frame(key: key, lines: shown, dark: scheme == .dark, size: Self.shape)
     }
 }
 

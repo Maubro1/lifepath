@@ -1,0 +1,100 @@
+import Core
+import Diary
+import SwiftUI
+
+/// The pages under "Your habits" in the You tab.
+enum Habit: String, Hashable { case outside, sleep, edges }
+
+/// Days with their time outside, and the nights, read off the main actor in one go.
+struct HabitData: Sendable {
+    var outside: [OutsideDay]
+    var nights: [Night]
+    var spots: [SleepSpot]            // most nights first
+    var names: [Int64: String]        // of visible places
+
+    static func read(_ diary: Diary, now: Date = Date()) throws -> HabitData? {
+        let spans = try diary.spans()
+        guard let first = spans.first?.start else { return nil }
+        let days = try diary.zones().days(from: first, to: now)
+        let places = try diary.places().filter { $0.isVisible(at: now) }
+        let pins = places.compactMap { p in p.pin.map { (id: p.id, lat: $0.lat, lon: $0.lon) } }
+        let known = Nights.find(days, stays: try diary.stays().map { ($0.span, $0.placeId) }, pins: pins, fixed: try diary.nightsByHand())
+        // Most nights first, so a spot's colour says how much of home it is.
+        let order = known.spots.indices.sorted { (known.spots[$0].nights, $1) > (known.spots[$1].nights, $0) }
+        let rank = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
+        var nights = known.nights.map { n in var n = n; n.spot = n.spot.flatMap { rank[$0] }; return n }
+        // Last night is told once it is over; until then a missing one is no question.
+        if let last = nights.last, last.spot == nil, let today = days.last, today.clock(now) < 12 { nights.removeLast() }
+        return HabitData(outside: Outside.days(days, spans), nights: nights, spots: order.map { known.spots[$0] },
+                         names: Dictionary(uniqueKeysWithValues: places.compactMap { p in p.name.map { (p.id, $0) } }))
+    }
+
+    static func load() async -> HabitData? {
+        guard let diary = await Recorder.shared.readDiary else { return nil }
+        return await Task.detached(priority: .userInitiated) { try? read(diary) }.value
+    }
+
+    func name(_ spot: Int) -> String { spots[spot].placeId.flatMap { names[$0] } ?? "No name" }
+}
+
+/// Three small pictures that open their page.
+struct HabitCards: View {
+    let data: HabitData
+    let world: WorldEdges?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Your habits").font(.display(22, relativeTo: .title2)).foregroundStyle(Color.ink)
+            let facts = Outside.facts(data.outside)
+            card(.outside, "Time outside", facts.busiest.map { "Most often from \(Format.hours($0))" }) {
+                OutsideChart(days: data.outside, first: Double(max(0, data.outside.count - 90)), span: Double(min(max(data.outside.count, 14), 90)), selected: nil)
+                    .frame(height: 96)
+            }
+            if !data.nights.isEmpty {
+                card(.sleep, "Where you slept", nil) { SleepWeeks(data: data, weeks: 3, tap: nil) }
+            }
+            if let world {
+                card(.edges, "The edges of your world", nil) { WorldShape(outline: world.everyday, lines: []).frame(height: 96) }
+            }
+        }
+    }
+
+    private func card(_ page: Habit, _ title: String, _ line: String?, @ViewBuilder picture: () -> some View) -> some View {
+        NavigationLink(value: page) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title).font(.headline).foregroundStyle(Color.ink)
+                        if let line { Text(line).font(.subheadline).foregroundStyle(Color.muted) }
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.muted).accessibilityHidden(true)
+                }
+                picture().allowsHitTesting(false).accessibilityHidden(true)
+            }
+            .padding(16)
+            .background(Color.card, in: .rect(cornerRadius: 22, style: .continuous))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Two facts beside each other, title above value, in the calm cards of the You tab.
+struct FactGrid: View {
+    let facts: [(title: String, value: String)]
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
+            ForEach(facts, id: \.title) { f in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(f.title).font(.footnote).foregroundStyle(Color.muted)
+                    Text(f.value).font(.display(20, relativeTo: .title3)).foregroundStyle(Color.ink).lineLimit(1).minimumScaleFactor(0.6)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .background(Color.card, in: .rect(cornerRadius: 18, style: .continuous))
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+}

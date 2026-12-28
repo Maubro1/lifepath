@@ -1026,4 +1026,81 @@ final class DiaryTests: XCTestCase {
         XCTAssertEqual(try diary.points(from: d(0), to: d(1000)), [pt(100), pt(400), pt(700)])
         XCTAssertEqual(try diary.meta("placesProcessedUntil"), "700")
     }
+
+    /// Two days: a night at home saved as moving, a walk, an evening elsewhere.
+    private func twoDays() -> [FilteredPoint] {
+        func p(_ t: Double, _ lat: Double, _ kind: PointKind) -> FilteredPoint {
+            FilteredPoint(t: d(1_800_000_000 + t), lat: lat, lon: 5, rawLat: lat, rawLon: 5, hAcc: 10, speed: 1, kind: kind)
+        }
+        let night = stride(from: 0.0, to: 30_000, by: 60).map { p($0, 52, .moving) }
+        let walk = stride(from: 30_000.0, to: 31_800, by: 10).map { p($0, 52 + ($0 - 30_000) * 1.4 / 111_195, .moving) }
+        let evening = stride(from: 31_800.0, to: 60_000, by: 600).map { p($0, 52 + 2520 / 111_195, .still) }
+        return night + walk + evening
+    }
+
+    func testStaysComeFromPositionAndGrowWithoutDoubles() throws {
+        let diary = try Diary(path: tempPath()), all = twoDays(), now = d(1_800_100_000)
+        try diary.append(Array(all.prefix(560)))
+        try diary.updateSpans(from: .distantPast, now: now)
+        XCTAssertEqual(try diary.stays().count, 1)
+        try diary.append(Array(all.dropFirst(560)))
+        try diary.updateSpans(from: now, now: now)   // later than everything new: it still goes on where it stopped
+        let grown = try diary.spans()
+        XCTAssertEqual(grown.filter { $0.kind == .stay }.count, 2)
+        XCTAssertEqual(grown.filter { $0.kind == .outside }.count, 1)
+        try diary.updateSpans(from: .distantPast, now: now)
+        XCTAssertEqual(try diary.spans(), grown)
+        try diary.deleteRecords(from: d(1_800_031_800), to: now, days: [])
+        try diary.updateSpans(from: now, now: now)
+        XCTAssertEqual(try diary.stays().count, 1)
+    }
+
+    func testAPinByHandStaysAndADeletedOneStaysAway() throws {
+        let diary = try Diary(path: tempPath()), now = d(1_800_100_000)
+        try diary.append(twoDays())
+        try diary.updateSpans(from: .distantPast, now: now)
+        let pin = try XCTUnwrap(diary.makePin(lat: 52, lon: 5, now: now))
+        XCTAssertTrue(pin.isVisible(at: now)); XCTAssertEqual(pin.totalSeconds, 30_000, accuracy: 200)
+        XCTAssertEqual(try diary.makePin(lat: 52.0002, lon: 5, now: now)?.id, pin.id)
+        XCTAssertEqual(try diary.stays().first?.placeId, pin.id)
+        try diary.renamePlace(pin.id, to: "Here")
+        var older = pin; older.kept = nil   // a run that read it before
+        try diary.savePlaces([older], removing: [])
+        XCTAssertEqual(try diary.places().first?.kept, true)
+        try diary.deleteRecords(from: now, to: now + 1, days: [])
+        XCTAssertEqual(try diary.places().map(\.name), ["Here"])
+        try diary.deletePin(pin.id)
+        XCTAssertEqual(try diary.places().first?.isVisible(at: now), false); XCTAssertNil(try diary.places().first?.name)
+    }
+
+    func testAMergedPlaceKeepsItsNameAndPin() throws {
+        let diary = try Diary(path: tempPath())
+        func place(_ id: Int64, _ name: String?) -> Place {
+            Place(id: id, name: name, cells: [PlaceCell(x: 1, y: 1): 5], updatedAt: d(0), lastVisit: d(0), totalSeconds: 5, visits: 1, isCandidate: true)
+        }
+        try diary.savePlaces([place(1, nil), place(2, "Mine")], removing: [])
+        var kept = place(1, "Mine"); kept.kept = true
+        XCTAssertNotNil(try diary.makePin(lat: PlaceGrid.center(of: PlaceCell(x: 1, y: 1)).lat, lon: PlaceGrid.center(of: PlaceCell(x: 1, y: 1)).lon))
+        try diary.savePlaces([kept], removing: [2])
+        XCTAssertEqual(try diary.places().map(\.name), ["Mine"])
+    }
+
+    func testZonesNightsAndStaysTravelInABackup() throws {
+        let diary = try Diary(path: tempPath()), now = d(1_800_100_000), file = tempPath()
+        try diary.append(twoDays())
+        try diary.updateSpans(from: .distantPast, now: now)
+        for (zone, t) in [("Europe/Amsterdam", 5.0), ("Europe/Amsterdam", 6), ("Asia/Shanghai", 1_800_050_000)] { try diary.note(zone: zone, at: d(t)) }
+        try diary.setNight("2027-01-15", at: (52, 5))
+        try diary.packedBackup(to: URL(fileURLWithPath: file))
+        _ = try Diary.backupSummary(at: file)
+        let other = try Diary(path: tempPath())
+        try other.note(zone: "Europe/Paris", at: d(9))
+        _ = try other.merge(backupAt: file)
+        XCTAssertEqual(try other.spans(), try diary.spans())
+        XCTAssertEqual(try other.zones().zone(at: d(100)).identifier, "Europe/Amsterdam")
+        XCTAssertEqual(try other.zones().zone(at: now).identifier, "Asia/Shanghai")
+        XCTAssertEqual(try other.nightsByHand().keys.sorted(), ["2027-01-15"])
+        try other.setNight("2027-01-15", at: nil)
+        XCTAssertTrue(try other.nightsByHand().isEmpty)
+    }
 }

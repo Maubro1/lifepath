@@ -52,7 +52,7 @@ final class LocalDaysTests: XCTestCase {
         let days = Zones([(.distantPast, "Europe/Amsterdam")]).days(from: t("2026-11-01T12:00:00Z"), to: t("2026-11-05T12:00:00Z"))
         let stays = [span(.stay, "2026-11-01T21:00:00Z", "2026-11-02T07:00:00Z"), span(.stay, "2026-11-02T21:00:00Z", "2026-11-03T07:00:00Z", 51, 4),
                      span(.stay, "2026-11-04T05:00:00Z", "2026-11-04T06:00:00Z")]
-        let r = Nights.find(days, stays: stays, pins: [(7, 52.0005, 5)], fixed: ["2026-11-04": (51.0003, 4)])
+        let r = Nights.find(days, stays: stays.map { ($0, nil) }, pins: [(7, 52.0005, 5)], fixed: ["2026-11-04": (51.0003, 4)])
         XCTAssertEqual(r.nights.map(\.spot), [0, 1, nil, 1])
         XCTAssertEqual(r.nights.map(\.byHand), [false, false, false, true])
         XCTAssertEqual(r.spots.map(\.placeId), [7, nil]); XCTAssertEqual(r.spots.map(\.nights), [1, 2])

@@ -164,27 +164,28 @@ public enum Nights {
     static let latest = 10.0, least = 2.0   // the longest stay between 0:00 and 10:00, of two hours at least
     static let pinReach = 120.0, sameSpot = 150.0
 
-    /// `pins`: visible places. `fixed`: nights filled in by hand, by date. The last night counts once it can be known.
-    public static func find(_ days: [LocalDay], stays: [Span], pins: [(id: Int64, lat: Double, lon: Double)],
+    /// `stays` with the place each belongs to; only `pins`, the visible places, give a spot its name. `fixed`: nights filled in by hand, by date.
+    public static func find(_ days: [LocalDay], stays: [(span: Span, placeId: Int64?)], pins: [(id: Int64, lat: Double, lon: Double)],
                             fixed: [String: (lat: Double, lon: Double)]) -> (nights: [Night], spots: [SleepSpot]) {
         var spots: [SleepSpot] = [], nights: [Night] = [], from = 0
-        func spot(_ lat: Double, _ lon: Double) -> Int {
-            let pin = Nights.pin(lat, lon, pins)
+        let visible = Set(pins.map(\.id))
+        func spot(_ lat: Double, _ lon: Double, _ id: Int64?) -> Int {
+            let pin = id.flatMap { visible.contains($0) ? $0 : nil } ?? Nights.pin(lat, lon, pins)
             if let i = spots.firstIndex(where: { pin != nil ? $0.placeId == pin : $0.placeId == nil && Geo.distance($0.lat, $0.lon, lat, lon) <= sameSpot }) { return i }
             spots.append(SleepSpot(lat: lat, lon: lon, placeId: pin, nights: 0))
             return spots.count - 1
         }
         for (evening, morning) in zip(days, days.dropFirst()) {
-            while from < stays.count, stays[from].end <= morning.start { from += 1 }
-            var best: (hours: Double, stay: Span)?
+            while from < stays.count, stays[from].span.end <= morning.start { from += 1 }
+            var best: (hours: Double, stay: (span: Span, placeId: Int64?))?
             for s in stays[from...] {
-                if s.start >= morning.end { break }
-                guard let h = morning.hours(s.start, s.end) else { continue }
+                if s.span.start >= morning.end { break }
+                guard let h = morning.hours(s.span.start, s.span.end) else { continue }
                 let slept = min(h.upperBound, latest) - h.lowerBound
                 if slept >= least, slept > best?.hours ?? 0 { best = (slept, s) }
             }
-            let hand = fixed[evening.key], at = hand ?? best.map { (lat: $0.stay.lat, lon: $0.stay.lon) }
-            let i = at.map { spot($0.lat, $0.lon) }
+            let hand = fixed[evening.key]
+            let i = hand.map { spot($0.lat, $0.lon, nil) } ?? best.map { spot($0.stay.span.lat, $0.stay.span.lon, $0.stay.placeId) }
             if let i { spots[i].nights += 1 }
             nights.append(Night(day: evening.key, date: evening.start.addingTimeInterval(43_200), spot: i, byHand: hand != nil))
         }

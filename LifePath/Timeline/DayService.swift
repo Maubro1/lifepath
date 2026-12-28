@@ -51,6 +51,10 @@ enum DayService {
             from = calendar.startOfDay(for: min(yesterday, matched))
         }
 
+        // Time at one spot first: it is no moving time, and the pictures of your habits read it.
+        try diary.updateSpans(from: from, now: now)
+        let stays = try diary.spans(from: from).filter { $0.kind == .stay }
+
         var days: [String: DaySummary] = [:]
         func tally(_ trips: [Trip], _ points: [FilteredPoint]) throws {
             var modes: [ModeStretch] = [], smoothed: [Date: (lat: Double, lon: Double)] = [:]
@@ -58,7 +62,7 @@ enum DayService {
                 modes = try diary.modes(from: first, to: last).values.flatMap { $0 }
                 smoothed = Dictionary(try diary.smoothed(from: first, to: last).map { ($0.t, (lat: $0.lat, lon: $0.lon)) }, uniquingKeysWith: { a, _ in a })
             }
-            Days.tally(points: points, trips: trips, modes: modes, smoothed: smoothed, from: from, calendar: calendar, into: &days)
+            Days.tally(points: points, trips: trips, modes: modes, smoothed: smoothed, stays: stays, from: from, calendar: calendar, into: &days)
         }
         // A day before `from` gives the trip split its context; only points from `from` on are credited. A month at a time, the open trip carried.
         let month: TimeInterval = 30 * 86_400

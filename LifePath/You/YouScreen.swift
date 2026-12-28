@@ -5,6 +5,8 @@ import SwiftUI
 /// Everything about you in one page: status, lifetime numbers, your places, the year, and your days.
 struct YouScreen: View {
     @State private var data: YouData?
+    @State private var habits: HabitData?
+    @State private var world: WorldEdges?
     @State private var onScreen = false
     @State private var showLittle = DemoData.argument("-little") != nil   // open in a screenshot
     @State private var opened: Set<Int64> = DemoData.argument("-districts") != nil ? [1] : []   // cities showing their districts, districts showing their neighbourhoods
@@ -25,6 +27,7 @@ struct YouScreen: View {
                         facts(d)
                         places(d)
                         year(d)
+                        if let habits { HabitCards(data: habits, world: world) }
                         days(d)
                     }
                 }
@@ -50,11 +53,19 @@ struct YouScreen: View {
             }
             .navigationDestination(for: Date.self) { DayPage(day: $0) }
             .navigationDestination(for: String.self) { _ in SettingsView() }
+            .navigationDestination(for: Habit.self) { h in
+                switch h {
+                case .outside: TimeOutsideScreen()
+                case .sleep: SleepScreen()
+                case .edges: EdgesScreen()
+                }
+            }
             .onAppear {
                 // Screenshot mode opens a day page or Settings directly.
                 guard DemoData.active, path.isEmpty else { return }
                 if DemoData.argument("-screen") == "day" { path.append(Calendar.current.startOfDay(for: Date())) }
                 if DemoData.argument("-screen") == "settings" { path.append("settings") }
+                if let h = DemoData.argument("-screen").flatMap({ Habit(rawValue: $0) }) { path.append(h) }
             }
         }
         .onAppear { onScreen = true }
@@ -320,6 +331,8 @@ struct YouScreen: View {
         data = await Task.detached(priority: .userInitiated) { () -> YouData? in
             try? YouData.read(diary, bike: bike, now: now, calendar: cal)
         }.value ?? data
+        habits = await HabitData.load() ?? habits
+        world = await EdgesScreen.load()?.edges ?? world
     }
 }
 

@@ -22,6 +22,14 @@ public struct Place: Sendable, Equatable, Codable, Identifiable {
         self.updatedAt = updatedAt; self.lastVisit = lastVisit; self.totalSeconds = totalSeconds; self.visits = visits; self.isCandidate = isCandidate; self.realDays = realDays
     }
 
+    /// A pin made by hand, from the stays at that spot.
+    public init(id: Int64, lat: Double, lon: Double, stays: [Span], now: Date) {
+        let time = stays.reduce(0) { $0 + $1.end.timeIntervalSince($1.start) }, days = Set(stays.map { Places.day($0.start) })
+        self.init(id: id, name: nil, cells: [PlaceGrid.cell(lat: lat, lon: lon): max(time, 600)], visitDays: days, updatedAt: now,
+                  lastVisit: stays.map(\.end).max() ?? now, totalSeconds: time, visits: stays.count, isCandidate: false, realDays: days)
+        kept = true
+    }
+
     /// Somewhere you live, sleep or work, pin or not yet: at least 3 stays, 45 min or longer on average. Beside a train station,
     /// recording may rest here (waiting for a train is shorter).
     public var isLongStay: Bool { recentDurations.count >= 3 && recentDurations.reduce(0, +) / Double(recentDurations.count) >= 2700 }

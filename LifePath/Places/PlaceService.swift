@@ -61,6 +61,29 @@ final class PlaceService: @unchecked Sendable {
         return (learned, ids.subtracting(initial).count, initial.subtracting(ids).count, places)
     }
 
+    /// The pin at this spot, made now if there is none, ready to be named.
+    @MainActor static func pin(lat: Double, lon: Double, placeId: Int64?) async -> Place? {
+        if let p = shared.places.first(where: { $0.id == placeId && $0.isVisible(at: Date()) }) { return p }
+        return await edit { try $0.makePin(lat: lat, lon: lon) } ?? nil
+    }
+
+    @MainActor static func deletePin(_ id: Int64) async -> Bool { await edit { try $0.deletePin(id) } != nil }
+
+    /// Changes places by hand while no run holds an older copy; nil when it failed.
+    @MainActor private static func edit<T: Sendable>(_ work: @escaping @Sendable (Diary) throws -> T) async -> T? {
+        guard let diary = Recorder.shared.readDiary, !ImportService.shared.merging else { return nil }
+        await SmoothingService.stop()
+        defer { if !DemoData.active { SmoothingService.start() } }
+        let r = await Task.detached(priority: .userInitiated) { () -> (T, [Place])? in
+            guard let done = try? work(diary), let places = try? diary.places() else { return nil }
+            return (done, places)
+        }.value
+        guard let r else { Recorder.shared.log("pin", "failed"); return nil }
+        shared.places = r.1
+        NotificationCenter.default.post(name: changed, object: nil)
+        return r.0
+    }
+
     static func execute(_ diary: Diary) async {
         let r: (visits: Int, new: Int, merged: Int, places: [Place])
         do { r = try run(diary) }

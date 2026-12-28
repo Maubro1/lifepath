@@ -154,6 +154,15 @@ public final class Diary: Sendable {
             // Dutch towns without districts are found while the streets are counted: count once more.
             try db.execute(sql: "INSERT OR REPLACE INTO meta(key, value) VALUES ('coverageDirty', '1')")
         }
+        migrator.registerMigration("v18") { db in
+            // Additive. `span` is worked out from the points (`updateSpans`); `zone`, `night` and `kept` are not.
+            try db.execute(sql: """
+                CREATE TABLE span(kind TEXT, start REAL, end REAL, lat REAL, lon REAL, PRIMARY KEY(kind, start));
+                CREATE TABLE zone(since REAL PRIMARY KEY, name TEXT);
+                CREATE TABLE night(day TEXT PRIMARY KEY, lat REAL, lon REAL);
+                ALTER TABLE place ADD COLUMN kept INTEGER;
+                """)
+        }
         return migrator
     }
 
@@ -310,6 +319,7 @@ public final class Diary: Sendable {
                 try db.execute(sql: "DELETE FROM \(table) WHERE tripStart >= ? AND tripStart < ?", arguments: [a, b])
             }
             try db.execute(sql: "DELETE FROM visit WHERE start < ? AND end >= ?", arguments: [b, a])
+            try db.execute(sql: "DELETE FROM span WHERE end >= ?", arguments: [a])   // the next count works them out again from here
             try db.execute(sql: "DELETE FROM activity WHERE t >= ? AND t < ?", arguments: [a, b])
             // iOS keeps the last week's steps and hands them over again on every run: `saveSteps` leaves these days out.
             let recent = Days.key(Date().addingTimeInterval(-8 * 86_400), .current)
@@ -317,11 +327,12 @@ public final class Diary: Sendable {
             try db.execute(sql: "INSERT OR REPLACE INTO meta(key, value) VALUES ('deletedDays', ?)", arguments: [gone.sorted().joined(separator: ",")])
             for d in days {
                 try db.execute(sql: "DELETE FROM day WHERE day = ?", arguments: [d])
+                try db.execute(sql: "DELETE FROM night WHERE day = ?", arguments: [d])
                 try db.execute(sql: "DELETE FROM daySteps WHERE day = ?", arguments: [d])
             }
-            // A place with no visit left was learned only from deleted days.
-            try db.execute(sql: "DELETE FROM placeCell WHERE placeId NOT IN (SELECT DISTINCT placeId FROM visit WHERE placeId IS NOT NULL)")
-            try db.execute(sql: "DELETE FROM place WHERE id NOT IN (SELECT DISTINCT placeId FROM visit WHERE placeId IS NOT NULL)")
+            // A place with no visit left was learned only from deleted days; a pin made by hand stays.
+            try db.execute(sql: "DELETE FROM placeCell WHERE placeId NOT IN (SELECT placeId FROM visit WHERE placeId IS NOT NULL UNION SELECT id FROM place WHERE kept = 1)")
+            try db.execute(sql: "DELETE FROM place WHERE kept IS NOT 1 AND id NOT IN (SELECT placeId FROM visit WHERE placeId IS NOT NULL)")
             try db.execute(sql: "INSERT OR REPLACE INTO meta(key, value) VALUES ('coverageDirty', '1')")
             return removed
         }
@@ -896,6 +907,7 @@ public final class Diary: Sendable {
                                   totalSeconds: r["totalSeconds"], visits: r["visits"], isCandidate: r["isCandidate"],
                                   realDays: Set(list("realDays") as [Int]))
                 place.recentDurations = list("recentDurations")
+                place.kept = r["kept"]
                 return place
             }
         }
@@ -929,7 +941,12 @@ public final class Diary: Sendable {
     }
 
     private static func writePlaces(_ db: Database, _ places: [Place], removing ids: [Int64]) throws {
+        var names = Set<String>(), kept = false   // of the places merged away: they go on in the survivor
         for id in ids {
+            if let r = try Row.fetchOne(db, sql: "SELECT name, kept FROM place WHERE id = ?", arguments: [id]) {
+                if let n: String = r["name"] { names.insert(n) }
+                if r["kept"] == true { kept = true }
+            }
             try db.execute(sql: "DELETE FROM placeCell WHERE placeId = ?", arguments: [id])
             try db.execute(sql: "DELETE FROM place WHERE id = ?", arguments: [id])
         }
@@ -945,6 +962,8 @@ public final class Diary: Sendable {
                     pinLat = excluded.pinLat, pinLon = excluded.pinLon, visitDays = excluded.visitDays, lastVisit = excluded.lastVisit,
                     realDays = excluded.realDays, recentDurations = excluded.recentDurations
                 """, arguments: Self.placeRow(p, pin))
+            if let n = p.name, names.contains(n) { try db.execute(sql: "UPDATE place SET name = ? WHERE id = ? AND name IS NULL", arguments: [n, p.id]) }
+            if kept, p.kept == true { try db.execute(sql: "UPDATE place SET kept = 1 WHERE id = ?", arguments: [p.id]) }
             try db.execute(sql: "DELETE FROM placeCell WHERE placeId = ?", arguments: [p.id])
             for c in Set(p.cells.keys).union(p.recent.keys) {
                 try db.execute(sql: "INSERT INTO placeCell(placeId, x, y, weight, recent) VALUES (?,?,?,?,?)",
@@ -987,8 +1006,8 @@ public final class Diary: Sendable {
                 // Names still waiting since an earlier correction keep waiting.
                 let waiting = try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'placeNames'")
                     .flatMap { try? JSONDecoder().decode([PlaceName].self, from: Data($0.utf8)) } ?? []
-                let names = try waiting + Row.fetchAll(db, sql: "SELECT name, pinLat, pinLon FROM place WHERE name IS NOT NULL AND pinLat IS NOT NULL")
-                    .map { PlaceName(name: $0["name"], lat: $0["pinLat"], lon: $0["pinLon"]) }
+                let names = try waiting + Row.fetchAll(db, sql: "SELECT name, pinLat, pinLon, kept FROM place WHERE (name IS NOT NULL OR kept IS NOT NULL) AND pinLat IS NOT NULL")
+                    .map { PlaceName(name: $0["name"], lat: $0["pinLat"], lon: $0["pinLon"], kept: $0["kept"]) }
                 if !names.isEmpty { try Self.writeNames(db, names) }
                 for table in ["placeCell", "place", "visit"] { try db.execute(sql: "DELETE FROM \(table)") }
                 try db.execute(sql: "DELETE FROM meta WHERE key IN ('placesProcessedUntil', 'smoothingVersion', 'daysVersion')")
@@ -998,8 +1017,8 @@ public final class Diary: Sendable {
         return (check.moved.count, check.removed.count)
     }
 
-    /// A name given by hand, waiting for its place to be learned again.
-    private struct PlaceName: Codable { var name: String, lat: Double, lon: Double }
+    /// A name or pin set by hand, waiting for its place to be learned again.
+    private struct PlaceName: Codable { var name: String?, lat: Double, lon: Double, kept: Bool? }
 
     private static func writeNames(_ db: Database, _ names: [PlaceName]) throws {
         try db.execute(sql: "INSERT OR REPLACE INTO meta(key, value) VALUES ('placeNames', ?)",
@@ -1012,9 +1031,9 @@ public final class Diary: Sendable {
         try pool.write { db in
             var waiting: [PlaceName] = []
             for n in names {
-                let near = try Row.fetchAll(db, sql: "SELECT id, pinLat, pinLon FROM place WHERE name IS NULL AND pinLat IS NOT NULL")
+                let near = try Row.fetchAll(db, sql: "SELECT id, pinLat, pinLon FROM place WHERE name IS NULL AND kept IS NULL AND pinLat IS NOT NULL")
                     .map { (id: $0["id"] as Int64, d: Geo.distance($0["pinLat"], $0["pinLon"], n.lat, n.lon)) }.min { $0.d < $1.d }
-                if let near, near.d <= 100 { try db.execute(sql: "UPDATE place SET name = ? WHERE id = ?", arguments: [n.name, near.id]) } else { waiting.append(n) }
+                if let near, near.d <= 100 { try db.execute(sql: "UPDATE place SET name = ?, kept = ? WHERE id = ?", arguments: [n.name, n.kept, near.id]) } else { waiting.append(n) }
             }
             if waiting.isEmpty { try db.execute(sql: "DELETE FROM meta WHERE key = 'placeNames'") } else { try Self.writeNames(db, waiting) }
         }
@@ -1117,7 +1136,9 @@ public final class Diary: Sendable {
                 }
                 try copy("point")
                 result.addedPoints = db.changesCount
-                for t in ["activity", "way", "tile", "stop", "route"] { try copy(t) }
+                for t in ["activity", "way", "tile", "stop", "route", "night"] { try copy(t) }
+                if result.fresh { try db.execute(sql: "DELETE FROM main.zone") }   // this phone's first note says nothing about earlier
+                try copy("zone")
                 // Same rule as saveSteps: a stored count is never lowered.
                 try db.execute(sql: """
                     INSERT INTO main.daySteps(day, steps, distance, floorsUp) SELECT day, steps, distance, floorsUp FROM b.daySteps WHERE true
@@ -1131,7 +1152,7 @@ public final class Diary: Sendable {
                 if result.fresh {
                     // The backup's caches and cursors describe exactly its points; its rests were checked only if it says so.
                     try db.execute(sql: "DELETE FROM main.meta WHERE key = 'restsChecked'")
-                    for t in ["smoothedPoint", "tripLine", "matchedStretch", "modeStretch", "segmentHit", "day"] { try copy(t) }
+                    for t in ["smoothedPoint", "tripLine", "matchedStretch", "modeStretch", "segmentHit", "day", "span"] { try copy(t) }
                     try db.execute(sql: "INSERT OR REPLACE INTO main.meta(key, value) SELECT key, value FROM b.meta WHERE key NOT LIKE 'ride %' AND key NOT LIKE 'districts%'")   // routes and districts don't travel along: ask again
                     try db.execute(sql: "INSERT OR REPLACE INTO main.meta(key, value) VALUES ('coverageDirty', '1')")
                     // The street map stayed out of the backup: every trip keeps its line and asks for its streets again (`Unmatched`),

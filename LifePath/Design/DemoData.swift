@@ -115,6 +115,33 @@ enum DemoData {
             days.append(DaySummary(day: key, distance: d % 2 == 0 ? 8_730 : 2_240, movingTime: d % 2 == 0 ? 1_950 : 1_600, walked: 2_240, points: trip.count))
             steps.append(DaySteps(day: key, steps: 4_000 + d * 900, distance: 1_500, floorsUp: 3))
         }
+        if ["you", "outside", "sleep", "edges"].contains(argument("-screen") ?? "") {
+            // Most of a year before that: home, a walk or two a day, and now and then some nights elsewhere.
+            let away = [at(150, 150), Geo.offset(lat: home.lat, lon: home.lon, north: -21_000, east: -30_000), Geo.offset(lat: home.lat, lon: home.lon, north: 26_000, east: 9_000)]
+            for d in 7..<(argument("-days").flatMap(Int.init) ?? 300) where d % 41 != 0 {
+                let day = cal.date(byAdding: .day, value: -d, to: today)!, base = away[d % 11 < 7 ? 0 : d % 11 < 10 ? 1 : 2]
+                let outs = [(9.0 + Double(d * 7 % 40) / 10, 25), (15 + Double(d * 13 % 60) / 10, 15 + d * 11 % 50)]
+                for m in 0..<(24 * 60) {
+                    let h = Double(m) / 60, walk = outs.first { h >= $0.0 && h < $0.0 + Double($0.1) / 60 }
+                    guard walk != nil || m % 15 == 0 else { continue }
+                    let far = walk.map { w in min(h - w.0, w.0 + Double(w.1) / 60 - h) * 4500 } ?? 0
+                    let p = Geo.offset(lat: base.lat, lon: base.lon, north: far, east: far * 0.4)
+                    points.append(FilteredPoint(t: day.addingTimeInterval(Double(m) * 60 + 7), lat: p.lat, lon: p.lon, rawLat: p.lat, rawLon: p.lon,
+                                                hAcc: 8, speed: walk == nil ? 0 : 1.3, kind: walk == nil ? .still : .moving))
+                }
+            }
+            var trips: [(ago: Int, north: Double, east: Double)] = [(250, 31_000, 12_000), (200, 4_000, 58_000), (90, -52_000, -8_000), (20, -9_000, -49_000), (295, -30_000, 38_000)]
+            if argument("-all") != nil { trips.append((60, -900_000, -300_000)) }
+            for p in trips {
+                let day = cal.date(byAdding: .day, value: -p.ago, to: today)!.addingTimeInterval(36_000)
+                let coords = (0...30).map { (k: Int) -> (lat: Double, lon: Double) in
+                    let f = Double(k) / 30
+                    return Geo.offset(lat: home.lat, lon: home.lon, north: p.north * f + sin(f * 10) * 1500, east: p.east * f + sin(f * 7) * 1500)
+                }
+                lines.append(TripLine(start: day, end: day + 3600, minLat: coords.map(\.lat).min()!, maxLat: coords.map(\.lat).max()!, minLon: coords.map(\.lon).min()!,
+                                      maxLon: coords.map(\.lon).max()!, distance: 40_000, coords: coords.map { ($0.lat, $0.lon, 20) }, topSpeed: 20))
+            }
+        }
         try diary.append(points.sorted { $0.t < $1.t })
         try diary.saveTripLines(lines.sorted { $0.start < $1.start }, replacingFrom: .distantPast)
         try diary.saveDays(days, from: "0000-00-00")
@@ -125,6 +152,8 @@ enum DemoData {
         }
         try diary.savePlaces([place(1, "Home", home), place(2, "Work", work)], removing: [])
         try diary.saveVisits(visits)
+        try diary.note(zone: TimeZone.current.identifier, at: now)
+        try diary.updateSpans(from: .distantPast, now: now)
         return diary
     }
 }

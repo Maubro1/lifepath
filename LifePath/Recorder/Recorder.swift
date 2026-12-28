@@ -116,6 +116,9 @@ import UIKit
         _ = NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { self.flushFailedAt = nil; self.flush() }
         }
+        _ = NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { self.noteZone() }
+        }
         // Swiped away while running: save what is in memory and tell the owner it stopped.
         _ = NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { self.flush(); StoppedReminder.closing() }
@@ -450,11 +453,14 @@ import UIKit
     }
 
     private func openDiary() {
-        do { diary = try Diary(path: Diary.defaultPath()); diaryError = nil; resume() } catch {
+        do { diary = try Diary(path: Diary.defaultPath()); diaryError = nil; noteZone(); resume() } catch {
             diaryError = error.localizedDescription
             Self.log.error("diary open failed: \(error.localizedDescription, privacy: .public)")
         }
     }
+
+    /// Remembers the time zone, so a day abroad keeps its own clock.
+    private func noteZone() { try? diary?.note(zone: TimeZone.current.identifier, at: time()) }
 
     /// Filled points older than the places cursor would never become visits otherwise.
     // shortcut: a places run saving its cursor at the same moment can win the race; the next fill or a rebuild catches it.

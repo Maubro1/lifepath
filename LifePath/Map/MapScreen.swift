@@ -423,7 +423,7 @@ struct MapOptions: Equatable {
             let c = l.coords.map { (lat: $0.lat, lon: $0.lon) }
             out.heatLines.append(("h\(l.start.timeIntervalSince1970)-\(q.area.step)", Simplify.douglasPeucker(c, tolerance: q.metresPerPoint / 2).map { c[$0] }))
         }
-        let stays = HeatRamp.stays(try diary.visits(from: q.from, to: q.to), from: q.from, to: q.to)
+        let stays = HeatRamp.stays(try diary.stayVisits(from: q.from, to: q.to), from: q.from, to: q.to)
         out.heatMax = max(passes.values.max() ?? 0, stays.values.max() ?? 0)   // the hottest place counts wherever it is, so colours mean the same everywhere
         out.heatPlaces = q.places.compactMap { p in
             guard let pin = p.pin, let count = stays[p.id] else { return nil }
