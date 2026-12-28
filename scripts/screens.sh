@@ -21,12 +21,13 @@ mkdir -p screens
 shot() { xcrun simctl io "$UDID" screenshot "screens/$1.png"; }
 open() { xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo "$@"; }
 xcrun simctl ui "$UDID" content_size extra-large   # the size on the owner's phone
+open -screen settings -appearance light; sleep 40   # the first start after installing is slow
 for a in light dark; do
   xcrun simctl ui "$UDID" appearance $a
   open -screen settings -appearance $a -scroll data; sleep 25; shot data-$a
   open -screen settings -appearance $a -scroll arrow; sleep 15; shot arrow-$a
   open -screen settings -appearance $a -backups list; sleep 15; shot backups-$a
-  open -screen settings -appearance $a -backups list -folder cloud -drive on; sleep 15; shot cloud-$a
+  open -screen settings -appearance $a -backups list -folder cloud -drive on; sleep 25; shot cloud-$a
   open -screen settings -appearance $a -backups trash; sleep 15; shot trash-$a
   open -screen settings -appearance $a; sleep 15; shot settings-$a
   open -screen settings -appearance $a -scroll map; sleep 15; shot map-$a
@@ -36,8 +37,8 @@ done
 open -screen settings -appearance dark -scroll arrow -showsIndicator NO; sleep 15; shot arrow-off
 open -screen settings -appearance dark -scroll data -autoBackup NO; sleep 15; shot data-off
 xcrun simctl ui "$UDID" appearance light
-for w in export delete; do open -screen settings -appearance light -sheet $w; sleep 20; shot $w; done
-open -screen settings -appearance light -restore 1; sleep 30; shot restore
+for w in export delete; do open -screen settings -appearance light -scroll data -sheet $w; sleep 20; shot $w; done
+open -screen settings -appearance light -scroll data -restore 1; sleep 30; shot restore
 xcrun simctl ui "$UDID" content_size accessibility-large
 open -screen settings -appearance light -scroll data; sleep 15; shot data-huge
 open -screen settings -appearance light -backups list; sleep 15; shot backups-huge
