@@ -27,7 +27,9 @@ struct ExploreScreen: View {
             .background(Color.page)
             .navigationTitle("Explore")
             .navigationDestination(for: ExplorePage.self) { page in
-                if let v = store.view { ExploreDetail(page: page, view: v, start: start) }
+                if let v = store.view { ExploreDetail(page: page, view: v, start: start) } else {
+                    ProgressView("Looking at your streets").frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.page)
+                }
             }
         }
         .onAppear {
