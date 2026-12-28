@@ -429,6 +429,22 @@ final class DiaryTests: XCTestCase {
         XCTAssertEqual(try diary.segmentHitsDated().count, 1)
     }
 
+    func testAroundKnowsWhereYouWalked() throws {
+        let diary = try Diary(path: tempPath())
+        XCTAssertNil(try diary.around(lat: 52, lon: 5, radius: 500))   // no street map there
+        // Two crossing streets of 400 m; half of the first one walked.
+        func street(_ id: Int64, _ coords: [(lat: Double, lon: Double)], _ nodes: [Int64]) -> Way {
+            Way(id: id, kind: .road, name: "Street \(id)", oneway: false, nodes: nodes, coords: coords)
+        }
+        let a = [-200.0, 0, 200].map { Geo.offset(lat: 52, lon: 5, north: 0, east: $0) }, b = [-200.0, 0, 200].map { Geo.offset(lat: 52, lon: 5, north: $0, east: 0) }
+        try diary.saveTile(Tile(lat: 52, lon: 5), ways: [street(1, a, [1, 2, 3]), street(2, b, [4, 2, 5])], stops: [], version: 1)
+        try diary.saveMatches(tripStart: d(100), [], modes: [], hits: Set((0..<10).map { SegmentHit(wayId: 1, seg: $0, bike: false) }))
+        let around = try XCTUnwrap(diary.around(lat: 52, lon: 5, radius: 500))
+        let been = around.blocks.filter(\.been).reduce(0) { $0 + $1.length }
+        XCTAssertEqual(been, 200, accuracy: 25)
+        XCTAssertEqual(around.blocks.reduce(0) { $0 + $1.length }, 800, accuracy: 10)
+    }
+
     func testStreetsWalkedRespectBike() throws {
         let diary = try Diary(path: tempPath())
         XCTAssertNil(try diary.streetsWalked(bike: false))

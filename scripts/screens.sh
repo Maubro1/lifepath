@@ -22,7 +22,7 @@ mkdir -p screens
 WAIT=15; if [ "$(uname -m)" = x86_64 ]; then WAIT=60; fi   # an Intel Mac draws the map far slower
 for appearance in light dark; do
   xcrun simctl ui "$UDID" appearance "$appearance"
-  for screen in ${SCREENS:-streets fog heat you day settings outside sleep edges}; do
+  for screen in ${SCREENS:-streets fog heat you day settings outside sleep edges explore}; do
     xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -screen "$screen" -appearance "$appearance"
     sleep "$WAIT"   # map tiles load over the network
     xcrun simctl io "$UDID" screenshot "screens/$screen-$appearance.png"

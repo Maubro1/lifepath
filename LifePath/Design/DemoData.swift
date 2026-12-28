@@ -26,7 +26,7 @@ enum DemoData {
         let cal = Calendar.current, today = cal.startOfDay(for: now)
 
         // Streets: a 9 x 9 grid, 150 m apart, each street one way; the inner ones walked. For Explore the grid goes on all around.
-        let explore = argument("-screen") == "explore", grid = explore ? -16...24 : 0...8
+        let explore = argument("-screen") == "explore" || argument("-whiteSpots") != nil, grid = explore ? -16...24 : 0...8
         var ways: [Way] = []
         for i in grid {
             for (id, horizontal) in [(Int64(100 + i), true), (Int64(200 + i), false)] {
