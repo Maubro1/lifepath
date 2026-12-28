@@ -94,12 +94,12 @@ struct BackupsScreen: View {
                 else if store.folder.kind == .app { Text("Tip: a folder in iCloud Drive survives a lost iPhone.") }
             }
             if store.items.isEmpty {
-                Section { IconRow(icon: "archivebox", title: store.saving ? "Making a backup…" : "No backups here yet") }
+                Section { Text(store.saving ? "Making a backup…" : "No backups here yet") }
             } else {
                 Section {
                     ForEach(store.items) { item in
                         HStack(spacing: 6) {
-                            IconRow(icon: item.name.automatic ? "clock.arrow.circlepath" : "archivebox", title: Self.date(item.name.date),
+                            InfoRow(Self.date(item.name.date),
                                     value: MapStore.size(item.bytes) + (item.name.automatic ? " · automatic" : ""))
                             ShareLink(item: item.url).buttonStyle(RoundStyle()).accessibilityLabel("Share this backup")
                             RoundButton(icon: "trash", label: "Delete this backup", danger: true) { Task { await store.throwAway(item) } }
@@ -169,12 +169,12 @@ private struct TrashSheet: View {
                              options: [(1, "1 day"), (7, "7 days"), (30, "30 days"), (0, "Until you empty it")])
                 }
                 if store.trash.isEmpty {
-                    Section { IconRow(icon: "checkmark", title: "The trashcan is empty") }
+                    Section { Text("The trashcan is empty") }
                 } else {
                     Section {
                         ForEach(store.trash) { item in
                             HStack(spacing: 6) {
-                                IconRow(icon: item.name.automatic ? "clock.arrow.circlepath" : "archivebox", title: BackupsScreen.date(item.name.date), value: left(item))
+                                InfoRow(BackupsScreen.date(item.name.date), value: left(item))
                                 RoundButton(icon: "arrow.uturn.backward", label: "Put this backup back") { Task { await store.putBack(item) } }
                             }
                             .fullSeparator()

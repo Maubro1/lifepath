@@ -101,7 +101,7 @@ struct SettingsView: View {
         Section {
             HStack(spacing: 12) {
                 Image(systemName: symbol).font(.title3.weight(.bold)).foregroundStyle(Color.page)
-                    .frame(width: 44, height: 44).background(colour, in: .circle)
+                    .frame(width: 40, height: 40).background(colour, in: .circle)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(s.headline).font(.headline).foregroundStyle(Color.ink)
@@ -109,16 +109,18 @@ struct SettingsView: View {
                         .font(.subheadline).foregroundStyle(Color.muted)
                 }
             }
+            .padding(.vertical, 8)
             .fullSeparator()
             .accessibilityElement(children: .combine)
             let motionOff = ["Off", "Not set up"].contains(MotionService.stepCounting)
             if motionOff { Text("Steps are not counted. Allow Motion & Fitness for LifePath.") }
             if motionOff || recorder.authorization != .always || !recorder.preciseLocation {   // only shown when it needs fixing
-                Button { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
-                    label: { IconRow(icon: "gear", title: "Open iOS Settings") }.fullSeparator()
+                Button("Open iOS Settings") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                }
             }
-            Toggle(isOn: settings.$paused) { IconRow(icon: "pause.circle", title: "Pause recording") }.fullSeparator()
-            IconRow(icon: "calendar.badge.clock", title: "Refresh in SideStore before", value: expiry.map { time($0) } ?? "unknown").fullSeparator()
+            Toggle("Pause recording", isOn: settings.$paused)
+            InfoRow("Refresh in SideStore before", value: expiry.map { time($0) } ?? "unknown")
         }
     }
 
@@ -203,8 +205,8 @@ struct SettingsView: View {
     @ViewBuilder private var mapSections: some View {
         Section {
             MapRows()
-            Toggle(isOn: settings.$downloadStreets) { IconRow(icon: "map", title: "Download street maps") }.fullSeparator().id("map")
-            Toggle(isOn: settings.$streetsOnCellular) { IconRow(icon: "antenna.radiowaves.left.and.right", title: "Also on mobile data") }.fullSeparator().disabled(!settings.downloadStreets)
+            Toggle("Download street maps", isOn: settings.$downloadStreets).id("map")
+            Toggle("Also on mobile data", isOn: settings.$streetsOnCellular).disabled(!settings.downloadStreets)
         } header: { Text("Map") } footer: {
             Text("Puts your lines on real streets and rails. Map servers only see roughly which areas you need.")
         }
@@ -216,8 +218,8 @@ struct SettingsView: View {
 
     @ViewBuilder private var moreSections: some View {
         Section {
-            Button { report = ReportDocument(text: recorder.healthReport()); exporting = true } label: { IconRow(icon: "stethoscope", title: "Save health report") }.fullSeparator()
-            NavigationLink { DiagnosticsView(pointsToday: pointsToday) } label: { IconRow(icon: "gearshape.2", title: "Behind the scenes") }.fullSeparator()
+            Button("Save health report") { report = ReportDocument(text: recorder.healthReport()); exporting = true }
+            NavigationLink("Behind the scenes") { DiagnosticsView(pointsToday: pointsToday) }
         } header: { Text("If something seems off") } footer: {
             Text("A text file about the last 3 days that helps find the cause.")
         }
