@@ -10,7 +10,8 @@ public struct PlaceCell: Sendable, Hashable, Codable {
 public enum PlaceGrid {
     public static let cellSize = 5.0
     // shortcut: metres per degree of longitude fixed at the owner's latitude (52°N), so cells stretch elsewhere; scale by the place's own cos(lat) if the owner settles far from 52°
-    static let mPerLon = 111_320 * cos(52 * Double.pi / 180), mPerLat = 110_574.0
+    static let mPerLon = 111_320 * cos(52 * Double.pi / 180)
+    public static let mPerLat = 110_574.0
 
     public static func cell(lat: Double, lon: Double) -> PlaceCell {
         PlaceCell(x: Int((lon * mPerLon / cellSize).rounded(.down)), y: Int((lat * mPerLat / cellSize).rounded(.down)))

@@ -244,7 +244,7 @@ struct Daylight {
         let now = DemoData.active ? Calendar.current.startOfDay(for: Date()).addingTimeInterval(13.5 * 3600) : Date()
         guard let day = Zones([(.distantPast, TimeZone.current.identifier)]).days(from: now, to: now).first else { return Daylight(now: now) }
         switch Sun.light(on: day, lat: lat, lon: lon) {
-        case let .up(a, b): return Daylight(rise: day.start.addingTimeInterval(a * 3600), set: day.start.addingTimeInterval(b * 3600), now: now)
+        case let .up(a, b): return Daylight(rise: a, set: b, now: now)
         case .always: return Daylight(now: now, always: true)
         case .never: return Daylight(now: now)
         }
