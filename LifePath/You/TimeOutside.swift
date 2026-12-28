@@ -35,7 +35,8 @@ struct OutsideChart: View, Animatable {
 /// When you are outside, over days or years: pinch to zoom, drag to go back in time.
 struct TimeOutsideScreen: View {
     @State private var data: HabitData?
-    @State private var first = 0.0, span = 30.0
+    @State private var first = 0.0
+    @State private var span = 30.0
     @State private var began: (first: Double, span: Double)?
     @State private var selected: Int?
     @State private var width: CGFloat = 300

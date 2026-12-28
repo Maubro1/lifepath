@@ -945,7 +945,7 @@ public final class Diary: Sendable {
         for id in ids {
             if let r = try Row.fetchOne(db, sql: "SELECT name, kept FROM place WHERE id = ?", arguments: [id]) {
                 if let n: String = r["name"] { names.insert(n) }
-                if r["kept"] == true { kept = true }
+                if (r["kept"] as Bool?) == true { kept = true }
             }
             try db.execute(sql: "DELETE FROM placeCell WHERE placeId = ?", arguments: [id])
             try db.execute(sql: "DELETE FROM place WHERE id = ?", arguments: [id])
