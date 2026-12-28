@@ -183,7 +183,7 @@ struct SettingsView: View {
             .fullSeparator()
             Toggle(isOn: $autoBackup) { IconRow(icon: "clock.arrow.circlepath", title: "Back up automatically") }.fullSeparator()
             if autoBackup {
-                IconMenu(icon: "calendar", title: "How often", choice: $autoBackupDays, options: [(1, "Every day"), (7, "Every week"), (30, "Every month")])
+                IconMenu(icon: "calendar", title: "How often", choice: $autoBackupDays, options: [(1, "Daily"), (7, "Weekly"), (30, "Monthly")])
             }
             NavigationLink { BackupsScreen() } label: { IconRow(icon: "folder", title: "Your backups", value: backupsLine) }.fullSeparator()
         } header: { Text("Your data") } footer: {
@@ -284,7 +284,7 @@ private struct LineWidthRows: View {
             HStack(alignment: .top) { Text("Rarely taken"); Spacer(); Text("Often taken").multilineTextAlignment(.trailing) }
                 .font(.footnote).foregroundStyle(Color.muted).accessibilityHidden(true)   // the handles say it
         }
-        if !usual { Button("Back to standard") { withAnimation { once = LineLook.once; often = LineLook.often } } }
+        if !usual { Button("Reset") { withAnimation { once = LineLook.once; often = LineLook.often } } }
     }
 }
 

@@ -81,7 +81,7 @@ struct BackupsScreen: View {
                     .accessibilityElement(children: .combine)
                     Button { picking = true } label: {
                         if store.moving { HStack(spacing: 8) { ProgressView(); Text("Moving your backups…") } }
-                        else { Text(store.folder.kind == .app ? "Choose a safer folder" : "Change folder") }
+                        else { Text("Change folder") }
                     }
                     .buttonStyle(PillButton(main: store.folder.kind == .app))
                     .disabled(store.moving || store.saving)
@@ -89,7 +89,7 @@ struct BackupsScreen: View {
                 .padding(.vertical, 6)
             } footer: {
                 if let problem = store.problem { Label(problem, systemImage: "exclamationmark.triangle") }
-                else if store.folder.kind == .app { Text("A folder in iCloud Drive stays when LifePath or your iPhone is gone.") }
+                else if store.folder.kind == .app { Text("Tip: a folder in iCloud Drive survives a lost iPhone.") }
             }
             if drive.available {
                 Section {
@@ -97,9 +97,9 @@ struct BackupsScreen: View {
                         IconRow(icon: "externaldrive.badge.icloud", title: "Google Drive", value: driveLine)
                         Spacer(minLength: 8)
                         if drive.busy { ProgressView() } else if drive.account != nil {
-                            Button("Disconnect") { drive.disconnect() }.buttonStyle(.borderless)
+                            Button("Sign out") { drive.disconnect() }.buttonStyle(.borderless)
                         } else {
-                            Button("Connect") { Task { await drive.connect() } }.buttonStyle(.borderless)
+                            Button("Sign in") { Task { await drive.connect() } }.buttonStyle(.borderless)
                         }
                     }
                 } footer: { if let problem = drive.problem { Label(problem, systemImage: "exclamationmark.triangle") } }
@@ -120,11 +120,11 @@ struct BackupsScreen: View {
                 } header: { Text(count(store.items.count) + ", " + MapStore.size(store.items.reduce(0) { $0 + $1.bytes })) }
             }
             Section {
-                IconMenu(icon: "square.stack", title: "Keep automatic backups", choice: $keep,
-                         options: [(4, "The newest 4"), (8, "The newest 8"), (26, "The newest 26"), (0, "All of them")])
+                IconMenu(icon: "square.stack", title: "Automatic backups to keep", choice: $keep,
+                         options: [(4, "Last 4"), (8, "Last 8"), (26, "Last 26"), (0, "All")])
                     .disabled(!automatic)
-                Toggle(isOn: $keepsApp) { IconRow(icon: "shippingbox", title: "Keep the app too", value: appLine) }.fullSeparator()
-            } footer: { Text("Older ones go to the trashcan. The app comes with its source code, updated with your backups.") }
+                Toggle(isOn: $keepsApp) { IconRow(icon: "shippingbox", title: "Include the app", value: appLine) }.fullSeparator()
+            } footer: { Text("Older ones go to the trashcan. The app includes its source code.") }
         }
         .animation(.snappy, value: store.items)
         .navigationTitle("Your backups").navigationBarTitleDisplayMode(.inline)
@@ -176,8 +176,8 @@ private struct TrashSheet: View {
         NavigationStack {
             PaperList {
                 Section {
-                    IconMenu(icon: "timer", title: "Delete for good", choice: $days,
-                             options: [(1, "After a day"), (7, "After a week"), (30, "After a month"), (0, "Only when you empty it")])
+                    IconMenu(icon: "timer", title: "Delete permanently", choice: $days,
+                             options: [(1, "After 1 day"), (7, "After 7 days"), (30, "After 30 days"), (0, "Never")])
                 }
                 if store.trash.isEmpty {
                     Section { IconRow(icon: "checkmark", title: "The trashcan is empty") }
@@ -210,6 +210,6 @@ private struct TrashSheet: View {
     private func left(_ item: BackupItem) -> String {
         guard let deleted = item.deleted, let s = Backups.left(deleted: deleted, days: days, now: Date()) else { return MapStore.size(item.bytes) }
         let hours = max(1, Int((s / 3600).rounded(.up)))
-        return hours == 1 ? "Gone in an hour" : hours < 48 ? "Gone in \(hours) hours" : "Gone in \(hours / 24) days"
+        return hours == 1 ? "1 hour left" : hours < 48 ? "\(hours) hours left" : "\(hours / 24) days left"
     }
 }

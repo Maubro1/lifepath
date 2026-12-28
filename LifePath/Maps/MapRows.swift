@@ -14,7 +14,7 @@ struct MapRows: View {
                     HStack(spacing: 8) { ProgressView(); Text("Looking for maps").font(.subheadline).foregroundStyle(Color.muted) }
                 } else {
                     if let problem = store.problem { Text(problem).font(.subheadline).foregroundStyle(Color.muted) }
-                    Button("Look for maps") { store.start(byHand: true) }.buttonStyle(.borderless)
+                    Button("Try again") { store.start(byHand: true) }.buttonStyle(.borderless)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -79,7 +79,7 @@ private struct MapRow: View {
                 if onMobile, !store.mobile.contains(region.id) {
                     Button("Use mobile data (\(size))") { store.download(region, onMobile: true) }
                 }
-                Button("Stop") { store.stop(region) }
+                Button("Cancel") { store.stop(region) }
             case .checking, .ready: EmptyView()
             }
         }

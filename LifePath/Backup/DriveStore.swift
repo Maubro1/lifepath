@@ -70,7 +70,7 @@ import UIKit
             await upload()
         } catch {
             busy = false
-            if (error as? ASWebAuthenticationSessionError)?.code != .canceledLogin { problem = "Google Drive couldn't be connected. Try again, and allow LifePath to use Drive." }
+            if (error as? ASWebAuthenticationSessionError)?.code != .canceledLogin { problem = "Signing in didn't work. Try again, and allow LifePath to use Google Drive." }
         }
     }
 
@@ -114,7 +114,7 @@ import UIKit
             problem = nil
         } catch Problem.signedOut {
             disconnect()
-            problem = "Google signed LifePath out. Connect Google Drive again."
+            problem = "You were signed out of Google Drive. Sign in again."
         } catch let e as URLError where [.notConnectedToInternet, .dataNotAllowed, .networkConnectionLost].contains(e.code) {
             problem = "Waits for Wi-Fi."
         } catch Problem.answer(403) {
