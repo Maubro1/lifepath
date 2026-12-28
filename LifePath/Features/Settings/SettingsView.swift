@@ -114,12 +114,11 @@ struct SettingsView: View {
             let motionOff = ["Off", "Not set up"].contains(MotionService.stepCounting)
             if motionOff { Text("Steps are not counted. Allow Motion & Fitness for LifePath.") }
             if motionOff || recorder.authorization != .always || !recorder.preciseLocation {   // only shown when it needs fixing
-                Button("Open iOS Settings") {
-                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-                }
+                Button { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
+                    label: { IconRow(icon: "gear", title: "Open iOS Settings") }.fullSeparator()
             }
-            Toggle("Pause recording", isOn: settings.$paused)
-            InfoRow("Refresh in SideStore before", value: expiry.map { time($0) } ?? "unknown")
+            Toggle(isOn: settings.$paused) { IconRow(icon: "pause.circle", title: "Pause recording") }.fullSeparator()
+            IconRow(icon: "calendar.badge.clock", title: "Refresh in SideStore before", value: expiry.map { time($0) } ?? "unknown").fullSeparator()
         }
     }
 
@@ -204,8 +203,8 @@ struct SettingsView: View {
     @ViewBuilder private var mapSections: some View {
         Section {
             MapRows()
-            Toggle("Download street maps", isOn: settings.$downloadStreets).id("map")
-            Toggle("Also on mobile data", isOn: settings.$streetsOnCellular).disabled(!settings.downloadStreets)
+            Toggle(isOn: settings.$downloadStreets) { IconRow(icon: "map", title: "Download street maps") }.fullSeparator().id("map")
+            Toggle(isOn: settings.$streetsOnCellular) { IconRow(icon: "antenna.radiowaves.left.and.right", title: "Also on mobile data") }.fullSeparator().disabled(!settings.downloadStreets)
         } header: { Text("Map") } footer: {
             Text("Puts your lines on real streets and rails. Map servers only see roughly which areas you need.")
         }
@@ -217,8 +216,8 @@ struct SettingsView: View {
 
     @ViewBuilder private var moreSections: some View {
         Section {
-            Button("Save health report") { report = ReportDocument(text: recorder.healthReport()); exporting = true }
-            NavigationLink("Behind the scenes") { DiagnosticsView(pointsToday: pointsToday) }
+            Button { report = ReportDocument(text: recorder.healthReport()); exporting = true } label: { IconRow(icon: "stethoscope", title: "Save health report") }.fullSeparator()
+            NavigationLink { DiagnosticsView(pointsToday: pointsToday) } label: { IconRow(icon: "gearshape.2", title: "Behind the scenes") }.fullSeparator()
         } header: { Text("If something seems off") } footer: {
             Text("A text file about the last 3 days that helps find the cause.")
         }
