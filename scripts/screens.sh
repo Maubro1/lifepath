@@ -28,6 +28,9 @@ for a in light dark; do
   open -screen settings -appearance $a -backups list; sleep 15; shot backups-$a
   open -screen settings -appearance $a -backups list -folder cloud -drive on; sleep 15; shot cloud-$a
   open -screen settings -appearance $a -backups trash; sleep 15; shot trash-$a
+  open -screen settings -appearance $a; sleep 15; shot settings-$a
+  open -screen settings -appearance $a -scroll map; sleep 15; shot map-$a
+  open -screen settings -appearance $a -scroll end; sleep 15; shot end-$a
   open -screen you -appearance $a -districts 1; sleep 25; shot you-$a
 done
 open -screen settings -appearance dark -scroll arrow -showsIndicator NO; sleep 15; shot arrow-off
