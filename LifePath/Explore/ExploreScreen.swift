@@ -229,7 +229,9 @@ struct ExploreDetail: View {
 
 /// Today's sun at a spot, in the clock of the phone.
 struct Daylight {
-    var rise: Date?, set: Date?, now: Date
+    var rise: Date? = nil
+    var set: Date? = nil
+    var now: Date
     var always = false
     /// Until sunset; nil when the sun isn't up, or never sets.
     var left: TimeInterval? { guard let rise, let set, now > rise, now < set else { return nil }; return set.timeIntervalSince(now) }
