@@ -25,19 +25,27 @@ enum DemoData {
         let diary = try Diary(path: path)
         let cal = Calendar.current, today = cal.startOfDay(for: now)
 
-        // Streets: a 9 x 9 grid, 150 m apart, each street one way; the inner ones walked.
-        var ways: [Way] = [], node: Int64 = 1
-        for i in 0..<9 {
+        // Streets: a 9 x 9 grid, 150 m apart, each street one way; the inner ones walked. For Explore the grid goes on all around.
+        let explore = argument("-screen") == "explore", grid = explore ? -16...24 : 0...8
+        var ways: [Way] = []
+        for i in grid {
             for (id, horizontal) in [(Int64(100 + i), true), (Int64(200 + i), false)] {
-                let coords = (0...8).map { k in horizontal ? at(Double(i) * 150, Double(k) * 150) : at(Double(k) * 150, Double(i) * 150) }
+                let coords = grid.map { k in horizontal ? at(Double(i) * 150, Double(k) * 150) : at(Double(k) * 150, Double(i) * 150) }
                 ways.append(Way(id: id, kind: .road, name: "\(horizontal ? "Laan" : "Straat") \(i + 1)", oneway: false,
-                                nodes: (0...8).map { _ in defer { node += 1 }; return node }, coords: coords))
+                                nodes: grid.map { k in Int64(horizontal ? 100 * i + k : 100 * k + i) + 100_000 }, coords: coords))
             }
         }
         let rail = Way(id: 900, kind: .rail, name: nil, oneway: false, nodes: [9001, 9002], coords: [at(-400, -3000), at(-400, 4000)], countable: false)
         try diary.saveTile(Tile(lat: origin.lat, lon: origin.lon), ways: ways + [rail],
                            stops: [Stop(id: 1, kind: .rail, lat: at(-400, 0).lat, lon: at(-400, 0).lon)], version: OSM.version)
         let walked = ways.filter { [102, 103, 104, 105, 203, 204, 205, 206].contains($0.id) }
+        if explore {   // some streets walked for a part, four of them a square all around
+            var hits: Set<SegmentHit> = []
+            for (id, from, to) in [(101, -300.0, 900.0), (102, 0, 900), (199, -900, 900), (206, 300, 1650), (201, 0, 300), (99, -900, 150), (110, -900, 150), (205, -900, 150), (195, -150, 1500), (107, -600, 900), (111, 150, 900)] {
+                for s in Int((from + 2400) / 20)..<Int((to + 2400) / 20) { hits.insert(SegmentHit(wayId: Int64(id), seg: s, bike: false)) }
+            }
+            try diary.saveMatches(tripStart: today.addingTimeInterval(-30 * 86_400), [], modes: [], hits: hits)
+        }
         try diary.saveCoverage(CoverageResult(onFoot: walked.count, withBike: walked.count, total: ways.count))
 
         // Borders: the town and two neighbourhoods.
@@ -54,12 +62,13 @@ enum DemoData {
 
         // Seven days: a morning walk along the walked streets, stays at home and at work, some days a train ride, then an afternoon
         // without any record, and an evening walk.
-        let home = at(150, 150), work = at(1050, 600)
+        let home = at(150, 150), work = explore ? at(1650, 900) : at(1050, 600)
         var points: [FilteredPoint] = [], lines: [TripLine] = [], days: [DaySummary] = [], steps: [DaySteps] = [], visits: [Visit] = []
         for d in 0..<7 {
             let day = cal.date(byAdding: .day, value: -d, to: today)!
             let start = day.addingTimeInterval(8.5 * 3600)
-            let route = [home, at(300, 150), at(300, 600), at(750, 600), at(1050, 600)]
+            let route = !explore ? [home, at(300, 150), at(300, 600), at(750, 600), at(1050, 600)]
+                : d == 2 ? [home, at(1200, 150), at(1200, 900), work] : [home, at(300, 150), at(300, 900), work]
             var trip: [FilteredPoint] = [], t = start
             for (a, b) in zip(route, route.dropFirst()) {
                 let n = Int(Geo.distance(a.lat, a.lon, b.lat, b.lon) / 7)

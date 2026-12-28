@@ -33,6 +33,10 @@ public struct Around: Sendable {
         public var length, new: Double      // m
         public var streets: [(name: String?, length: Double)]   // in walking order
 
+        public init(coords: [(lat: Double, lon: Double)], length: Double, new: Double, streets: [(name: String?, length: Double)]) {
+            self.coords = coords; self.length = length; self.new = new; self.streets = streets
+        }
+
         /// Blocks in walking order, each with the corner it is entered at.
         init(_ path: [(block: Block, from: Int)], new: Double) {
             coords = []; streets = []; length = 0; self.new = new

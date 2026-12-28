@@ -5,7 +5,7 @@ import UIKit
 /// Which tab is showing, and a day the Map tab should show on its own.
 @MainActor @Observable final class AppNav {
     static let shared = AppNav()
-    var tab = 0          // 0 Map, 1 You
+    var tab = 0          // 0 Map, 1 You, 2 Explore
     var showDay: Date?   // set by a day page; the map takes it and clears it
     var showArea: Int64? // a city or district tapped in the You tab, the same way
 }

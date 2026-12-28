@@ -38,6 +38,7 @@ struct TrackMapView: UIViewRepresentable {
     var target: MapTarget? = nil                 // set to fly the map there once
     var onLayers: @MainActor () -> Void = {}
     var bottomInset: CGFloat = 0                 // the floating panel: Apple's logo and Legal link sit just above it
+    var whiteSpots = WhiteSpots()
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -122,6 +123,7 @@ struct TrackMapView: UIViewRepresentable {
             }
             if let a = target.area { c.spotlight.show(a, on: map) } else { c.spotlight.leave() }
         }
+        if c.shownSpots != whiteSpots.round, map.bounds.width > 0 { c.shownSpots = whiteSpots.round; c.spots.set(whiteSpots.rings, on: map) }
         if c.style?.satellite != satellite || c.style?.names != (satellite && c.appleNames) {
             c.style = (satellite, satellite && c.appleNames)
             map.preferredConfiguration = Self.style(satellite: satellite, names: c.appleNames)
@@ -204,7 +206,8 @@ struct TrackMapView: UIViewRepresentable {
         var shownMode = MapMode.streets
         private var heading = 0.0
         var flown: UUID?
-        let spotlight = AreaSpotlight()
+        let spotlight = AreaSpotlight(), spots = SpotsCover()
+        var shownSpots = -1   // the round of white spots last drawn
         var shownPockets = 0   // the closed pockets in the fog last set
         var inset: CGFloat = -1   // the bottom margin last set
         let lines = LayerOverlay(), heat = LayerOverlay()
@@ -298,7 +301,7 @@ struct TrackMapView: UIViewRepresentable {
         /// Many times a second while the map moves: only checks whether the next part must be loaded.
         func mapViewDidChangeVisibleRegion(_ map: MKMapView) {
             parent.onRegion(map.region, Double(map.bounds.width), false)
-            shapes.moved(); fog.moved(); spotlight.moved(map)
+            shapes.moved(); fog.moved(); spots.moved(map); spotlight.moved(map)
             findNames(map, still: false)
         }
 

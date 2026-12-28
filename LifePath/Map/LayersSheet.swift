@@ -9,6 +9,7 @@ struct LayersSheet: View {
     @Binding var period: TimeFilter
     @Binding var showSlow: Bool
     @Binding var showFast: Bool
+    @Binding var whiteSpots: Bool
     var chooseDates: () -> Void
 
     var body: some View {
@@ -43,6 +44,11 @@ struct LayersSheet: View {
                     }
                 } footer: {
                     Text("Also for Fog and Heat. Heat is warmest where you go most and stay longest.")
+                }
+                Section {
+                    Toggle("White spots", isOn: $whiteSpots)
+                } footer: {
+                    Text("Bits near your places you went all the way around, but never into.")
                 }
                 Section("Names on the map") {
                     Picker("Labels", selection: $labels) {

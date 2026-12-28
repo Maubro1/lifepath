@@ -14,7 +14,7 @@ struct LifePathApp: App {
             d.set(DemoData.argument("-appearance") ?? "system", forKey: "appearance")
             if let s = DemoData.argument("-screen"), let m = MapMode.allCases.first(where: { $0.rawValue.lowercased() == s }) { d.set(m.rawValue, forKey: "mapMode") }
             Recorder.shared.openDemo()
-            AppNav.shared.tab = ["you", "day", "settings", "outside", "sleep", "edges"].contains(DemoData.argument("-screen") ?? "") ? 1 : 0
+            AppNav.shared.tab = ["you", "day", "settings", "outside", "sleep", "edges"].contains(DemoData.argument("-screen") ?? "") ? 1 : DemoData.argument("-screen") == "explore" ? 2 : 0
             AppNav.shared.showArea = DemoData.argument("-area").flatMap(Int64.init)
             return
         }
@@ -47,6 +47,7 @@ private struct Root: View {
             TabView(selection: $nav.tab) {
                 Tab("Map", systemImage: "map", value: 0) { MapScreen() }
                 Tab("You", systemImage: "person.crop.circle", value: 1) { YouScreen() }
+                Tab("Explore", systemImage: "binoculars", value: 2) { ExploreScreen() }
             }
         } else { OnboardingView() }
     }
