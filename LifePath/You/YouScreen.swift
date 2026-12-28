@@ -20,19 +20,20 @@ struct YouScreen: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            ScrollView {
+            ScrollViewReader { reader in ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     if health.level == .problem { status(health.headline) }   // spelled out; otherwise one word at the top
                     if let d = data {
                         facts(d)
                         places(d)
                         year(d)
-                        if let habits { HabitCards(data: habits, world: world) }
+                        if let habits { HabitCards(data: habits, world: world).id("habits") }
                         days(d)
                     }
                 }
                 .padding(16)
             }
+            .onChange(of: world == nil) { if DemoData.argument("-scroll") != nil { reader.scrollTo("habits", anchor: .top) } } }
             .background(Color.page)
             .navigationTitle("You")
             .toolbar {

@@ -68,6 +68,7 @@ struct TimeOutsideScreen: View {
             let d = await HabitData.load()
             data = d
             span = min(max(Double(d?.outside.count ?? 0), 14), 366)
+            if let s = DemoData.argument("-span").flatMap(Double.init) { span = s; selected = (d?.outside.count ?? 9) - 9 }
             first = max(0, Double(d?.outside.count ?? 0) - span)
         }
     }

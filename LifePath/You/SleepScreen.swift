@@ -148,7 +148,7 @@ struct SleepScreen: View {
         .background(Color.page)
         .navigationTitle("Where you slept")
         .navigationBarTitleDisplayMode(.inline)
-        .task { data = await HabitData.load() }
+        .task { data = await HabitData.load(); if DemoData.argument("-tap") != nil, let d = data, let s = d.spots.first(where: { $0.placeId == nil }) { open(s) } }
         .sheet(item: $opened, onDismiss: { Task { data = await HabitData.load() } }) { PlaceSheet(place: $0) }
         .confirmationDialog(asking.map { "Where did you sleep on \($0.date.formatted(.dateTime.weekday(.wide).day().month(.wide)))?" } ?? "",
                             isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), titleVisibility: .visible, presenting: asking) { n in
