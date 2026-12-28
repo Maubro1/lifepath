@@ -267,7 +267,8 @@ struct SunPath: View {
             let p = at(f)
             g.fill(Path(ellipseIn: CGRect(x: p.x - 9, y: p.y - 9, width: 18, height: 18)), with: .color(.card))
             g.fill(Path(ellipseIn: CGRect(x: p.x - 7, y: p.y - 7, width: 14, height: 14)), with: .color(.satsuma))
-            for (t, x, anchor) in [(rise, 12.0, UnitPoint.topLeading), (set, size.width - 12, .topTrailing)] {
+            let ends: [(Date, CGFloat, UnitPoint)] = [(rise, 12, .topLeading), (set, size.width - 12, .topTrailing)]
+            for (t, x, anchor) in ends {
                 g.draw(Text(t.formatted(date: .omitted, time: .shortened)).font(.caption2).foregroundStyle(Color.muted), at: CGPoint(x: x, y: base + 6), anchor: anchor)
             }
         }

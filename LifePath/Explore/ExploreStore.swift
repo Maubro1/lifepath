@@ -30,7 +30,7 @@ import SwiftUI
     @ObservationIgnored private var points = -1
     @ObservationIgnored private var work: Task<Void, Never>?
 
-    static let radius = 2400.0
+    nonisolated static let radius = 2400.0
 
     /// Looks again when the diary has grown.
     func refresh() {
@@ -65,9 +65,14 @@ import SwiftUI
         let now = Date()
         var time: [Int64: TimeInterval] = [:]
         for v in try diary.stayVisits(from: now.addingTimeInterval(-60 * 86_400)) { if let id = v.placeId { time[id, default: 0] += v.end.timeIntervalSince(v.start) } }
-        let often = try diary.places().filter { $0.isVisible(at: now) && time[$0.id] ?? 0 > 8 * 3600 }.sorted { (time[$0.id]!, $1.id) > (time[$1.id]!, $0.id) }.prefix(6)
-        let own = often.compactMap { p in p.pin.map { Spot(id: p.id, name: p.name ?? "No name", lat: $0.lat, lon: $0.lon) } }
-        return own + (here.map { [Spot(id: 0, name: "Where you are now", lat: $0.0, lon: $0.1)] } ?? [])
+        let long = try diary.places().filter { p in p.isVisible(at: now) && (time[p.id] ?? 0) > 8 * 3600 }
+        let often = long.sorted { a, b in (time[a.id] ?? 0, b.id) > (time[b.id] ?? 0, a.id) }.prefix(6)
+        var out = often.compactMap { p -> Spot? in
+            guard let pin = p.pin else { return nil }
+            return Spot(id: p.id, name: p.name ?? "No name", lat: pin.lat, lon: pin.lon)
+        }
+        if let here { out.append(Spot(id: 0, name: "Where you are now", lat: here.0, lon: here.1)) }
+        return out
     }
 
     private nonisolated static func look(_ diary: Diary, _ s: Spot) throws -> Look? {

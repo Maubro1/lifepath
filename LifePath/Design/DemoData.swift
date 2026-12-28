@@ -41,7 +41,8 @@ enum DemoData {
         let walked = ways.filter { [102, 103, 104, 105, 203, 204, 205, 206].contains($0.id) }
         if explore {   // some streets walked for a part, four of them a square all around
             var hits: Set<SegmentHit> = []
-            for (id, from, to) in [(101, -300.0, 900.0), (102, 0, 900), (199, -900, 900), (206, 300, 1650), (201, 0, 300), (99, -900, 150), (110, -900, 150), (205, -900, 150), (195, -150, 1500), (107, -600, 900), (111, 150, 900)] {
+            let walkedParts: [(Int, Double, Double)] = [(101, -300.0, 900.0), (102, 0, 900), (199, -900, 900), (206, 300, 1650), (201, 0, 300), (99, -900, 150), (110, -900, 150), (205, -900, 150), (195, -150, 1500), (107, -600, 900), (111, 150, 900)]
+            for (id, from, to) in walkedParts {
                 for s in Int((from + 2400) / 20)..<Int((to + 2400) / 20) { hits.insert(SegmentHit(wayId: Int64(id), seg: s, bike: false)) }
             }
             try diary.saveMatches(tripStart: today.addingTimeInterval(-30 * 86_400), [], modes: [], hits: hits)
@@ -67,7 +68,7 @@ enum DemoData {
         for d in 0..<7 {
             let day = cal.date(byAdding: .day, value: -d, to: today)!
             let start = day.addingTimeInterval(8.5 * 3600)
-            let route = !explore ? [home, at(300, 150), at(300, 600), at(750, 600), at(1050, 600)]
+            let route: [(lat: Double, lon: Double)] = !explore ? [home, at(300, 150), at(300, 600), at(750, 600), at(1050, 600)]
                 : d == 2 ? [home, at(1200, 150), at(1200, 900), work] : [home, at(300, 150), at(300, 900), work]
             var trip: [FilteredPoint] = [], t = start
             for (a, b) in zip(route, route.dropFirst()) {

@@ -11,8 +11,8 @@ struct AroundPicture: View {
 
     var body: some View {
         Canvas { g, size in
-            let s = min(size.width, size.height) / 2 / radius, mid = CGPoint(x: size.width / 2, y: size.height / 2)
-            let kx = PlaceGrid.mPerLat * cos(around.lat * .pi / 180) * s, ky = PlaceGrid.mPerLat * s
+            let s: Double = min(size.width, size.height) / 2 / radius, mid = CGPoint(x: size.width / 2, y: size.height / 2)
+            let squeeze: Double = cos(around.lat * .pi / 180), kx: Double = PlaceGrid.mPerLat * squeeze * s, ky: Double = PlaceGrid.mPerLat * s
             func at(_ p: (lat: Double, lon: Double)) -> CGPoint { CGPoint(x: mid.x + (p.lon - around.lon) * kx, y: mid.y - (p.lat - around.lat) * ky) }
             // Few colours, so a handful of strokes instead of one per street.
             var pale = Path(), near = Path(), been = Path(), door = Path(), far = Path(), late = Path()
@@ -63,18 +63,18 @@ struct AroundPicture: View {
 struct WaysPicture: View {
     let ways: UsualWays
     let untaken: Around.Walk?
-    var streets: Around? = nil
 
     static let colours: [Color] = [.satsuma, .earth, Color(UIColor(Palette.navy)), .muted]
 
     var body: some View {
         Canvas { g, size in
-            let lines = ways.ways.prefix(4).map(\.lines)
-            var fit = lines.flatMap { $0.flatMap { $0 } } + (untaken?.coords ?? [])
-            fit += [ways.home, ways.to]
+            let lines: [[[(lat: Double, lon: Double)]]] = ways.ways.prefix(4).map(\.lines)
+            var fit: [(lat: Double, lon: Double)] = [ways.home, ways.to]
+            for w in lines { for l in w { fit += l } }
+            if let u = untaken { fit += u.coords }
             let a = fit.map(\.lat).min()!, b = fit.map(\.lat).max()!, c = fit.map(\.lon).min()!, d = fit.map(\.lon).max()!
-            let k = cos((a + b) / 2 * .pi / 180), pad: CGFloat = 16
-            let s = min((size.width - 2 * pad) / max((d - c) * k, 1e-6), (size.height - 2 * pad) / max(b - a, 1e-6))
+            let k: Double = cos((a + b) / 2 * .pi / 180), wide = Double(size.width) - 32, high = Double(size.height) - 32
+            let s: Double = min(wide / max((d - c) * k, 1e-6), high / max(b - a, 1e-6))
             func at(_ p: (lat: Double, lon: Double)) -> CGPoint { CGPoint(x: size.width / 2 + (p.lon - (c + d) / 2) * k * s, y: size.height / 2 - (p.lat - (a + b) / 2) * s) }
             for (i, w) in lines.enumerated().reversed() {
                 var path = Path()
