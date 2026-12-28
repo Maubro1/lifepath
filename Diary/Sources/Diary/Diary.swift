@@ -1134,10 +1134,12 @@ public final class Diary: Sendable {
                     for t in ["smoothedPoint", "tripLine", "matchedStretch", "modeStretch", "segmentHit", "day"] { try copy(t) }
                     try db.execute(sql: "INSERT OR REPLACE INTO main.meta(key, value) SELECT key, value FROM b.meta WHERE key NOT LIKE 'ride %' AND key NOT LIKE 'districts%'")   // routes and districts don't travel along: ask again
                     try db.execute(sql: "INSERT OR REPLACE INTO main.meta(key, value) VALUES ('coverageDirty', '1')")
-                    // The street map stayed out of the backup: every trip keeps its line and asks for its streets again (`Unmatched`).
+                    // The street map stayed out of the backup: every trip keeps its line and asks for its streets again (`Unmatched`),
+                    // also in a map file that is here already.
                     if try Row.fetchOne(db, sql: "SELECT 1 FROM b.tile LIMIT 1") == nil {
                         try db.execute(sql: """
-                            UPDATE main.tripLine SET matched = rtrim(matched, '+=~') || CASE WHEN substr(matched, -1) IN ('+', '=') THEN '=' ELSE '~' END
+                            UPDATE main.tripLine SET matched = rtrim(matched, '+=~') || CASE WHEN substr(matched, -1) IN ('+', '=') THEN '=' ELSE '~' END;
+                            DELETE FROM main.meta WHERE key = 'mapFiles';
                             """)
                     }
                 } else if result.addedPoints > 0 {

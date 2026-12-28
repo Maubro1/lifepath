@@ -591,6 +591,7 @@ final class DiaryTests: XCTestCase {
         try diary.saveMatches(tripStart: d(100), [MatchedStretch(seq: 0, wayId: 10, fromM: 0, toM: 90, confidence: 1, start: d(100), end: d(300))],
                               modes: [ModeStretch(seq: 0, mode: .walk, confidence: 1, start: d(100), end: d(300))])
         try diary.setMatched(tripStart: d(100), version: "v", complete: true)
+        try diary.setMeta("mapFiles", "nl 2026-12-25")
         try DatabaseQueue(path: from).write { db in
             try db.execute(sql: "INSERT INTO smoothedPoint(t, lat, lon) VALUES (55.5, 1, 2)")   // its point is gone
             try db.execute(sql: "UPDATE point SET course = NULL, hAcc = 12.3456, speed = 1.239 WHERE t = 200")
@@ -623,6 +624,7 @@ final class DiaryTests: XCTestCase {
         }
         XCTAssertEqual(try new.diary.ways(ids: [10, 20]).map(\.id), [10])   // the street under a trip, not the other
         XCTAssertFalse(try new.diary.hasTile(Tile(lat: 52, lon: 5), version: 1))
+        XCTAssertNil(try new.diary.meta("mapFiles"))
         // Keeps its line, asks for its streets again, and only those; a newer matcher waits for them too.
         for d in [new.diary, try restore(first).diary] {
             XCTAssertEqual(try d.unmatched(version: "v").map { [$0.fresh, $0.restored, $0.done] }, [[false, true, true]])
