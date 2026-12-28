@@ -212,8 +212,12 @@ struct DayPage: View {
         facts = (read.2.0, read.2.1, read.2.2, read.2.3)
         // A day at home has no line, but still a place.
         let shown = lines + (moments?.stays.map { [(lat: $0.lat, lon: $0.lon)] } ?? [])
-        if picture == nil { at = moments?.stays.max { a, b in a.hours.lowerBound == 0 ? true : b.hours.lowerBound == 0 ? false : a.end.timeIntervalSince(a.start) < b.end.timeIntervalSince(b.start) }
-            .map { ($0.hours.lowerBound + $0.hours.upperBound) / 2 } ?? 12 }   // start at the longest stay away from where the day began
+        if picture == nil, let m = moments {   // start at the longest stay, away from where the day began if there is one
+            let later = m.stays.filter { $0.hours.lowerBound > 0 }
+            if let s = (later.isEmpty ? m.stays : later).max(by: { $0.end.timeIntervalSince($0.start) < $1.end.timeIntervalSince($1.start) }) {
+                at = (s.hours.lowerBound + s.hours.upperBound) / 2
+            }
+        }
         picture = await DaySnapshot.image(key: key, lines: shown, dark: scheme == .dark, size: Self.shape)
         frame = DaySnapshot.frame(key: key, lines: shown, dark: scheme == .dark, size: Self.shape)
     }

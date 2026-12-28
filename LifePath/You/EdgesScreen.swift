@@ -113,7 +113,8 @@ struct EdgesScreen: View {
                 ForEach(Array(dots(outline, ways.map(\.corner), at).enumerated()), id: \.offset) { _, c in
                     let p = at(c.lat, c.lon)
                     Button { chosen = c == chosen ? nil : c } label: {
-                        Circle().fill(c == chosen ? Color.ink : Color.satsuma).stroke(Color.card, lineWidth: 2).frame(width: c == chosen ? 16 : 12, height: c == chosen ? 16 : 12)
+                        let d: CGFloat = c == chosen ? 16 : 12
+                        Circle().fill(c == chosen ? Color.ink : Color.satsuma).stroke(Color.card, lineWidth: 2).frame(width: d, height: d)
                             .frame(width: 44, height: 44).contentShape(.circle)
                     }
                     .buttonStyle(.plain).position(p)
@@ -121,9 +122,11 @@ struct EdgesScreen: View {
                 }
                 ForEach(ways, id: \.name) { way in
                     let p = at(way.corner.lat, way.corner.lon)
+                    let aside: CGFloat = way.name == "East" ? 8 : way.name == "West" ? -8 : 0
+                    let x: CGFloat = min(max(p.x + aside, 24), g.size.width - 24)
+                    let y: CGFloat = way.name == "South" ? p.y + 20 : p.y - 20
                     Text(way.name).font(.footnote.weight(.semibold)).foregroundStyle(Color.ink)
-                        .position(x: min(max(p.x + (way.name == "East" ? 8 : way.name == "West" ? -8 : 0), 24), g.size.width - 24),
-                                  y: p.y + (way.name == "South" ? 20 : -20))
+                        .position(x: x, y: y)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }

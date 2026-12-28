@@ -22,7 +22,7 @@ public enum DiaryError: Error, Equatable, LocalizedError {
 }
 
 public final class Diary: Sendable {
-    private let pool: DatabasePool
+    let pool: DatabasePool
 
     public init(path: String) throws {
         pool = try DatabasePool(path: path)   // WAL
