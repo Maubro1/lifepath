@@ -54,6 +54,19 @@ private struct RoundStyle: ButtonStyle {
     }
 }
 
+/// A place backups are kept, with the one thing to do about it at the end of the row.
+private struct PlaceRow: View {
+    let icon: String, title: String, value: String, busy: Bool, button: String
+    let action: () -> Void
+    var body: some View {
+        HStack(spacing: 10) {
+            IconRow(icon: icon, title: title, value: value)
+            if busy { ProgressView() } else { Button(button, action: action).buttonStyle(.borderless).fixedSize() }
+        }
+        .fullSeparator()
+    }
+}
+
 /// Settings: where backups live, how they are kept, and the backups themselves.
 struct BackupsScreen: View {
     private var store: BackupStore { .shared }
@@ -67,42 +80,18 @@ struct BackupsScreen: View {
     var body: some View {
         PaperList {
             Section {
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack(spacing: 14) {
-                        Image(systemName: store.folder.kind == .iCloud ? "icloud.fill" : store.folder.kind == .own ? "folder.fill" : "iphone")
-                            .font(.title3).foregroundStyle(Color.satsuma)
-                            .frame(width: 48, height: 48).background(Color.satsuma.opacity(0.14), in: .rect(cornerRadius: 14, style: .continuous))
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(store.folder.name).font(.headline).foregroundStyle(Color.ink)
-                            Text(safety).font(.subheadline).foregroundStyle(Color.muted)
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                    Button { picking = true } label: {
-                        if store.moving { HStack(spacing: 8) { ProgressView(); Text("Moving your backups…") } }
-                        else { Text("Change folder") }
-                    }
-                    .buttonStyle(PillButton(main: store.folder.kind == .app))
+                PlaceRow(icon: store.folder.kind == .iCloud ? "icloud" : store.folder.kind == .own ? "folder" : "iphone", title: store.folder.name,
+                         value: store.moving ? "Moving your backups…" : safety, busy: store.moving, button: "Change") { picking = true }
                     .disabled(store.moving || store.saving)
-                }
-                .padding(.vertical, 6)
-            } footer: {
-                if let problem = store.problem { Label(problem, systemImage: "exclamationmark.triangle") }
-                else if store.folder.kind == .app { Text("Tip: a folder in iCloud Drive survives a lost iPhone.") }
-            }
-            if drive.available {
-                Section {
-                    HStack {
-                        IconRow(icon: "externaldrive.badge.icloud", title: "Google Drive", value: driveLine)
-                        Spacer(minLength: 8)
-                        if drive.busy { ProgressView() } else if drive.account != nil {
-                            Button("Sign out") { drive.disconnect() }.buttonStyle(.borderless)
-                        } else {
-                            Button("Sign in") { Task { await drive.connect() } }.buttonStyle(.borderless)
-                        }
+                if drive.available {
+                    PlaceRow(icon: "externaldrive.badge.icloud", title: "Google Drive", value: driveLine, busy: drive.busy,
+                             button: drive.account == nil ? "Sign in" : "Sign out") {
+                        if drive.account == nil { Task { await drive.connect() } } else { drive.disconnect() }
                     }
-                } footer: { if let problem = drive.problem { Label(problem, systemImage: "exclamationmark.triangle") } }
+                }
+            } header: { Text("Saved in") } footer: {
+                if let problem = store.problem ?? drive.problem { Label(problem, systemImage: "exclamationmark.triangle") }
+                else if store.folder.kind == .app { Text("Tip: a folder in iCloud Drive survives a lost iPhone.") }
             }
             if store.items.isEmpty {
                 Section { IconRow(icon: "archivebox", title: store.saving ? "Making a backup…" : "No backups here yet") }
@@ -176,8 +165,8 @@ private struct TrashSheet: View {
         NavigationStack {
             PaperList {
                 Section {
-                    IconMenu(icon: "timer", title: "Delete permanently", choice: $days,
-                             options: [(1, "After 1 day"), (7, "After 7 days"), (30, "After 30 days"), (0, "Never")])
+                    IconMenu(icon: "timer", title: "Keep for", choice: $days,
+                             options: [(1, "1 day"), (7, "7 days"), (30, "30 days"), (0, "Until you empty it")])
                 }
                 if store.trash.isEmpty {
                     Section { IconRow(icon: "checkmark", title: "The trashcan is empty") }
