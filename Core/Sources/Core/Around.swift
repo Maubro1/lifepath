@@ -32,6 +32,44 @@ public struct Around: Sendable {
         public var coords: [(lat: Double, lon: Double)]
         public var length, new: Double      // m
         public var streets: [(name: String?, length: Double)]   // in walking order
+
+        /// Blocks in walking order, each with the corner it is entered at.
+        init(_ path: [(block: Block, from: Int)], new: Double) {
+            coords = []; streets = []; length = 0; self.new = new
+            for (b, from) in path {
+                coords += (b.a == from ? b.coords : b.coords.reversed()).dropFirst(coords.isEmpty ? 0 : 1)
+                if let l = streets.last, l.name == b.name { streets[streets.count - 1].length += b.length } else { streets.append((b.name, b.length)) }
+                length += b.length
+            }
+        }
+
+        /// How far along you are at a spot, never jumping ahead to where the round passes the same street later on. `off`: m from the line.
+        public func progress(lat: Double, lon: Double, after done: Double) -> (done: Double, off: Double) {
+            let k = PlaceGrid.mPerLat * cos(lat * .pi / 180)
+            var best = (done: done, off: Double.infinity), any = best, m = 0.0
+            for (p, q) in zip(coords, coords.dropFirst()) {
+                let px = (p.lon - lon) * k, py = (p.lat - lat) * PlaceGrid.mPerLat, dx = (q.lon - p.lon) * k, dy = (q.lat - p.lat) * PlaceGrid.mPerLat
+                let l = dx * dx + dy * dy, f = l > 0 ? min(max(-(px * dx + py * dy) / l, 0), 1) : 0
+                let off = hypot(px + dx * f, py + dy * f), at = m + l.squareRoot() * f
+                if at >= done - 30, at <= done + 250, off < best.off { best = (at, off) }
+                if off < any.off { any = (at, off) }
+                m += l.squareRoot()
+            }
+            return best.off > 60 && any.off < 25 ? any : best   // cut a corner: on from where you came back
+        }
+
+        /// The street at `done` m, and the next one with how far it is.
+        public func street(at done: Double) -> (now: String?, next: String?, distance: Double) {
+            var m = 0.0
+            for (i, s) in streets.enumerated() {
+                m += s.length
+                if done < m || i == streets.count - 1 {
+                    let next = streets[(i + 1)...].first { $0.name != nil }
+                    return (s.name, next?.name, max(0, m - done))
+                }
+            }
+            return (nil, nil, 0)
+        }
     }
 
     public static let pace = 3.8 / 3.6      // m/s on foot, corners and crossings included
@@ -270,13 +308,41 @@ public struct Around: Sendable {
             if score > best?.score ?? -0.5 { best = (score, path, length, new) }
         }
         guard let best else { return nil }
-        var coords: [(lat: Double, lon: Double)] = [], streets: [(name: String?, length: Double)] = []
-        for p in best.path {
-            let b = blocks[p.block]
-            coords += (b.a == p.from ? b.coords : b.coords.reversed()).dropFirst(coords.isEmpty ? 0 : 1)
-            if let l = streets.last, l.name == b.name { streets[streets.count - 1].length += b.length } else { streets.append((b.name, b.length)) }
-        }
-        return Walk(coords: coords, length: best.length, new: best.new, streets: streets)
+        return Walk(best.path.map { (blocks[$0.block], $0.from) }, new: best.new)
+    }
+
+    // MARK: From one spot to another
+
+    /// The shortest way on foot.
+    public func way(from a: (lat: Double, lon: Double), to b: (lat: Double, lon: Double)) -> Walk? { way(from: a, to: b) { blocks[$0].length } }
+
+    /// A way that keeps off the `taken` ones, for at most a quarter more than the shortest; nil when there is none that differs for half of it.
+    public func untaken(from a: (lat: Double, lon: Double), to b: (lat: Double, lon: Double), taken: [[(lat: Double, lon: Double)]]) -> Walk? {
+        guard let short = way(from: a, to: b) else { return nil }
+        var old = Grid(40)
+        for l in taken { for (p, q) in zip(l, l.dropFirst()) { Self.walk(xy(p), xy(q)) { old.add($0, $1) } } }
+        let near = blocks.map { old.holds($0.middle.x, $0.middle.y, 35) }
+        guard let other = way(from: a, to: b, { k in blocks[k].length * (near[k] ? 3 : 1) * (blocks[k].busy ? 1.8 : 1) * (blocks[k].been ? 1 : 0.85) }),
+              other.length <= 1.25 * short.length else { return nil }
+        var all = 0, same = 0
+        for (p, q) in zip(other.coords, other.coords.dropFirst()) { Self.walk(xy(p), xy(q)) { x, y in all += 1; if old.holds(x, y, 35) { same += 1 } } }
+        return same * 2 < all ? other : nil
+    }
+
+    private func way(from a: (lat: Double, lon: Double), to b: (lat: Double, lon: Double), _ cost: (Int) -> Double) -> Walk? {
+        guard let u = corner(near: a), let v = corner(near: b), u != v else { return nil }
+        let r = distances(from: u, to: v, cost)
+        guard r.cost[v] < .infinity else { return nil }
+        var c = v, path: [(Block, Int)] = []
+        while c != u { let k = r.via[c]; c = blocks[k].a == c ? blocks[k].b : blocks[k].a; path.append((blocks[k], c)) }
+        return Walk(path.reversed(), new: path.reduce(0) { $0 + ($1.0.counts && !$1.0.been ? $1.0.length : 0) })
+    }
+
+    private func corner(near p: (lat: Double, lon: Double)) -> Int? {
+        let o = xy(p)
+        var best: (d: Double, c: Int)?
+        for b in blocks where b.away != nil { for c in [b.a, b.b] { let d = hypot(spots[c].x - o.x, spots[c].y - o.y); if d < best?.d ?? .infinity { best = (d, c) } } }
+        return best?.c
     }
 
     // MARK: Helpers
