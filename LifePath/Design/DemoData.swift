@@ -41,7 +41,8 @@ enum DemoData {
         let walked = ways.filter { [102, 103, 104, 105, 203, 204, 205, 206].contains($0.id) }
         if explore {   // some streets walked for a part, four of them a square all around
             var hits: Set<SegmentHit> = []
-            let walkedParts: [(Int, Double, Double)] = [(101, -300.0, 900.0), (102, 0, 900), (199, -900, 900), (206, 300, 1650), (201, 0, 300), (99, -900, 150), (110, -900, 150), (205, -900, 150), (195, -150, 1500), (107, -600, 900), (111, 150, 900)]
+            let walkedParts: [(Int, Double, Double)] = [(101, -300.0, 900.0), (102, 0, 900), (199, -150, 450), (206, 300, 1650), (201, 0, 300), (205, -900, 150), (107, 0, 900), (111, 150, 900),
+                                                        (97, -600, 0), (95, -600, 0), (196, -750, -450), (200, -750, -450)]
             for (id, from, to) in walkedParts {
                 for s in Int((from + 2400) / 20)..<Int((to + 2400) / 20) { hits.insert(SegmentHit(wayId: Int64(id), seg: s, bike: false)) }
             }

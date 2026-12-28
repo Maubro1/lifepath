@@ -27,7 +27,7 @@ struct AroundPicture: View {
                 case let .side(side):
                     if b.been { door.addPath(line) } else if Self.inside(b, side, around) { far.addPath(line) } else { pale.addPath(line) }
                 case let .light(reach):
-                    if away > reach { pale.addPath(line) } else if away < reach / 3 { late.addPath(line) } else if away < reach * 2 / 3 { been.addPath(line) } else { door.addPath(line) }
+                    if away > reach { pale.addPath(line) } else if away < reach / 3 { door.addPath(line) } else if away < reach * 2 / 3 { been.addPath(line) } else { late.addPath(line) }   // paler further out
                 }
             }
             if case let .side(side) = look {
@@ -41,8 +41,8 @@ struct AroundPicture: View {
             g.stroke(pale, with: .color(.muted.opacity(0.28)), style: round(1))
             g.stroke(near, with: .color(.muted.opacity(0.75)), style: round(1.5))
             g.stroke(far, with: .color(.satsuma.opacity(0.5)), style: round(1.5))
-            g.stroke(late, with: .color(.mustardLine), style: round(2.5))
-            g.stroke(been, with: .color(look == .door ? .satsuma.opacity(0.45) : .sandLine), style: round(2.5))
+            g.stroke(late, with: .color(.satsuma.opacity(0.3)), style: round(2.5))
+            g.stroke(been, with: .color(.satsuma.opacity(look == .door ? 0.45 : 0.6)), style: round(2.5))
             g.stroke(door, with: .color(.satsuma), style: round(2.5))
             if walked.count > 1 { g.stroke(Path { $0.addLines(walked.map(at)) }, with: .color(.satsuma), style: round(3.5)) }
             g.fill(Path(ellipseIn: CGRect(x: mid.x - 7, y: mid.y - 7, width: 14, height: 14)), with: .color(.card))
@@ -90,9 +90,4 @@ struct WaysPicture: View {
         }
         .accessibilityHidden(true)
     }
-}
-
-private extension Color {
-    static let mustardLine = Color(UIColor(Palette.mustard))
-    static let sandLine = Color(UIColor(Palette.sand))
 }

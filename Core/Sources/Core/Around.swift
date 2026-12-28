@@ -107,12 +107,10 @@ public struct Around: Sendable {
     public init(ways: [Way], trail pieces: [[(lat: Double, lon: Double)]], gone: [(lat: Double, lon: Double)], lat: Double, lon: Double, radius: Double) {
         self.lat = lat; self.lon = lon; self.radius = radius
         perLon = PlaceGrid.mPerLat * cos(lat * .pi / 180)
-        for g in gone {
-            let p = xy(g), r = (p.x * p.x + p.y * p.y).squareRoot()
-            if r < radius { let k = Self.bin(p); reach[k] = max(reach[k], r) }
-        }
+        func went(_ p: (x: Double, y: Double)) { let r = hypot(p.x, p.y); if r < radius { let k = Self.bin(p); reach[k] = max(reach[k], r) } }
+        for g in gone { went(xy(g)) }
         for piece in pieces {
-            for (a, b) in zip(piece, piece.dropFirst()) { let p = xy(a), q = xy(b); if min(abs(p.x), abs(q.x)) < radius + 100, min(abs(p.y), abs(q.y)) < radius + 100 { Self.walk(p, q) { trail.add($0, $1) } } }
+            for (a, b) in zip(piece, piece.dropFirst()) { let p = xy(a), q = xy(b); if min(abs(p.x), abs(q.x)) < radius + 100, min(abs(p.y), abs(q.y)) < radius + 100 { Self.walk(p, q) { trail.add($0, $1); went(($0, $1)) } } }
         }
         // Roads that don't count are motorways, driveways and private ones: never walked over. A path that doesn't count may be a pavement: only beside a street.
         var streets = Grid(25), cycle = Grid(25)

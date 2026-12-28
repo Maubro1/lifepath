@@ -216,7 +216,7 @@ struct ExploreDetail: View {
         }
         SunPath(light: light).frame(height: 110).padding(16).background(Color.card, in: .rect(cornerRadius: 22, style: .continuous))
         if let left = light.left {
-            lines("\(Format.time(left)) of daylight left", reach > 400 ? "You can walk \(Self.metres(min(reach, ExploreStore.radius))) out and still be back in the light." : "Too short for a walk in the light.")
+            lines("\(Format.time(left)) of daylight left", reach > 400 ? "You can walk \(reach > ExploreStore.radius ? "more than " : "")\(Self.metres(min(reach, ExploreStore.radius))) out and still be back in the light." : "Too short for a walk in the light.")
             if reach > 400 {
                 Button("A walk back before dark") { start(a.walk(minutes: min(45, max(12, left / 60 - 10))), a) }.buttonStyle(PillButton(main: true)).disabled(searching)
             }

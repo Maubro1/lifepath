@@ -40,6 +40,9 @@ final class AroundTests: XCTestCase {
         let s = try XCTUnwrap(a.side())
         XCTAssertEqual(s.middle, 90, accuracy: 6); XCTAssertEqual(s.reach, 200, accuracy: 5)
         XCTAssertNil(around([]).side())
+        // Streets you were in count as having been there, also when no trip line is left of it.
+        let b = Around(ways: town(), trail: [[p(0, 0), p(800, 0)]], gone: [], lat: 52, lon: 5, radius: 1000)
+        XCTAssertEqual(b.reach[18], 800, accuracy: 15)
     }
 
     func testAroundItAndNeverInIt() throws {
