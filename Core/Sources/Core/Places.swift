@@ -14,6 +14,7 @@ public struct Place: Sendable, Equatable, Codable, Identifiable {
     public var isCandidate: Bool
     public var recentDurations: [Double] = []   // last 20 visit lengths in seconds, oldest first
     public var realDays: Set<Int> = []          // local day numbers with a real visit; life-long, never trimmed
+    public var kept: Bool?                      // by hand: true a pin of your own, false a pin you deleted, nil the app decides
 
     public init(id: Int64, name: String?, cells: [PlaceCell: Double], recent: [PlaceCell: Double] = [:], visitDays: Set<Int> = [],
                 updatedAt: Date, lastVisit: Date, totalSeconds: Double, visits: Int, isCandidate: Bool, realDays: Set<Int> = []) {
@@ -40,6 +41,7 @@ public struct Place: Sendable, Equatable, Codable, Identifiable {
     /// A pin, shown while its last real visit up to `now` is within `hideAfterDays`; no real visit by then means hidden.
     // shortcut: for a past date, hideAfterDays and isCandidate use the whole history; replay them per date if old periods look wrong.
     public func isVisible(at now: Date) -> Bool {
+        if let kept { return kept }
         let today = Places.day(now)
         guard let last = realDays.filter({ $0 <= today }).max() else { return false }
         return !isCandidate && today - last <= hideAfterDays
@@ -227,6 +229,7 @@ public enum Places {
             places[keep].lastVisit = max(places[keep].lastVisit, g.lastVisit)
             places[keep].totalSeconds += g.totalSeconds
             places[keep].name = places[keep].name ?? g.name
+            if g.kept == true { places[keep].kept = true }
             places[keep].recentDurations = Array((places[keep].recentDurations + g.recentDurations).suffix(20))   // shortcut: survivor's then the other's, not by visit time; fine for a median
             places[keep].realDays.formUnion(g.realDays)
             places.remove(at: gone)

@@ -185,6 +185,6 @@ public enum Fog {
 
     /// A circle at every learned place.
     public static func circles(places: [Place]) -> [FogStroke] {
-        places.filter { !$0.isCandidate }.compactMap { $0.pin.map { FogStroke(coords: [$0], halfWidth: place) } }
+        places.filter { $0.kept ?? !$0.isCandidate }.compactMap { $0.pin.map { FogStroke(coords: [$0], halfWidth: place) } }
     }
 }

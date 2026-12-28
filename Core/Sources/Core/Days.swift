@@ -37,7 +37,7 @@ public struct LifeStats: Sendable, Equatable {
 
 // shortcut: days are keyed in the time zone current at compute time, so a trip abroad may shift by the offset, upgrade if the owner travels across zones and sees it
 public enum Days {
-    public static let version = 2   // 2: train rides, recorded with rough fixes only, count in the distance
+    public static let version = 3   // 3: time at one spot is no longer moving; 2: train rides, recorded with rough fixes only, count in the distance
 
     /// "yyyy-MM-dd" of `t` in the calendar's time zone, always Gregorian (the phone's calendar may be Japanese or Buddhist).
     public static func key(_ t: Date, _ calendar: Calendar) -> String {
@@ -51,6 +51,7 @@ public enum Days {
     /// Only points and pairs whose first point has `t >= from` count. Trips must be in time order.
     // shortcut: a pair straddling midnight counts wholly on the earlier day (one fix interval at most), upgrade if a day's total looks off
     public static func tally(points: [FilteredPoint], trips: [Trip], modes: [ModeStretch], smoothed: [Date: (lat: Double, lon: Double)],
+                             stays: [Span] = [],
                              from: Date, calendar: Calendar, into days: inout [String: DaySummary]) {
         var span: DateInterval?, current = ""
         // Keys formatted once per day, not per point.
@@ -65,9 +66,11 @@ public enum Days {
 
         let walks = modes.filter { ($0.mode == .walk || $0.mode == .run) && $0.confidence >= TravelModes.confident }
             .sorted { $0.start < $1.start }
-        var k = 0
+        var k = 0, s = 0
         for trip in trips {
             for (a, b) in zip(trip.points, trip.points.dropFirst()) where a.t >= from {
+                while s < stays.count, stays[s].end < b.t { s += 1 }
+                if s < stays.count, stays[s].start <= a.t { continue }
                 credit(a.t) { $0.movingTime += b.t.timeIntervalSince(a.t) }
             }
             // A rough point can be a kilometre off, so it counts only once smoothed: without them a day lost its whole train ride.
