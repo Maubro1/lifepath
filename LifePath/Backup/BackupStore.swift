@@ -123,20 +123,25 @@ import UIKit
         await refresh()
     }
 
-    func throwAway(_ item: BackupItem) async { await change("The backup couldn't be deleted.") { try $0.throwAway([item]) } }
-    func putBack(_ item: BackupItem) async { await change("The backup couldn't be put back.") { try $0.putBack(item) } }
+    func throwAway(_ item: BackupItem) async {
+        if await change("The backup couldn't be deleted.", { try $0.throwAway([item]) }) { DriveStore.shared.follow(Backups.file(item.name), trashed: true) }
+    }
+    func putBack(_ item: BackupItem) async {
+        if await change("The backup couldn't be put back.", { try $0.putBack(item) }) { DriveStore.shared.follow(Backups.file(item.name), trashed: false) }
+    }
     func emptyTrash() async {
         let all = trash
         await change("The trashcan couldn't be emptied.") { try $0.deleteForGood(all) }
     }
 
-    private func change(_ failed: String, _ body: @escaping @Sendable (BackupFolder) throws -> Void) async {
+    @discardableResult private func change(_ failed: String, _ body: @escaping @Sendable (BackupFolder) throws -> Void) async -> Bool {
         let folder = folder
         let worked = await Task.detached(priority: .userInitiated) { (try? body(folder)) != nil }.value
         problem = worked ? nil : failed
         await refresh()
         // Only what is still there counts as your last backup.
         settings.set(items.first?.name.date.timeIntervalSince1970 ?? 0, forKey: "lastBackup"); settings.set(Int(items.first?.bytes ?? 0), forKey: "lastBackupSize")
+        return worked
     }
 
     /// Screenshots: a folder with made-up backups, through the same code.

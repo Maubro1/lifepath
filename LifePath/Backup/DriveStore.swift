@@ -82,10 +82,21 @@ import UIKit
             net.dataTask(with: r).resume()
         }
         Self.token = nil; access = nil; account = nil; last = nil; problem = nil
-        for key in ["driveAccount", "driveLast", "driveFolder"] { settings.removeObject(forKey: key) }
+        for key in ["driveAccount", "driveLast", "driveFolder", "driveChanges"] { settings.removeObject(forKey: key) }
     }
 
     // MARK: Uploading
+
+    /// A backup deleted or put back on the iPhone: its copy in Drive follows, now or as soon as there is Wi-Fi.
+    func follow(_ file: String, trashed: Bool) {
+        guard account != nil, !DemoData.active else { return }
+        changes[file] = trashed
+        Task { await upload() }
+    }
+    private var changes: [String: Bool] {
+        get { settings.dictionary(forKey: "driveChanges") as? [String: Bool] ?? [:] }
+        set { settings.set(newValue, forKey: "driveChanges") }
+    }
 
     /// Everything newer than the last backup in Drive, oldest first, so a run cut short goes on where it was.
     func upload() async {
@@ -101,7 +112,12 @@ import UIKit
                 last = item.name.date
                 settings.set(item.name.date.timeIntervalSince1970, forKey: "driveLast")
             }
-            let there = try await files(in: home())
+            var all = try await files(in: home())
+            for (name, trashed) in changes {
+                for i in all.indices where all[i].name == name && all[i].trashed != trashed { try await trash(all[i], trashed); all[i].trashed = trashed }
+                if changes[name] == trashed { changes[name] = nil }   // changed again meanwhile: next time
+            }
+            let there = all.filter { $0.trashed != true }
             if settings.object(forKey: "backupApp") as? Bool ?? true {
                 let own = (try? folder.open { BackupFolder.files($0).filter { AppCopy.isOurs($0.lastPathComponent) } }) ?? []
                 for file in own where !there.contains(where: { $0.name == file.lastPathComponent }) { try await send(file, in: folder, to: home()) }
@@ -124,14 +140,14 @@ import UIKit
         }
     }
 
-    private struct File: Decodable { let id: String, name: String }
+    private struct File: Decodable { let id: String, name: String; var trashed: Bool? }
 
     private func files(in folder: String) async throws -> [File] {
         struct Page: Decodable { let files: [File]; let nextPageToken: String? }
         var all: [File] = [], next: String?
         repeat {
-            let page = try JSONDecoder().decode(Page.self, from: await call("GET", Self.query("files", ["q": "'\(folder)' in parents and trashed = false",
-                "fields": "nextPageToken,files(id,name)", "pageSize": "200", "pageToken": next])))
+            let page = try JSONDecoder().decode(Page.self, from: await call("GET", Self.query("files", ["q": "'\(folder)' in parents",
+                "fields": "nextPageToken,files(id,name,trashed)", "pageSize": "200", "pageToken": next])))
             all += page.files; next = page.nextPageToken
         } while next != nil
         return all
@@ -155,7 +171,8 @@ import UIKit
         return id
     }
 
-    private func trash(_ file: File) async throws { _ = try await call("PATCH", "files/\(file.id)", ["trashed": true]) }
+    /// Drive's own trashcan, which empties itself after 30 days.
+    private func trash(_ file: File, _ trashed: Bool = true) async throws { _ = try await call("PATCH", "files/\(file.id)", ["trashed": trashed]) }
 
     private func send(_ url: URL, in folder: BackupFolder, to parent: String) async throws {
         // A copy of our own: access to the owner's folder doesn't last through an upload.

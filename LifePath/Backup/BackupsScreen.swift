@@ -186,6 +186,8 @@ private struct TrashSheet: View {
                             }
                             .fullSeparator()
                         }
+                    } footer: {
+                        if DriveStore.shared.account != nil { Text("Copies in Google Drive go to Drive's own trashcan, for 30 days.") }
                     }
                     Section {
                         Button("Delete all permanently", systemImage: "trash", role: .destructive) { confirming = true }
