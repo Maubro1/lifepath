@@ -1050,6 +1050,9 @@ final class DiaryTests: XCTestCase {
         XCTAssertEqual(grown.filter { $0.kind == .outside }.count, 1)
         try diary.updateSpans(from: .distantPast, now: now)
         XCTAssertEqual(try diary.spans(), grown)
+        try diary.updateSpans(from: now, now: now)   // from the last stay on: its recorded time isn't stored twice
+        let recorded = { try diary.spans().filter { $0.kind == .recorded }.reduce(0) { $0 + $1.end.timeIntervalSince($1.start) } }
+        XCTAssertEqual(try recorded(), 59_400, accuracy: 700)
         try diary.deleteRecords(from: d(1_800_031_800), to: now, days: [])
         try diary.updateSpans(from: now, now: now)
         XCTAssertEqual(try diary.stays().count, 1)

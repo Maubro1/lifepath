@@ -9,7 +9,8 @@ phones = [d for rt, l in devs.items() if "iOS" in rt for d in l if d["name"].sta
 print(sorted(phones, key=lambda d: d["name"])[-1]["udid"])')
 echo "Simulator $UDID"
 xcodebuild build -project LifePath.xcodeproj -scheme LifePath -configuration Release -sdk iphonesimulator -destination "id=$UDID" \
-  -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO 2>&1 | tail -5
+  -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO > build.log 2>&1 || {
+  grep "error:" build.log | sort -u | head -10 | while read -r line; do echo "::error::$line"; done; exit 1; }
 APP=$(find build/sim/Build/Products -maxdepth 3 -name LifePath.app | head -1)
 xcrun simctl boot "$UDID" || true
 xcrun simctl bootstatus "$UDID" -b

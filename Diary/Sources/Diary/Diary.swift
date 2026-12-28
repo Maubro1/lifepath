@@ -319,7 +319,8 @@ public final class Diary: Sendable {
                 try db.execute(sql: "DELETE FROM \(table) WHERE tripStart >= ? AND tripStart < ?", arguments: [a, b])
             }
             try db.execute(sql: "DELETE FROM visit WHERE start < ? AND end >= ?", arguments: [b, a])
-            try db.execute(sql: "DELETE FROM span WHERE end >= ?", arguments: [a])   // the next count works them out again from here
+            try db.execute(sql: "DELETE FROM span WHERE start >= ?", arguments: [a])   // the next count works them out again from here
+            try db.execute(sql: "UPDATE span SET end = ? WHERE end > ?", arguments: [a, a])
             try db.execute(sql: "DELETE FROM activity WHERE t >= ? AND t < ?", arguments: [a, b])
             // iOS keeps the last week's steps and hands them over again on every run: `saveSteps` leaves these days out.
             let recent = Days.key(Date().addingTimeInterval(-8 * 86_400), .current)
@@ -1112,7 +1113,7 @@ public final class Diary: Sendable {
 
     /// Every table `merge` handles; `event` is never imported and `meta` is handled apart.
     public static let mergedTables = ["point", "activity", "way", "tile", "stop", "route", "daySteps", "place", "placeCell", "visit",
-                                      "smoothedPoint", "tripLine", "matchedStretch", "modeStretch", "segmentHit", "day"]
+                                      "smoothedPoint", "tripLine", "matchedStretch", "modeStretch", "segmentHit", "day", "span", "zone", "night"]
 
     /// Downloaded or counted again after a restore, never merged, so a backup leaves them out: they were a quarter of its size.
     public static let rebuiltTables = ["area", "areaTile", "areaProgress", "streetCovered", "routeTile", "coveredWay"]

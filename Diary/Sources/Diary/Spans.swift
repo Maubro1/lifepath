@@ -14,14 +14,18 @@ extension Diary {
     public func updateSpans(from: Date, now: Date = Date()) throws {
         let edge = try pool.read { db in try Double.fetchOne(db, sql: "SELECT MAX(end) FROM span") }
         var t0 = min(from, edge.map { Date(timeIntervalSince1970: $0) } ?? .distantPast)
-        if let a = try pool.read({ db in try Double.fetchOne(db, sql: "SELECT MIN(start) FROM span WHERE end >= ?", arguments: [t0.timeIntervalSince1970]) }) {
-            t0 = min(t0, Date(timeIntervalSince1970: a))
+        // From the start of the last stay that was already sure by then: what came before it can't change any more.
+        t0 = try pool.read { db in try Double.fetchOne(db, sql: "SELECT MAX(start) FROM span WHERE kind = 'stay' AND start <= ?", arguments: [t0.timeIntervalSince1970 - 600]) }
+            .map { Date(timeIntervalSince1970: $0) } ?? .distantPast
+        func clear(_ db: Database) throws {
+            try db.execute(sql: "DELETE FROM span WHERE start >= ?", arguments: [t0.timeIntervalSince1970])
+            try db.execute(sql: "UPDATE span SET end = ? WHERE end > ?", arguments: [t0.timeIntervalSince1970, t0.timeIntervalSince1970])
         }
         var fresh = true
         while true {
             try Task.checkCancellation()
             guard let first = try points(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180, after: t0.addingTimeInterval(-0.001), to: now, limit: 1).first?.t else {
-                if fresh { try pool.write { db in try db.execute(sql: "DELETE FROM span WHERE start >= ?", arguments: [t0.timeIntervalSince1970]) } }
+                if fresh { try pool.write { db in try clear(db) } }
                 return
             }
             var length: TimeInterval = 30 * 86_400, found: [Span] = [], cut: Date?, last = false
@@ -33,7 +37,7 @@ extension Diary {
                 length *= 2
             } while !last && cut == nil
             try pool.write { db in
-                if fresh { try db.execute(sql: "DELETE FROM span WHERE start >= ?", arguments: [t0.timeIntervalSince1970]) }
+                if fresh { try clear(db) }
                 for s in found where cut.map({ s.start < $0 }) ?? true {
                     try db.execute(sql: "INSERT OR REPLACE INTO span(kind, start, end, lat, lon) VALUES (?,?,?,?,?)",
                                    arguments: [s.kind.rawValue, s.start.timeIntervalSince1970, min(s.end, cut ?? s.end).timeIntervalSince1970, s.lat, s.lon])
