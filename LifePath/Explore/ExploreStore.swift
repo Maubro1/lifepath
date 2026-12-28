@@ -27,7 +27,8 @@ import SwiftUI
     private(set) var chosen: Spot?
     private(set) var view: Look?
     private(set) var loading = true
-    @ObservationIgnored private var points = -1, work: Task<Void, Never>?
+    @ObservationIgnored private var points = -1
+    @ObservationIgnored private var work: Task<Void, Never>?
 
     static let radius = 2400.0
 
