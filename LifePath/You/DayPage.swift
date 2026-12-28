@@ -177,7 +177,7 @@ struct DayPage: View {
         guard let diary = Recorder.shared.readDiary else { return }
         let day = day, bike = countCycling, places = PlaceService.shared.places
         let end = Calendar.current.date(byAdding: .day, value: 1, to: day)!, key = Days.key(day, .current), now = Date()
-        let names = Dictionary(places.filter { $0.isVisible(at: now) }.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        let names = Dictionary(places.filter { $0.isRecalled(at: now) }.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         // In the clock of where you were that day, also after a trip across time zones.
         moments = await Task.detached(priority: .userInitiated) { () -> DayMoments? in
             guard let local = try? diary.zones().days(from: day.addingTimeInterval(-86_400), to: end.addingTimeInterval(86_400)).first(where: { $0.key == key }),

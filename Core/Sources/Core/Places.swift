@@ -55,6 +55,9 @@ public struct Place: Sendable, Equatable, Codable, Identifiable {
         return !isCandidate && today - last <= hideAfterDays
     }
 
+    /// Whether it is told by name in days and nights gone by: a name you gave stays there, also when its pin has faded from the map.
+    public func isRecalled(at now: Date) -> Bool { isVisible(at: now) || (name != nil && kept != false) }
+
     /// Density peak: the cell with the most 3×3-smoothed weight; peaks within 10% of it go to the one with more recent weight.
     public var pin: (lat: Double, lon: Double)? {   // nil only for a place with no cells
         func smoothed(_ m: [PlaceCell: Double], _ c: PlaceCell) -> Double {

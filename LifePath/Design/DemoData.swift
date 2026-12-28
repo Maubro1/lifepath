@@ -148,7 +148,7 @@ enum DemoData {
         try diary.saveSteps(steps)
         let place = { (id: Int64, name: String, p: (lat: Double, lon: Double)) in
             Place(id: id, name: name, cells: [PlaceGrid.cell(lat: p.lat, lon: p.lon): 30 * 3600], updatedAt: now, lastVisit: now,
-                  totalSeconds: 30 * 3600, visits: 7, isCandidate: false, realDays: Set(0..<7))
+                  totalSeconds: 30 * 3600, visits: 7, isCandidate: false, realDays: Set((0..<7).map { Int((now.timeIntervalSince1970 + Double(TimeZone.current.secondsFromGMT())) / 86_400) - $0 }))
         }
         try diary.savePlaces([place(1, "Home", home), place(2, "Work", work)], removing: [])
         try diary.saveVisits(visits)

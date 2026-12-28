@@ -63,7 +63,7 @@ final class PlaceService: @unchecked Sendable {
 
     /// The pin at this spot, made now if there is none, ready to be named.
     @MainActor static func pin(lat: Double, lon: Double, placeId: Int64?) async -> Place? {
-        if let p = shared.places.first(where: { $0.id == placeId && $0.isVisible(at: Date()) }) { return p }
+        if let p = shared.places.first(where: { $0.id == placeId && $0.isRecalled(at: Date()) }) { return p }
         return await edit { try $0.makePin(lat: lat, lon: lon) } ?? nil
     }
 

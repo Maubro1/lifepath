@@ -71,6 +71,9 @@ final class PlacesTests: XCTestCase {
         XCTAssertEqual(h.hideAfterDays, 180)
         XCTAssertTrue(h.isVisible(at: day0 + (6 + 180) * day))
         XCTAssertFalse(h.isVisible(at: day0 + (6 + 181) * day))
+        var named = h, plain = h
+        named.name = "Cabin"; plain.name = nil
+        XCTAssertTrue(named.isRecalled(at: day0 + (6 + 181) * day)); XCTAssertFalse(plain.isRecalled(at: day0 + (6 + 181) * day))
         XCTAssertEqual(last, Places.day(day0 + 6 * day))   // the 14 h stay on day 5 runs past midnight
         XCTAssertFalse(h.isVisible(at: day0 + 300 * day))
     }

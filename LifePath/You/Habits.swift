@@ -10,13 +10,13 @@ struct HabitData: Sendable {
     var outside: [OutsideDay]
     var nights: [Night]
     var spots: [SleepSpot]            // most nights first
-    var names: [Int64: String]        // of visible places
+    var names: [Int64: String]        // of places on the map, or once named
 
     static func read(_ diary: Diary, now: Date = Date()) throws -> HabitData? {
         let spans = try diary.spans()
         guard let first = spans.first?.start else { return nil }
         let days = try diary.zones().days(from: first, to: now)
-        let places = try diary.places().filter { $0.isVisible(at: now) }
+        let places = try diary.places().filter { $0.isRecalled(at: now) }
         let pins = places.compactMap { p in p.pin.map { (id: p.id, lat: $0.lat, lon: $0.lon) } }
         let known = Nights.find(days, stays: try diary.stays().map { ($0.span, $0.placeId) }, pins: pins, fixed: try diary.nightsByHand())
         // Most nights first, so a spot's colour says how much of home it is.

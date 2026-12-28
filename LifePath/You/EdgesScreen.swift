@@ -102,10 +102,20 @@ struct EdgesScreen: View {
         return [("North", n), ("East", e), ("South", s), ("West", w)]
     }
 
+    /// Directions that end at the same spot share one label.
+    private static func labels(_ ways: [(name: String, corner: EdgeCorner)], _ at: (Double, Double) -> CGPoint) -> [(name: String, at: CGPoint)] {
+        var out: [(name: String, at: CGPoint)] = []
+        for w in ways {
+            let p = at(w.corner.lat, w.corner.lon)
+            if let i = out.firstIndex(where: { hypot($0.at.x - p.x, $0.at.y - p.y) < 40 }) { out[i].name += " and " + w.name.lowercased() } else { out.append((w.name, p)) }
+        }
+        return out
+    }
+
     private func picture(_ w: World) -> some View {
         let outline = all ? w.edges.all : w.edges.everyday
         return GeometryReader { g in
-            let at = WorldShape.project(outline, g.size, margin: 44), ways = Self.directions(outline)
+            let at = WorldShape.project(outline, g.size, margin: 44), ways = Self.directions(outline), labels = Self.labels(ways, at)
             ZStack(alignment: .topLeading) {
                 WorldShape(outline: outline, lines: all ? [] : w.lines, inner: all ? w.edges.everyday : [], margin: 44)
                 let home = at(w.home.lat, w.home.lon)
@@ -120,17 +130,18 @@ struct EdgesScreen: View {
                     .buttonStyle(.plain).position(p)
                     .accessibilityLabel("\(c.day.formatted(.dateTime.day().month(.wide).year())), \(distance(c, w))")
                 }
-                ForEach(ways, id: \.name) { way in
-                    let p = at(way.corner.lat, way.corner.lon)
+                ForEach(labels, id: \.name) { way in
+                    let p = way.at, half: CGFloat = way.name.contains(" ") ? 56 : 24
                     let aside: CGFloat = way.name == "East" ? 8 : way.name == "West" ? -8 : 0
-                    let x: CGFloat = min(max(p.x + aside, 24), g.size.width - 24)
-                    let y: CGFloat = way.name == "South" ? p.y + 20 : p.y - 20
+                    let x: CGFloat = min(max(p.x + aside, half), g.size.width - half)
+                    let y: CGFloat = way.name.hasPrefix("South") ? p.y + 20 : p.y - 20
                     Text(way.name).font(.footnote.weight(.semibold)).foregroundStyle(Color.ink)
                         .position(x: x, y: y)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
         }
+        .padding(.bottom, w.edges.furthest == nil ? 0 : 44)   // the button's own strip
         .frame(height: 340)
         .background(Color.card, in: .rect(cornerRadius: 22, style: .continuous))
         .overlay(alignment: .bottom) {
