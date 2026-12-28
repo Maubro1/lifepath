@@ -9,6 +9,7 @@ struct DayPage: View {
     @State private var story: [StoryItem] = []
     @State private var facts: (distance: Double, moving: TimeInterval, steps: Int?, new: Int)?
     @State private var picture: UIImage?
+    @State private var tried = false   // the picture is made, or can't be: until then its spot is kept, so nothing jumps
     @State private var frame: DaySnapshot.Frame?
     @State private var moments: DayMoments?
     @State private var at = 12.0
@@ -24,7 +25,7 @@ struct DayPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(spacing: 0) {
-                    if facts == nil || picture != nil { map }
+                    if !tried || picture != nil { map }
                     if let moments {
                         DayStrip(moments: moments, at: $at) { stay in
                             Task { renaming = await PlaceService.pin(lat: stay.lat, lon: stay.lon, placeId: stay.placeId) }
@@ -88,7 +89,7 @@ struct DayPage: View {
             GeometryReader { g in
                 ZStack(alignment: .topLeading) {
                     Rectangle().fill(Color.inset)
-                    if let picture { Image(uiImage: picture).resizable().frame(width: g.size.width, height: g.size.height) }
+                    if let picture { Image(uiImage: picture).resizable().frame(width: g.size.width, height: g.size.height) } else { ProgressView().frame(width: g.size.width, height: g.size.height) }
                     if let frame, let p = moments?.position(at: at) {
                         Circle().fill(Color.satsuma).stroke(Color.page, lineWidth: 3).frame(width: 18, height: 18)
                             .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
@@ -220,6 +221,7 @@ struct DayPage: View {
         }
         picture = await DaySnapshot.image(key: key, lines: shown, dark: scheme == .dark, size: Self.shape)
         frame = DaySnapshot.frame(key: key, lines: shown, dark: scheme == .dark, size: Self.shape)
+        tried = true
     }
 }
 
