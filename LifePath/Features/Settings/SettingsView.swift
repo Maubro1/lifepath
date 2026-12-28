@@ -192,11 +192,11 @@ struct SettingsView: View {
             else { Text("Deleting LifePath deletes your diary. Only a backup in another folder brings it back.") }
         }
         Section {
-            Button { exportingTracks = true } label: { IconRow(icon: "square.and.arrow.up", title: "Export your trips") }
+            Button { exportingTracks = true } label: { IconRow(icon: "square.and.arrow.up", title: "Export your trips") }.fullSeparator()
                 .accessibilityHint("For other map and fitness apps")
                 .sheet(isPresented: $exportingTracks) { ExportSheet() }
             Button(role: .destructive) { deletingDays = true } label: {
-                HStack(spacing: 14) { Image(systemName: "trash").frame(width: 26).accessibilityHidden(true); Text("Delete days…") }.foregroundStyle(Color(UIColor(Palette.cherry)))
+                IconRow(icon: "trash", title: "Delete days…", danger: true).fullSeparator()
             }
                 .sheet(isPresented: $deletingDays) { DeletePeriodSheet() }
         }

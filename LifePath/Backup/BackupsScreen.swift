@@ -6,10 +6,13 @@ import UniformTypeIdentifiers
 struct IconRow: View {
     let icon: String, title: String
     var value: String?
+    var danger = false
+    @ScaledMetric private var width = 26.0   // grows with the text
+    private var cherry: Color? { danger ? Color(UIColor(Palette.cherry)) : nil }
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: icon).foregroundStyle(Color.satsuma).frame(width: 26).accessibilityHidden(true)
-            if let value { InfoRow(title, value: value) } else { Text(title).foregroundStyle(Color.ink) }
+            Image(systemName: icon).foregroundStyle(cherry ?? .satsuma).frame(width: width).accessibilityHidden(true)
+            if let value { InfoRow(title, value: value) } else { Text(title).foregroundStyle(cherry ?? .ink) }
         }
     }
 }
@@ -84,7 +87,7 @@ struct BackupsScreen: View {
                          value: store.moving ? "Moving your backups…" : safety, busy: store.moving, button: "Change") { picking = true }
                     .disabled(store.moving || store.saving)
                 if drive.available {
-                    PlaceRow(icon: "externaldrive.badge.icloud", title: "Google Drive", value: driveLine, busy: drive.busy,
+                    PlaceRow(icon: "externaldrive", title: "Google Drive", value: driveLine, busy: drive.busy,
                              button: drive.account == nil ? "Sign in" : "Sign out") {
                         if drive.account == nil { Task { await drive.connect() } } else { drive.disconnect() }
                     }
@@ -148,6 +151,10 @@ struct BackupsScreen: View {
     private func count(_ n: Int) -> String { n == 1 ? "1 backup" : "\(n) backups" }
 
     static func date(_ d: Date) -> String {
+        let c = Calendar.current
+        if !c.isDateInToday(d), !c.isDateInYesterday(d), c.isDate(d, equalTo: Date(), toGranularity: .year) {   // this year needs no year: it fits on one line
+            return d.formatted(.dateTime.day().month().hour().minute())
+        }
         let f = DateFormatter()
         f.dateStyle = .medium; f.timeStyle = .short; f.doesRelativeDateFormatting = true
         return f.string(from: d)
