@@ -136,7 +136,7 @@ struct BackupsScreen: View {
 
     private var driveLine: String {
         guard let account = drive.account else { return "A second copy of every backup" }
-        return drive.busy ? "Uploading…" : account + (drive.last.map { "\nNewest there: \(Self.date($0))" } ?? "")
+        return drive.busy ? "Uploading…" : account + (drive.last.map { "\nLast: \(Self.date($0))" } ?? "")
     }
     private var safety: String {
         switch store.folder.kind {
