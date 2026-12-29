@@ -257,7 +257,7 @@ struct ExploreScreen: View {
     private var panel: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Picker("Look at", selection: Binding(get: { lens }, set: look)) { ForEach(ReachMap.Lens.allCases) { Text($0 == .door ? "\(minutes) minutes" : $0.rawValue).tag($0) } }
+                Picker("Look at", selection: Binding(get: { lens }, set: { look($0) })) { ForEach(ReachMap.Lens.allCases) { Text($0 == .door ? "\(minutes) minutes" : $0.rawValue).tag($0) } }
                     .pickerStyle(.segmented).controlSize(.large)
                 if let v = store.view { said(v); cards(v) } else if store.loading {
                     ProgressView("Looking at your streets").frame(maxWidth: .infinity).padding(.top, 24)
