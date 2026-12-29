@@ -46,8 +46,8 @@ private struct Root: View {
         if settings.onboarded || startedBefore {
             TabView(selection: $nav.tab) {
                 Tab("Map", systemImage: "map", value: 0) { MapScreen() }
-                Tab("You", systemImage: "person.crop.circle", value: 1) { YouScreen() }
                 Tab("Explore", systemImage: "binoculars", value: 2) { ExploreScreen() }
+                Tab("You", systemImage: "person.crop.circle", value: 1) { YouScreen() }
             }
         } else { OnboardingView() }
     }
