@@ -515,6 +515,11 @@ struct MapScreen: View {
         .overlay(alignment: .bottom) { bottom.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 } }
         .onAppear { onScreen = true; if DemoData.argument("-layers") != nil { choosingLayers = true }; if DemoData.argument("-progress") != nil { Processing.shared.sample() } }   // screenshots of the panel
         .onDisappear { onScreen = false }
+        .onChange(of: loader.here) { old, h in   // screenshots of the town and of a place
+            guard DemoData.active, old == nil, let h else { return }
+            if DemoData.argument("-town") != nil { openCity = CityRef(id: h.cityId) }
+            if DemoData.argument("-pin") != nil { openPlace = loader.data?.places.first { $0.name != nil } }
+        }
         .onChange(of: visible, initial: true) { _, v in loader.setActive(v) }
         .onChange(of: mode, initial: true) { _, m in loader.options.mode = m }
         .onChange(of: loader.options) { _, o in
