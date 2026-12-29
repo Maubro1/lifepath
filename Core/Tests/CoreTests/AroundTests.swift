@@ -95,6 +95,11 @@ final class AroundTests: XCTestCase {
         XCTAssertFalse(other.streets.contains { $0.name == "East 0" })
         let turn = other.street(at: 40)
         XCTAssertEqual(turn.now, "North -5"); XCTAssertEqual(turn.distance, 60, accuracy: 1)
+        XCTAssertEqual(abs(other.turn(at: 40)), 90, accuracy: 3)
+        XCTAssertEqual(other.reversed.turn(at: 0), -other.turn(at: other.length - other.streets.last!.length - 40), accuracy: 2)
+        XCTAssertEqual(other.found(at: other.length).metres, other.new, accuracy: 1); XCTAssertEqual(other.found(at: 0).metres, 0)
+        let through = try XCTUnwrap(a.way(from: street[0], to: street[1], through: p(0, 300)))
+        XCTAssertEqual(through.length, 1600, accuracy: 10)
         // A round of 400 m that ends in the street it began in: at the start you are not nearly done.
         let c = [p(0, 0), p(100, 0), p(100, 100), p(0, 100), p(0, 0)]
         var round = other; round.coords = c; round.length = 400

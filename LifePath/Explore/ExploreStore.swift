@@ -14,12 +14,13 @@ import SwiftUI
     }
     struct Look: Sendable {
         var around: Around
-        var spots: [Around.Spot]
+        var paths: ReachPaths
         var side: Around.Side?
-        var unseen: [(name: String, away: Double)]
+        var rounds: [Around.Walk]     // about half an hour, in different directions
         var ways: UsualWays?
         var toName: String?
         var untaken: Around.Walk?
+        var between: (around: Around, paths: ReachPaths)?     // the streets between both ends, to pull another way through
         var lastHere: Date?      // only for where you are now, somewhere you rarely come
     }
 
@@ -77,7 +78,7 @@ import SwiftUI
 
     private nonisolated static func look(_ diary: Diary, _ s: Spot) throws -> Look? {
         guard let a = try diary.around(lat: s.lat, lon: s.lon, radius: radius) else { return nil }
-        var v = Look(around: a, spots: a.whiteSpots(), side: a.side(), unseen: a.unseen(minutes: 10))
+        var v = Look(around: a, paths: ReachPaths(a), side: a.side(), rounds: a.rounds(minutes: 30, most: 3))
         if s.id == 0 {
             let near = try diary.spans().filter { $0.kind == .stay && Geo.distance($0.lat, $0.lon, s.lat, s.lon) < 3000 }
             let days = Set(near.map { Calendar.current.startOfDay(for: $0.start) }).filter { $0 < Date().addingTimeInterval(-14 * 86_400) }
@@ -88,7 +89,8 @@ import SwiftUI
             let far = Geo.distance(u.home.lat, u.home.lon, u.to.lat, u.to.lon)
             if far < 8000 {
                 let mid = (lat: (u.home.lat + u.to.lat) / 2, lon: (u.home.lon + u.to.lon) / 2)
-                v.untaken = try diary.around(lat: mid.lat, lon: mid.lon, radius: far / 2 + 900)?.untaken(from: u.home, to: u.to, taken: u.ways.flatMap(\.lines))
+                v.between = try diary.around(lat: mid.lat, lon: mid.lon, radius: far / 2 + 900).map { ($0, ReachPaths($0, whole: false)) }
+                v.untaken = v.between?.around.untaken(from: u.home, to: u.to, taken: u.ways.flatMap(\.lines))
             }
         }
         return v
@@ -111,15 +113,21 @@ import SwiftUI
 struct OpenWalk: Codable, Equatable {
     var lat: [Double], lon: [Double]
     var names: [String?], lengths: [Double]
+    var fresh: [[Double]], freshNames: [String?]
     var length: Double, new: Double
     var home: [Double]
     var started = Date(), done = 0.0, goingHome = false
 
     init(_ w: Around.Walk, home: (lat: Double, lon: Double)) {
         lat = w.coords.map(\.lat); lon = w.coords.map(\.lon); names = w.streets.map(\.name); lengths = w.streets.map(\.length)
+        fresh = w.fresh.map { [$0.from, $0.to] }; freshNames = w.fresh.map(\.name)
         length = w.length; new = w.new; self.home = [home.lat, home.lon]
     }
-    var walk: Around.Walk { Around.Walk(coords: Array(zip(lat, lon)).map { (lat: $0.0, lon: $0.1) }, length: length, new: new, streets: Array(zip(names, lengths)).map { (name: $0.0, length: $0.1) }) }
+    var walk: Around.Walk {
+        var w = Around.Walk(coords: Array(zip(lat, lon)).map { (lat: $0.0, lon: $0.1) }, length: length, new: new, streets: Array(zip(names, lengths)).map { (name: $0.0, length: $0.1) })
+        w.fresh = Array(zip(fresh, freshNames)).map { (from: $0.0[0], to: $0.0[1], name: $0.1) }
+        return w
+    }
 
     private static let file = URL.applicationSupportDirectory.appending(path: "walk.json")
     static func load() -> OpenWalk? {

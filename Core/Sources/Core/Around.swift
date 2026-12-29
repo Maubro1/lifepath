@@ -31,6 +31,7 @@ public struct Around: Sendable {
         public var coords: [(lat: Double, lon: Double)]
         public var length, new: Double      // m
         public var streets: [(name: String?, length: Double)]   // in walking order
+        public var fresh: [(from: Double, to: Double, name: String?)] = []   // the stretches that are new to you, m along the line
 
         public init(coords: [(lat: Double, lon: Double)], length: Double, new: Double, streets: [(name: String?, length: Double)]) {
             self.coords = coords; self.length = length; self.new = new; self.streets = streets
@@ -39,11 +40,46 @@ public struct Around: Sendable {
         /// Blocks in walking order, each with the corner it is entered at.
         init(_ path: [(block: Block, from: Int)], new: Double) {
             coords = []; streets = []; length = 0; self.new = new
+            var seen: Set<[Int]> = []
             for (b, from) in path {
                 coords += (b.a == from ? b.coords : b.coords.reversed()).dropFirst(coords.isEmpty ? 0 : 1)
                 if let l = streets.last, l.name == b.name { streets[streets.count - 1].length += b.length } else { streets.append((b.name, b.length)) }
+                if b.counts, !b.been, seen.insert([b.a, b.b, Int(b.length)]).inserted { fresh.append((length, length + b.length, b.name)) }
                 length += b.length
             }
+        }
+
+        /// The same walk from the other end.
+        public var reversed: Walk {
+            var w = self
+            w.coords.reverse(); w.streets.reverse()
+            w.fresh = fresh.reversed().map { (length - $0.to, length - $0.from, $0.name) }
+            return w
+        }
+
+        /// How much was new up to `done` m, and in how many streets.
+        public func found(at done: Double) -> (metres: Double, streets: Int) {
+            let done = fresh.map { ($0.name, max(0, min($0.to, done) - $0.from)) }.filter { $0.1 > 0 }
+            var each: [String: Double] = [:]
+            for (n, m) in done { if let n { each[n, default: 0] += m } }
+            return (done.reduce(0) { $0 + $1.1 }, each.values.filter { $0 > 60 }.count)
+        }
+
+        /// What you do where the next street begins: degrees to the right, below zero to the left.
+        public func turn(at done: Double) -> Double {
+            let at = done + street(at: done).distance
+            func spot(_ m: Double) -> (lat: Double, lon: Double) {
+                var left = m
+                for (p, q) in zip(coords, coords.dropFirst()) {
+                    let d = hypot((q.lon - p.lon) * PlaceGrid.mPerLat * cos(p.lat * .pi / 180), (q.lat - p.lat) * PlaceGrid.mPerLat)   // the blocks' own measure
+                    if left <= d, d > 0 { let f = max(0, left) / d; return (p.lat + (q.lat - p.lat) * f, p.lon + (q.lon - p.lon) * f) }
+                    left -= d
+                }
+                return coords[coords.count - 1]
+            }
+            let a = spot(at - 15), b = spot(at), c = spot(at + 15), k = cos(b.lat * .pi / 180)
+            let into = atan2((b.lon - a.lon) * k, b.lat - a.lat), out = atan2((c.lon - b.lon) * k, c.lat - b.lat)
+            return ((out - into) * 180 / .pi + 540).truncatingRemainder(dividingBy: 360) - 180
         }
 
         /// How far along you are at a spot, never jumping ahead to where the round passes the same street later on. `off`: m from the line.
@@ -266,7 +302,8 @@ public struct Around: Sendable {
     public var outings: Int { days.reduce(into: Set<Int>()) { $0.formUnion($1) }.count }
 
     /// What lies 18 degrees either side of a direction: days you went there, streets still new to you, and whether you were there at all.
-    public func beam(_ degrees: Double) -> (days: Int, new: Double, been: Bool) {
+    public func beam(_ to: Double) -> (days: Int, new: Double, been: Bool) {
+        let degrees = (to.truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360)
         func off(_ d: Double) -> Double { abs((d - degrees + 900).truncatingRemainder(dividingBy: 360) - 180) }
         var all = Set<Int>(), new = 0.0
         for k in 0..<72 where off(Double(k) * 5 + 2.5) <= 18 { all.formUnion(days[k]) }
@@ -424,6 +461,16 @@ public struct Around: Sendable {
 
     /// The shortest way on foot.
     public func way(from a: (lat: Double, lon: Double), to b: (lat: Double, lon: Double)) -> Walk? { way(from: a, to: b) { blocks[$0].length } }
+
+    /// A way past a spot under your finger.
+    public func way(from a: (lat: Double, lon: Double), to b: (lat: Double, lon: Double), through p: (lat: Double, lon: Double)) -> Walk? {
+        guard let one = way(from: a, to: p), let two = way(from: p, to: b) else { return nil }
+        var w = one
+        w.coords += two.coords.dropFirst(); w.streets += two.streets
+        w.fresh += two.fresh.map { (one.length + $0.from, one.length + $0.to, $0.name) }
+        w.length += two.length; w.new += two.new
+        return w
+    }
 
     /// A way that keeps off the `taken` ones, for at most a quarter more than the shortest; nil when there is none that differs for half of it.
     public func untaken(from a: (lat: Double, lon: Double), to b: (lat: Double, lon: Double), taken: [[(lat: Double, lon: Double)]]) -> Walk? {

@@ -366,7 +366,9 @@ private struct Band: View, Animatable {
             }
             return most
         }
-        let angles = ((a + b).map { atan2($0.y - c.y, $0.x - c.x) } + (0..<72).map { Double($0) * .pi / 36 - .pi }).sorted()
+        var angles: [Double] = (0..<72).map { Double($0) * .pi / 36 - .pi }
+        for p in a + b { angles.append(Double(atan2(p.y - c.y, p.x - c.x))) }
+        angles.sort()
         return angles.map { z in
             let x = cos(z), y = sin(z), from = reach(a, x, y), r = max(0, from + (reach(b, x, y) - from) * k)
             return CGPoint(x: c.x + x * r, y: c.y + y * r)
