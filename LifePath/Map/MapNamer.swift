@@ -140,7 +140,16 @@ actor NameSource {
     private struct Part { var streets: [Street], stations: [(x: Double, y: Double)] }
     private var parts: [Tile: Part] = [:]
     private var passes = MapPasses(), counted = Set<Tile>(), countedTo: Date?
+    private var centres: [Int64: MKMapPoint?] = [:]   // of cities; nil: not known
     private var files: [MapFile]?, looked = Date.distantPast
+
+    private func centre(of id: Int64, _ diary: Diary) -> MKMapPoint? {
+        if let c = centres[id] { return c }
+        let c = (files ?? []).lazy.compactMap { try? $0.centre(of: id) }.first ?? (try? diary.centre(of: id))
+        let p = c.map { MKMapPoint(CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon)) }
+        centres[id] = .some(p)
+        return p
+    }
 
     func names(_ v: NameView, labels: MapLabels, own: Bool, sights: [Sight], pins: [Place], old: [MapName], calm: Bool, diary: Diary) -> (names: [MapName], apple: Bool) {
         if labels == .off { return ([], false) }
@@ -245,9 +254,10 @@ actor NameSource {
             }
             // Those that fill a fair part of the screen; a city only from where the street names stop, neighbourhoods only in All (owner, 27 Dec).
             for z in sized.filter({ city($0) ? metres > NameSource.streetsUpTo : labels == .all && $0.across < v.width * 2 }).sorted(by: { ($0.across, $0.n.id) > ($1.across, $1.n.id) }) {
-                let p = v.screen(z.x, z.y), size = NameLook.size(z.n.name, .area)
+                let at = city(z) ? centre(of: z.n.id, diary) ?? MKMapPoint(x: z.x, y: z.y) : MKMapPoint(x: z.x, y: z.y)
+                let p = v.screen(at.x, at.y), size = NameLook.size(z.n.name, .area)
                 guard near(p), size.width < z.across * 1.2 else { continue }
-                add(MapName(id: "a\(z.n.id)", text: z.n.name, kind: .area, x: z.x, y: z.y, angle: 0, left: false), size, gap: 10,
+                add(MapName(id: "a\(z.n.id)", text: z.n.name, kind: .area, x: at.x, y: at.y, angle: 0, left: false), size, gap: 10,
                     spots: [(0, 0), (0, -24), (0, 24), (-40, 0), (40, 0), (0, -48), (0, 48)].map { .init(x: p.x + $0.0, y: p.y + $0.1) })
             }
             if labels != .mine {

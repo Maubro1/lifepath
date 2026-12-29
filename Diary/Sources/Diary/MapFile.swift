@@ -60,6 +60,19 @@ public final class MapFile: Sendable {
         }
     }
 
+    /// Where the name of a city goes (`CityCentre`); nil when it isn't in this file.
+    public func centre(of id: Int64) throws -> (lat: Double, lon: Double)? {
+        guard let data = try queue.read({ db in try Data.fetchOne(db, sql: "SELECT data FROM area WHERE id = ?", arguments: [id]) }) else { return nil }
+        let city = try MapPack.decodeArea(Self.inflate(data)), b = city.bounds
+        let a = Tile(lat: b.minLat, lon: b.minLon), z = Tile(lat: b.maxLat, lon: b.maxLon)
+        // How many bytes a tile takes says how much lies on it, without reading it.
+        let weights = try queue.read { db in
+            try Row.fetchAll(db, sql: "SELECT x, y, length(data) AS n FROM tile WHERE partial = 0 AND x BETWEEN ? AND ? AND y BETWEEN ? AND ?", arguments: [a.x - 1, z.x + 1, a.y - 1, z.y + 1])
+                .reduce(into: [Tile: Double]()) { $0[Tile(x: $1["x"], y: $1["y"])] = $1["n"] ?? 0 }
+        }
+        return CityCentre.find(city, weights: weights) { t in (try? tile(t))?.ways ?? [] }
+    }
+
     /// The public-transport routes with a stop within 400 m of both ends of a ride, as the servers are asked (`Transit` needs one within
     /// 250 m); nil when the file does not hold the whole tile of both ends.
     public func routes(from p: (lat: Double, lon: Double), to q: (lat: Double, lon: Double)) throws -> [Route]? {
