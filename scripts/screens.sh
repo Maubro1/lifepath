@@ -22,7 +22,7 @@ mkdir -p screens
 film() { # name, arguments
   xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -appearance light "${@:2}"; sleep 5
   xcrun simctl io "$UDID" recordVideo --codec h264 --force "screens/$1.mp4" & P=$!
-  sleep 42; kill -INT $P; wait $P || true
+  sleep 42; kill -INT $P; for i in $(seq 20); do kill -0 $P 2>/dev/null || break; sleep 1; done; kill -9 $P 2>/dev/null || true
 }
 film warm -screen streets -lag 1
 film lag -screen streets -lag 1
