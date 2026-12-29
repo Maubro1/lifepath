@@ -322,16 +322,23 @@ struct TrackMapView: UIViewRepresentable {
             guard !centered, let loc = userLocation.location else { return }
             centered = true
             map.setRegion(MKCoordinateRegion(center: loc.coordinate, latitudinalMeters: 1500, longitudinalMeters: 1500), animated: false)
+            if DemoData.argument("-lag") != nil { Task { try? await Task.sleep(for: .seconds(4)); _ = LagProbe(map) } }
         }
 
         func mapView(_ map: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            if annotation is LagProbe.Spot {
+                let v = LagProbe.HookView(annotation: annotation, reuseIdentifier: nil)
+                v.frame = CGRect(x: 0, y: 0, width: 24, height: 24); v.backgroundColor = .cyan; v.displayPriority = .required
+                (v.layer as? LagProbe.HookLayer)?.hook = { [weak map] in if let map, let l = LagProbe.shared { l.byHook.moved(map) } }
+                return v
+            }
             if let a = annotation as? NameAnnotation {
                 let v = map.dequeueReusableAnnotationView(withIdentifier: "name") as? NameMarkerView ?? NameMarkerView(annotation: a, reuseIdentifier: "name")
                 v.annotation = a
                 v.show(a.name, on: ground, heading: heading)
                 return v
             }
-            if let a = annotation as? MapAnchor { return MapAnchorView(a) { [weak self, weak map] in if let self, let map { fog.moved(); spotlight.moved(map) } } }
+            if let a = annotation as? MapAnchor { return MapAnchorView(a) { [weak self, weak map] in if let self, let map { fog.moved(); spotlight.moved(map); if let l = LagProbe.shared { l.byDelegate.moved(map) } } } }
             guard let a = annotation as? PlaceAnnotation else { return nil }   // nil keeps the system's own location dot
             let v = map.dequeueReusableAnnotationView(withIdentifier: "place") as? PlaceMarkerView
                 ?? PlaceMarkerView(annotation: a, reuseIdentifier: "place")
@@ -370,6 +377,9 @@ struct TrackMapView: UIViewRepresentable {
         }
 
         func mapView(_ map: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            if let l = LagProbe.shared, overlay === l.overlay || overlay === l.shade {
+                let r = MKPolygonRenderer(polygon: overlay as! MKPolygon); r.fillColor = overlay === l.shade ? UIColor(white: 0, alpha: 0.5) : .red; return r
+            }
             if overlay === lines { return linesRenderer }
             if let s = overlay as? SpotShapes { return s.renderer }
             if let r = shapes.renderer(for: overlay) { return r }

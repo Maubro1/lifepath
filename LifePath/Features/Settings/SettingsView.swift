@@ -83,9 +83,15 @@ struct SettingsView: View {
                 Color.clear.fileExporter(isPresented: $exporting, document: report, contentType: .plainText, defaultFilename: filename) { _ in }
             }
             .navigationDestination(isPresented: $showingBackups) { BackupsScreen() }
+            .navigationDestination(isPresented: .constant(DemoData.argument("-sheet") == "behind")) { DiagnosticsView(pointsToday: pointsToday) }
             .task {
                 await backups.refresh()
                 if DemoData.argument("-backups") != nil { showingBackups = true }
+                switch DemoData.argument("-sheet") {
+                case "export": exportingTracks = true
+                case "delete": deletingDays = true
+                default: break
+                }
             }
             .alert("Backup failed", isPresented: Binding { backupError != nil } set: { if !$0 { backupError = nil } }) {} message: {
                 Text(backupError ?? "")

@@ -13,6 +13,7 @@ concurrency:
 # A tag ending in -intel builds on GitHub's Intel Macs (same Xcode), which have their own queue: for when no macos-26 one is free.
 jobs:
   test:
+    if: false   # photo branch: the release tests this code
     runs-on: ${{ endsWith(github.ref_name, '-intel') && 'macos-26-intel' || 'macos-26' }}
     steps:
       - uses: actions/checkout@v4
@@ -114,4 +115,4 @@ jobs:
           git checkout -q -b screens
           git add .
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Screens for ${GITHUB_SHA}"
-          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" screens
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" screens:photos-${{ github.ref_name }}
