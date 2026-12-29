@@ -42,7 +42,10 @@ final class LayerRenderer: MKOverlayRenderer, @unchecked Sendable {
 
     override func draw(_ mapRect: MKMapRect, zoomScale: MKZoomScale, in context: CGContext) {
         lock.lock(); let c = content; lock.unlock()
-        c?.draw(mapRect, scale: zoomScale, in: context, renderer: self)
+        guard DemoData.argument("-log") != nil, let c else { c?.draw(mapRect, scale: zoomScale, in: context, renderer: self); return }
+        let t = CACurrentMediaTime()
+        c.draw(mapRect, scale: zoomScale, in: context, renderer: self)
+        print("DRAW \(c.style) items \(c.items.count) here \(c.items.values.filter { $0.intersects(mapRect) }.count) scale \(zoomScale) device \(context.ctm.a) \(Int((CACurrentMediaTime() - t) * 1000)) ms"); fflush(stdout)
     }
 }
 

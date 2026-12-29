@@ -105,7 +105,7 @@ jobs:
         run: |
           bash scripts/xcodegen.sh
       - name: Screenshots
-        timeout-minutes: 75   # a simulator that hangs would hold a Mac for six hours
+        timeout-minutes: 120   # a simulator that hangs would hold a Mac for six hours
         run: bash scripts/screens.sh
       - name: Publish to the screens branch
         if: always()   # also what was made before a failure

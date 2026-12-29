@@ -33,6 +33,22 @@ film() { # name, arguments; the recorder may hang while it closes its file, the 
   sleep 40; kill -INT $R; for i in $(seq 90); do kill -0 $R 2>/dev/null || break; sleep 1; done; kill -9 $R 2>/dev/null || true
 }
 case "$GITHUB_REF_NAME" in
+*look*)
+  shot warm $M -screen streets; rm -f screens/warm-*
+  # Why no lines By speed: what is drawn, how long it takes, and the map after one, two and three minutes.
+  for c in speed age; do
+    xcrun simctl launch --console-pty --terminate-running-process "$UDID" app.lifepath.LifePath -demo -appearance "$appearance" -screen streets -log 1 -lineColour "By $c" > screens/log-$c.txt 2>&1 &
+    for k in 1 2 3; do sleep 60; xcrun simctl io "$UDID" screenshot "screens/04-$c$k-$appearance.png" || true; done
+  done
+  shot 02-fogspots $M -screen fog -whiteSpots YES
+  shot 14-minutes $M -screen explore -lens 0
+  shot 19-ways $P -screen explore -page ways
+  shot 59-export $P -screen settings -sheet export
+  shot 60-delete $P -screen settings -sheet delete
+  xcrun simctl ui "$UDID" content_size accessibility-extra-large
+  shot 71-outside-large $P -screen outside
+  shot 73-explore-large $M -screen explore
+  shot 74-day-large $M -screen day;;
 *film*)
   shot warm $M -screen streets; rm -f screens/warm-*
   film streets -screen streets -lag 1

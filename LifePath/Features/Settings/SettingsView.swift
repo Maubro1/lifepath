@@ -87,6 +87,7 @@ struct SettingsView: View {
             .task {
                 await backups.refresh()
                 if DemoData.argument("-backups") != nil { showingBackups = true }
+                if DemoData.argument("-sheet") != nil { try? await Task.sleep(for: .seconds(2)) }
                 switch DemoData.argument("-sheet") {
                 case "export": exportingTracks = true
                 case "delete": deletingDays = true
