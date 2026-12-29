@@ -410,7 +410,9 @@ final class CreditedMapView: MKMapView {
 
 /// A saved place: a small ink square on a paper edge, its name below from city zoom inward.
 final class PlaceMarkerView: MKAnnotationView {
-    let square = UIView(), label = UILabel()
+    let square = UIImageView(), label = UILabel()
+    private var size: CGFloat = 0
+    private static let clear: CGFloat = 2   // around the square
 
     /// On a photo the name is white with a dark edge, like the others there. In Heat the glow marks the place: the square would cover its
     /// hottest part (owner, 26 Dec); it can still be tapped.
@@ -423,9 +425,6 @@ final class PlaceMarkerView: MKAnnotationView {
     override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
         super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
         displayPriority = .required   // every place at every zoom
-        square.backgroundColor = UIColor(Palette.text)
-        square.layer.borderColor = UIColor(Palette.card).cgColor
-        square.layer.borderWidth = 2
         label.font = .preferredFont(forTextStyle: .caption2)
         label.adjustsFontForContentSizeCategory = true
         label.textColor = UIColor(Palette.text)
@@ -442,15 +441,27 @@ final class PlaceMarkerView: MKAnnotationView {
         label.text = name
         label.isHidden = !named
         label.sizeToFit()
-        let w = max(size, label.bounds.width)
-        frame = CGRect(x: 0, y: 0, width: w, height: size + 2 + label.bounds.height)
-        square.frame = CGRect(x: (w - size) / 2, y: 0, width: size, height: size)
-        label.frame = CGRect(x: 0, y: size + 2, width: w, height: label.bounds.height)
-        centerOffset = CGPoint(x: 0, y: (label.bounds.height + 2) / 2)   // the square sits on the place
+        let w = max(size, label.bounds.width.rounded(.up)), h = label.bounds.height.rounded(.up)
+        frame = CGRect(x: 0, y: 0, width: w, height: size + 2 + h)
+        square.frame = CGRect(x: (w - size) / 2, y: 0, width: size, height: size).insetBy(dx: -Self.clear, dy: -Self.clear)
+        label.frame = CGRect(x: 0, y: size + 2, width: w, height: h)
+        centerOffset = CGPoint(x: 0, y: (h + 2) / 2)   // the square sits on the place
+        if size != self.size { self.size = size; draw() }
+    }
+
+    /// A picture with clear space around it: the hard edges of a plain view jump from pixel to pixel while the map moves, so the square
+    /// flickered (owner, 29 Dec); those inside a picture glide.
+    private func draw() {
+        guard size > 0 else { return }
+        let whole = CGRect(x: 0, y: 0, width: size + 2 * Self.clear, height: size + 2 * Self.clear), inner = whole.insetBy(dx: Self.clear, dy: Self.clear)
+        square.image = UIGraphicsImageRenderer(size: whole.size).image { c in
+            UIColor(Palette.card).resolvedColor(with: traitCollection).setFill(); c.fill(inner)
+            UIColor(Palette.text).resolvedColor(with: traitCollection).setFill(); c.fill(inner.insetBy(dx: 2, dy: 2))
+        }
     }
 
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         super.traitCollectionDidChange(previous)
-        square.layer.borderColor = UIColor(Palette.card).cgColor   // a CGColor does not follow the appearance by itself
+        draw()   // a picture does not follow the appearance by itself
     }
 }
