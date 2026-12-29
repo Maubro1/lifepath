@@ -97,15 +97,15 @@ import SwiftUI
     }
 
     /// White spots around every place you are at often, for the map.
-    nonisolated static func whiteSpots(_ diary: Diary) -> [[(lat: Double, lon: Double)]] {
-        var out: [Around.Spot] = []
+    nonisolated static func whiteSpots(_ diary: Diary) -> [WhiteSpot] {
+        var out: [WhiteSpot] = []
         for s in (try? spots(diary, here: nil)) ?? [] {
             guard !Task.isCancelled else { return [] }
             let found = (try? diary.around(lat: s.lat, lon: s.lon, radius: radius))?.whiteSpots() ?? []
             // Two homes near each other see the same ones.
-            out += found.filter { f in !out.contains { Geo.distance($0.lat, $0.lon, f.lat, f.lon) < 60 } }
+            out += found.filter { f in !out.contains { Geo.distance($0.spot.lat, $0.spot.lon, f.lat, f.lon) < 60 } }.map { WhiteSpot(spot: $0, from: s) }
         }
-        return out.map(\.ring)
+        return out
     }
 }
 

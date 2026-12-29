@@ -485,6 +485,7 @@ struct MapScreen: View {
     @AppStorage("showFastTrips") private var showFast = true
     @AppStorage("whiteSpots") private var whiteSpots = false
     @State private var spots = WhiteSpots()
+    @State private var openSpot: WhiteSpot?
     @State private var onScreen = false
     @State private var choosingDates = false
     @State private var choosingLayers = false
@@ -506,7 +507,7 @@ struct MapScreen: View {
         TrackMapView(data: loader.data, mode: mode, colour: colour, lineWidth: lineWidth, lineOften: lineOften, dark: scheme == .dark, satellite: satellite, labels: labels,
                      visible: visible, onRegion: { region, width, still in loader.regionChanged(region, width: width, still: still) },
                      onPlace: { id in openPlace = loader.data?.places.first { $0.id == id } },
-                     target: target, onLayers: { choosingLayers = true }, bottomInset: panelHeight, whiteSpots: spots)
+                     target: target, onLayers: { choosingLayers = true }, bottomInset: panelHeight, whiteSpots: spots, onSpot: { openSpot = $0 })
         .ignoresSafeArea()   // behind the status bar and the tab bar
         }
         .overlay(alignment: .topLeading) { chip }
@@ -531,16 +532,17 @@ struct MapScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: PlaceService.changed)) { _ in loader.dataChanged() }
         .onReceive(NotificationCenter.default.publisher(for: Recorder.pointsSaved)) { _ in loader.pointsSaved() }   // no-op unless visible
         .sheet(item: $openPlace, onDismiss: { loader.reload() }) { PlaceSheet(place: $0) }
+        .sheet(item: $openSpot) { SpotCard(spot: $0) }
         .sheet(item: $openCity) { ref in PlaceCard(cityId: ref.id) { area in openCity = nil; light(area) } }
         .sheet(isPresented: $choosingLayers) {
             LayersSheet(colour: $colour, satellite: $satellite, labels: $labels, period: $loader.options.filter, showSlow: $showSlow, showFast: $showFast, whiteSpots: $whiteSpots,
                         chooseDates: { choosingLayers = false; choosingDates = true })
         }
         .task(id: whiteSpots && visible) {
-            guard whiteSpots else { if !spots.rings.isEmpty { spots = WhiteSpots(rings: [], round: spots.round + 1) }; return }
+            guard whiteSpots else { if !spots.all.isEmpty { spots = WhiteSpots(all: [], round: spots.round + 1) }; return }
             guard visible, let diary = Recorder.shared.readDiary else { return }
             let found = await Task.detached(priority: .utility) { ExploreStore.whiteSpots(diary) }.value
-            if !Task.isCancelled { spots = WhiteSpots(rings: found, round: spots.round + 1) }
+            if !Task.isCancelled { spots = WhiteSpots(all: found, round: spots.round + 1); if DemoData.argument("-spot") != nil { openSpot = found.first } }
         }
         .onChange(of: loader.options.filter) { _, f in if f == .custom { choosingDates = true } }
         .sheet(isPresented: $choosingDates) { dates }

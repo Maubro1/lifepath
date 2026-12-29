@@ -39,6 +39,7 @@ struct TrackMapView: UIViewRepresentable {
     var onLayers: @MainActor () -> Void = {}
     var bottomInset: CGFloat = 0                 // the floating panel: Apple's logo and Legal link sit just above it
     var whiteSpots = WhiteSpots()
+    var onSpot: @MainActor (WhiteSpot) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -64,6 +65,9 @@ struct TrackMapView: UIViewRepresentable {
         map.addOverlay(c.heat, level: .aboveRoads)
         map.addOverlay(c.lines, level: .aboveLabels)
         c.namer.show = { [weak c, weak map] names, apple in if let c, let map { c.show(names, apple: apple, on: map) } }
+        let twice = UITapGestureRecognizer(), once = UITapGestureRecognizer(target: c, action: #selector(Coordinator.tapped))
+        twice.numberOfTapsRequired = 2; once.require(toFail: twice)   // twice zooms in
+        for g in [twice, once] { g.cancelsTouchesInView = false; g.delegate = c; map.addGestureRecognizer(g) }
         map.showsCompass = false   // the column below owns the compass, so it never overlaps the locate button
         // One column, top right: layers, locate, compass (only when rotated); fixed 8 pt gaps.
         let layers = UIButton(type: .system, primaryAction: UIAction { [weak c] _ in c?.parent.onLayers() })
@@ -123,7 +127,12 @@ struct TrackMapView: UIViewRepresentable {
             }
             if let a = target.area { c.spotlight.show(a, on: map) } else { c.spotlight.leave() }
         }
-        if c.shownSpots != whiteSpots.round, map.bounds.width > 0 { c.shownSpots = whiteSpots.round; c.spots.set(whiteSpots.rings, on: map) }
+        if c.shownSpots != whiteSpots.round, map.bounds.width > 0 { 
+            c.shownSpots = whiteSpots.round
+            if let old = c.spots { map.removeOverlay(old) }
+            c.spots = SpotShapes.of(whiteSpots.all)
+            if let new = c.spots { map.addOverlay(new, level: .aboveRoads) }
+        }
         if c.style?.satellite != satellite || c.style?.names != (satellite && c.appleNames) {
             c.style = (satellite, satellite && c.appleNames)
             map.preferredConfiguration = Self.style(satellite: satellite, names: c.appleNames)
@@ -192,7 +201,7 @@ struct TrackMapView: UIViewRepresentable {
         map.addAnnotations(fresh)
     }
 
-    @MainActor final class Coordinator: NSObject, MKMapViewDelegate {
+    @MainActor final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
         var parent: TrackMapView
         var shownGeneration = -1
         var shownColour = LineColour.plain
@@ -206,7 +215,8 @@ struct TrackMapView: UIViewRepresentable {
         var shownMode = MapMode.streets
         private var heading = 0.0
         var flown: UUID?
-        let spotlight = AreaSpotlight(), spots = SpotsCover()
+        let spotlight = AreaSpotlight()
+        var spots: SpotShapes?
         var shownSpots = -1   // the round of white spots last drawn
         var shownPockets = 0   // the closed pockets in the fog last set
         var inset: CGFloat = -1   // the bottom margin last set
@@ -301,7 +311,7 @@ struct TrackMapView: UIViewRepresentable {
         /// Many times a second while the map moves: only checks whether the next part must be loaded.
         func mapViewDidChangeVisibleRegion(_ map: MKMapView) {
             parent.onRegion(map.region, Double(map.bounds.width), false)
-            shapes.moved(); fog.moved(); spots.moved(map); spotlight.moved(map)
+            shapes.moved(); fog.moved(); spotlight.moved(map)
             findNames(map, still: false)
         }
 
@@ -331,6 +341,25 @@ struct TrackMapView: UIViewRepresentable {
             return v
         }
 
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+        /// Pins and buttons keep their own taps.
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            var v = touch.view
+            while let w = v, !(w is MKMapView) { if w is MKAnnotationView || w is UIControl { return false }; v = w.superview }
+            return true
+        }
+
+        /// A white spot under the finger, the smallest one when they lie over each other.
+        @objc func tapped(_ g: UITapGestureRecognizer) {
+            guard let map = g.view as? MKMapView, let spots else { return }
+            let p = MKMapPoint(map.convert(g.location(in: map), toCoordinateFrom: map))
+            let all = zip(spots.polygons, spots.shown).filter { shape, _ in
+                let r = MKPolygonRenderer(polygon: shape)
+                return r.path?.contains(r.point(for: p)) ?? false
+            }
+            if let hit = all.min(by: { $0.0.boundingMapRect.width < $1.0.boundingMapRect.width }) { parent.onSpot(hit.1) }
+        }
+
         func mapView(_ map: MKMapView, didSelect annotation: MKAnnotation) {
             guard let a = annotation as? PlaceAnnotation else { return }
             map.deselectAnnotation(a, animated: false)
@@ -339,6 +368,7 @@ struct TrackMapView: UIViewRepresentable {
 
         func mapView(_ map: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             if overlay === lines { return linesRenderer }
+            if let s = overlay as? SpotShapes { return s.renderer }
             if let r = shapes.renderer(for: overlay) { return r }
             if let shape = overlay as? MKMultiPolygon {
                 let r = MKMultiPolygonRenderer(multiPolygon: shape)
