@@ -19,7 +19,6 @@ public enum Palette {
     public static let cherry = Hex(light: 0xB2362C, dark: 0xE86A5B)
     public static let mustard = Hex(light: 0xB07D12, dark: 0xE7B547)
     public static let sunlight = Hex(light: 0xFBE9C8, dark: 0x54462A)   // the hours the sun is up
-    public static let dusk = Hex(light: 0x4A3730, dark: 0xE3D3BE)       // outside after dark
     public static let earth = Hex(light: 0x6E4636, dark: 0xA67F6B)
     public static let sand = Hex(light: 0xDBA98A, dark: 0xE3BDA0)
     public static let unsure = Hex(light: 0x8E8E93, dark: 0x8E8E93)

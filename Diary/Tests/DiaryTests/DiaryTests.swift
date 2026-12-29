@@ -443,6 +443,11 @@ final class DiaryTests: XCTestCase {
         let been = around.blocks.filter(\.been).reduce(0) { $0 + $1.length }
         XCTAssertEqual(been, 200, accuracy: 25)
         XCTAssertEqual(around.blocks.reduce(0) { $0 + $1.length }, 800, accuracy: 10)
+        // The same streets as a town: half of one walked, the other crosses it there.
+        let ring = [(-900.0, -900.0), (-900, 900), (900, 900), (900, -900), (-900, -900)].map { Geo.offset(lat: 52, lon: 5, north: $0.0, east: $0.1) }
+        let town = Area(id: 10, level: 8, name: "Town", rings: [ring], holes: [])
+        try diary.saveAreas([town])
+        XCTAssertEqual(try diary.town(town, bike: false).streets.map(\.kind), [.corner, .corner])
     }
 
     func testStreetsWalkedRespectBike() throws {

@@ -28,7 +28,6 @@ enum Format {
         let t = clock(Double(h % 24))
         return t.hasSuffix("M") || t.contains("\u{202F}") ? t.replacing(":00", with: "") : "\(h):00"
     }
-    static func hours(_ h: Int) -> String { "\(clock(Double(h))) to \(clock(Double(h + 1)))" }
 
     /// "yyyy-MM-dd" keys are Gregorian; the date is that day's start in the current calendar.
     static func date(_ key: String) -> Date? {

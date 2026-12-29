@@ -22,7 +22,6 @@ extension Color {
     static let muted = Color(UIColor(Palette.muted))
     static let satsuma = Color(UIColor(Palette.satsuma))
     static let sunlight = Color(UIColor(Palette.sunlight))
-    static let dusk = Color(UIColor(Palette.dusk))
     static let earth = Color(UIColor(Palette.earth))
     static let tripLine = Color(UIColor(Palette.line))
 }
