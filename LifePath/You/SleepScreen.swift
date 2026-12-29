@@ -8,8 +8,10 @@ struct SleepWeeks: View {
     let data: HabitData
     let weeks: Int
     var lit: Int?   // one place lit, the rest pale
+    var tight = false   // closer together, so as many weeks fit above and below the open palette
     let tap: ((_ nights: ArraySlice<Night>) -> Void)?
-    @ScaledMetric private var bar: CGFloat = 30
+    @ScaledMetric private var tall: CGFloat = 30
+    private var bar: CGFloat { tight ? tall * 0.8 : tall }
 
     private struct Piece: Identifiable { var id: Int; var column: Int; var nights: ArraySlice<Night>; var goesOn: Bool; var cameFrom: Bool; var length: Int }
 
@@ -173,6 +175,9 @@ struct SleepScreen: View {
     @State private var data: HabitData?
     @State private var months = DemoData.argument("-months") != nil
     @State private var lit = DemoData.argument("-lit").flatMap(Int.init)
+    @State private var painting = DemoData.argument("-colours") != nil   // the palette: swipe the calendar down to open it, up to close it
+    @State private var lent = false      // `lit` came with the palette and goes with it
+    @State private var touched: CGFloat?   // where the calendar was when the finger came down
     @State private var top: Int?   // the first night of the topmost week in view
     @State private var opened: Place?
     @State private var asking: Night?
@@ -202,7 +207,7 @@ struct SleepScreen: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
                     ForEach(d.spots.indices, id: \.self) { i in
-                        Button { withAnimation(.snappy) { lit = lit == i ? nil : i } } label: {
+                        Button { withAnimation(.snappy) { lit = lit == i && !painting ? nil : i; lent = lent && painting } } label: {
                             HStack(spacing: 8) {
                                 Circle().fill(d.colour(i)).frame(width: 11, height: 11)
                                 Text(d.name(i)).foregroundStyle(Color.ink)
@@ -221,7 +226,8 @@ struct SleepScreen: View {
                 .padding(.horizontal, 16)
             }
             .scrollIndicators(.hidden)
-            if let lit { swatches(d, lit) }
+            if painting { swatches(d, lit ?? 0) }
+            Button(painting ? "Close colors" : "Colors") { paint(!painting) }.buttonStyle(Handle()).frame(maxWidth: .infinity)
             if !months {
                 HStack(spacing: 0) {
                     ForEach(0..<7, id: \.self) { n in
@@ -232,6 +238,30 @@ struct SleepScreen: View {
             }
         }
         .padding(.top, 8).padding(.bottom, 6)
+        .contentShape(.rect)
+        .simultaneousGesture(DragGesture(minimumDistance: 16).onEnded { g in
+            let y = g.translation.height
+            if abs(y) > 24, abs(y) > 1.5 * abs(g.translation.width) { paint(y > 0) }
+        })
+        .sensoryFeedback(.selection, trigger: painting)
+    }
+
+    private func paint(_ on: Bool) {
+        guard on != painting else { return }
+        withAnimation(.snappy) {
+            if on, lit == nil { lit = 0; lent = true }
+            if !on, lent { lit = nil; lent = false }
+            painting = on
+        }
+    }
+
+    /// The short bar that says there is something to pull out.
+    private struct Handle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            Capsule().fill(Color.muted.opacity(configuration.isPressed ? 0.8 : 0.4)).frame(width: 36, height: 5)
+                .frame(width: 88, height: 22).contentShape(.rect)
+                .accessibilityRepresentation { configuration.label }
+        }
     }
 
     /// The palette, for the place that is lit.
@@ -262,12 +292,12 @@ struct SleepScreen: View {
             ScrollView {
                 Group {
                     if months {
-                        SleepMonths(data: d, lit: lit) { n in
+                        SleepMonths(data: d, lit: painting ? nil : lit) { n in
                             months = false
                             Task { try? await Task.sleep(for: .milliseconds(50)); reader.scrollTo(week(d, n), anchor: .top) }
                         }
                     } else {
-                        SleepWeeks(data: d, weeks: .max, lit: lit) { nights in
+                        SleepWeeks(data: d, weeks: .max, lit: painting ? nil : lit, tight: painting) { nights in
                             guard let n = nights.first else { return }
                             if n.byHand || n.spot == nil { asking = n } else { open(d.spots[n.spot!]) }
                         }
@@ -279,6 +309,13 @@ struct SleepScreen: View {
             .defaultScrollAnchor(d.nights.count > 35 ? .bottom : .top)
             .defaultScrollAnchor(.top, for: .alignment)   // a short list begins at the top
             .scrollPosition(id: $top, anchor: .top)
+            .onScrollPhaseChange { _, phase, context in
+                touched = phase == .interacting ? context.geometry.contentOffset.y + context.geometry.contentInsets.top : nil
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in
+                guard let touched else { return }
+                if y < -44 { paint(true) } else if y - touched > 24 { paint(false) }   // pulled down past its first week, or pushed up
+            }
             .disabled(busy)
             .overlay { if busy { ProgressView().controlSize(.large) } }
         }
