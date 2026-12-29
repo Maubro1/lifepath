@@ -19,34 +19,67 @@ xcrun simctl privacy "$UDID" grant location-always app.lifepath.LifePath || true
 xcrun simctl location "$UDID" set 52.0880,5.1660 || true
 xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
 mkdir -p screens
-WAIT=20; if [ "$(uname -m)" = x86_64 ]; then WAIT=60; fi
-for appearance in light dark; do
-  xcrun simctl ui "$UDID" appearance "$appearance"
-  shot() { xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -appearance "$appearance" "${@:2}"; sleep "${SECS:-25}"; xcrun simctl io "$UDID" screenshot "screens/$1-$appearance.png"; }
-  SECS="$WAIT" shot explore -screen explore
-  shot surprise -screen explore -surprise 1
-  shot side -screen explore -lens 1
-  shot dark -screen explore -lens 2
-  shot walk -screen explore -page walk
-  shot ways -screen explore -page ways
-  shot walking -screen explore -walk 1
-  shot walked -screen explore -walk 1 -done 1
-  shot town -screen streets -town 1
-  shot nearly -screen streets -town 1 -kind 1
-  shot corner1 -screen streets -town 1 -kind 2
-  shot spots -screen streets -whiteSpots YES
-  shot spot -screen streets -whiteSpots YES -spot 1
-  shot place -screen streets -pin 1
-  shot months -screen sleep -months 1
-  shot outside -screen outside
-  shot outday -screen outside -pick 12 -days 40
-  shot outhour -screen outside -hour 17 -byMonth 1
-  shot edges -screen edges
-  shot corner -screen edges -corner 1
-  shot pull -screen edges -pull 1
-  shot far -screen edges -all 1
-  shot you -screen you
-  xcrun simctl ui "$UDID" content_size accessibility-extra-large; shot outhuge -screen outside; shot edgeshuge -screen edges; shot explorehuge -screen explore; shot walkhuge -screen explore -page walk
-  xcrun simctl ui "$UDID" content_size large
-done
+# One part of the app in one appearance per Mac: the branch name says which (whole-map-light-intel).
+case "$GITHUB_REF_NAME" in *dark*) appearance=dark;; *) appearance=light;; esac
+xcrun simctl ui "$UDID" appearance "$appearance"
+shot() { # name, seconds, arguments
+  xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -appearance "$appearance" "${@:3}" || true
+  sleep "$2"; xcrun simctl io "$UDID" screenshot "screens/$1-$appearance.png" || true
+}
+M=40; P=15; if [ "$(uname -m)" = x86_64 ]; then M=60; P=25; fi
+case "$GITHUB_REF_NAME" in
+*map*)
+  shot warm $M -screen streets; rm -f screens/warm-*
+  shot 01-streets $M -screen streets
+  shot 02-fog $M -screen fog
+  shot 03-heat $M -screen heat
+  shot 04-speed $M -screen streets -lineColour "By speed"
+  shot 05-layers $M -screen streets -layers 2
+  shot 06-dates $M -screen streets -dates 1
+  shot 07-working $M -screen streets -progress 1
+  shot 08-spots $M -screen streets -whiteSpots YES
+  shot 09-spot $M -screen streets -whiteSpots YES -spot 1
+  shot 10-town $M -screen streets -town 1
+  shot 11-nearly $M -screen streets -town 1 -kind 1
+  shot 12-corner $M -screen streets -town 1 -kind 2
+  shot 13-place $M -screen streets -pin 1
+  shot 14-explore $M -screen explore
+  shot 15-side $P -screen explore -lens 1
+  shot 16-dark $P -screen explore -lens 2
+  shot 17-surprise $P -screen explore -surprise 1
+  shot 18-walk $P -screen explore -page walk
+  shot 19-ways $P -screen explore -page ways
+  shot 20-walking $P -screen explore -walk 1
+  shot 21-walked $P -screen explore -walk 1 -done 1;;
+*)
+  shot warm $M -screen you; rm -f screens/warm-*
+  shot 30-you $P -screen you
+  shot 31-little $P -screen you -little 1
+  shot 32-districts $P -screen you -districts 1
+  shot 33-day $M -screen day
+  shot 34-sleep $P -screen sleep
+  shot 35-months $P -screen sleep -months 1
+  shot 36-ask $M -screen sleep -ask 1
+  shot 37-outside $P -screen outside
+  shot 38-outday $P -screen outside -pick 12 -days 40
+  shot 39-outhour $P -screen outside -hour 17 -byMonth 1
+  shot 40-edges $P -screen edges
+  shot 41-corner $P -screen edges -corner 1
+  shot 42-pull $P -screen edges -pull 1
+  shot 43-far $P -screen edges -all 1
+  shot 50-settings $P -screen settings
+  for part in data map lines end; do shot 51-settings-$part $P -screen settings -scroll $part; done
+  shot 55-maps $P -screen settings -scroll map -map ready
+  shot 56-backups $P -screen settings -backups 1 -drive on
+  shot 57-trash $P -screen settings -backups trash
+  shot 58-restore $P -screen settings -scroll data -restore 1
+  shot 59-export $P -screen settings -sheet export
+  shot 60-delete $P -screen settings -sheet delete
+  shot 61-behind $P -screen settings -sheet behind
+  xcrun simctl ui "$UDID" content_size accessibility-extra-large
+  shot 70-you-large $P -screen you
+  shot 71-outside-large $P -screen outside
+  shot 72-edges-large $P -screen edges
+  shot 73-explore-large $P -screen explore;;
+esac
 ls -l screens

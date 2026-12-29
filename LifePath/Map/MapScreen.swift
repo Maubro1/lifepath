@@ -513,7 +513,7 @@ struct MapScreen: View {
         .overlay(alignment: .topLeading) { chip }
         .overlay(alignment: .bottomTrailing) { MapCredit(satellite: satellite).padding(.bottom, panelHeight) }
         .overlay(alignment: .bottom) { bottom.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 } }
-        .onAppear { onScreen = true; if DemoData.argument("-layers") != nil { choosingLayers = true }; if DemoData.argument("-progress") != nil { Processing.shared.sample() } }   // screenshots of the panel
+        .onAppear { onScreen = true; if DemoData.argument("-dates") != nil { choosingDates = true }; if DemoData.argument("-layers") != nil { choosingLayers = true }; if DemoData.argument("-progress") != nil { Processing.shared.sample() } }   // screenshots of the panel
         .onDisappear { onScreen = false }
         .onChange(of: loader.here) { old, h in   // screenshots of the town and of a place
             guard DemoData.active, old == nil, let h else { return }
