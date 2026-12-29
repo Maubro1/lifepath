@@ -13,6 +13,8 @@ public struct Span: Sendable, Equatable {
 }
 
 public enum Spans {
+    static let silence: TimeInterval = 1800    // resting stores a point at least every 15 min, so half an hour without one is a gap
+
     /// `vehicles`: stretches the trips call a ride. A second witness only: a tram in traffic is as slow as a bike.
     public static func find(_ points: [FilteredPoint], vehicles: [(start: Date, end: Date)]) -> [Span] {
         let stays = Stays.find(points).map { Span(kind: .stay, start: $0.start, end: $0.end, lat: $0.lat, lon: $0.lon) }
@@ -24,7 +26,7 @@ public enum Spans {
         var out: [Span] = []
         for p in points {
             let midnight = Date(timeIntervalSince1970: (p.t.timeIntervalSince1970 / 86_400).rounded(.down) * 86_400)
-            if let last = out.last, p.t.timeIntervalSince(last.end) <= DayStory.silence {
+            if let last = out.last, p.t.timeIntervalSince(last.end) <= silence {
                 if last.start >= midnight { out[out.count - 1].end = p.t; continue }
                 out[out.count - 1].end = midnight
                 out.append(Span(kind: .recorded, start: midnight, end: p.t, lat: p.lat, lon: p.lon))

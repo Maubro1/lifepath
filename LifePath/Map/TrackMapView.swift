@@ -44,7 +44,7 @@ struct TrackMapView: UIViewRepresentable {
 
     /// Muted, so LifePath's own layers carry the colour. Shops, sights and all names on a photo are left to `MapNamer`; `names`: except
     /// on a photo far out or where no streets are stored.
-    private static func style(satellite: Bool, names: Bool) -> MKMapConfiguration {
+    static func style(satellite: Bool, names: Bool) -> MKMapConfiguration {
         if satellite {
             guard names else { return MKImageryMapConfiguration() }
             let c = MKHybridMapConfiguration()
@@ -354,12 +354,14 @@ struct TrackMapView: UIViewRepresentable {
 /// The map with Apple's logo and its Legal link small, as far from the side of the screen as from the panel below (owner, 26 Dec).
 final class CreditedMapView: MKMapView {
     var panel: CGFloat = 0 { didSet { setNeedsLayout() } }   // the floating panel's height above the safe area
+    var onLayout: () -> Void = {}
 
     override func layoutSubviews() {
         // Found by name, as MapKit has no way to size them: under another name they stay as Apple draws them.
         let credits = subviews.filter { v in ["Logo", "Attribution"].contains { String(describing: type(of: v)).contains($0) } }
         for v in credits { v.transform = .identity }   // MapKit places them unscaled
         super.layoutSubviews()
+        onLayout()
         // Shrunk as one piece, so the logo and "Legal" stay on one line the way Apple lines them up.
         let shown = credits.filter { $0.frame.width > 0 }
         guard let left = shown.map(\.frame.minX).min(),
