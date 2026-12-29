@@ -57,7 +57,7 @@ struct PlaceCard: View {
             .navigationTitle(shown?.name ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(isPresented: $choosing) {
-                if let next, let look = next.look { ChooseWalk(view: look, from: next.from, ways: false, given: next.walk) { walking = $0 } }
+                if let look = next?.look, let walk = next?.walk { ChooseWalk(view: look, given: walk) { walking = $0 } }
             }
         }
         .fullScreenCover(item: $walking) { WalkScreen(open: $0) }
@@ -208,7 +208,7 @@ struct PlaceCard: View {
             guard let b = best else { return nil }
             guard b.d < ExploreStore.radius * 0.8, let a = try? diary.around(lat: b.from.lat, lon: b.from.lon, radius: ExploreStore.radius),
                   let k = a.block(near: b.at, within: 40), let w = a.there(k) else { return (b.name, b.at, nil, nil, b.from) }
-            return (b.name, b.at, w, ExploreStore.Look(around: a, paths: ReachPaths(a, whole: false), side: nil, rounds: [w]), b.from)
+            return (b.name, b.at, w, ExploreStore.Look(around: a, paths: ReachPaths(a, whole: false), side: nil), b.from)
         }.value
         guard !Task.isCancelled, let found else { return }
         withAnimation(still ? nil : .snappy) { next = (found.0, town.point(found.1), found.2, found.3, found.4) }
