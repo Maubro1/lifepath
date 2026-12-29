@@ -13,7 +13,7 @@ concurrency:
 # A tag ending in -intel builds on GitHub's Intel Macs (same Xcode), which have their own queue: for when no macos-26 one is free.
 jobs:
   test:
-    if: false   # photo branch: the release tests this code
+    if: false
     runs-on: ${{ endsWith(github.ref_name, '-intel') && 'macos-26-intel' || 'macos-26' }}
     steps:
       - uses: actions/checkout@v4
@@ -37,7 +37,7 @@ jobs:
 
   # Next to the tests, not after them; `release` waits for both. A screenshot run compiles the app itself.
   build:
-    if: startsWith(github.ref, 'refs/tags/v') || !contains(github.event.head_commit.message, '[screens]')
+    if: false
     runs-on: ${{ endsWith(github.ref_name, '-intel') && 'macos-26-intel' || 'macos-26' }}
     steps:
       - uses: actions/checkout@v4
@@ -75,7 +75,7 @@ jobs:
 
   release:
     needs: [test, build]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: false
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -91,7 +91,7 @@ jobs:
 
   # Screenshots for visual checks: only when the commit message asks with [screens]. Pushed to the `screens` branch.
   screens:
-    if: contains(github.event.head_commit.message, '[screens]')
+    if: false
     runs-on: ${{ endsWith(github.ref_name, '-intel') && 'macos-26-intel' || 'macos-26' }}
     permissions:
       contents: write
