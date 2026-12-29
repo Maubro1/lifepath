@@ -44,8 +44,22 @@ final class LocalDaysTests: XCTestCase {
         XCTAssertEqual(o[0].recorded, [0...24])
         XCTAssertEqual(o[0].light[0].upperBound, 16.5, accuracy: 0.06)
         XCTAssertEqual(o[0].dark[0].upperBound, 18)
-        let f = Outside.facts(o)
-        XCTAssertEqual(f.hours[16] + f.hours[17], 2, accuracy: 0.001); XCTAssertEqual(f.usual!, 2, accuracy: 0.001); XCTAssertEqual(f.firstOut, 16)
+    }
+
+    func testUsualHoursCountDaysNotMinutes() {
+        let days = Zones([(.distantPast, "Europe/Amsterdam")]).days(from: t("2026-11-02T12:00:00Z"), to: t("2026-12-06T12:00:00Z"))
+        XCTAssertEqual(days.count, 35)   // Monday to Sunday, five weeks
+        // One long afternoon, and a short walk at 18:00 on every other day; one day hardly recorded.
+        let set = OutsideDays(days.enumerated().map { i, d in
+            OutsideDay(day: d, recorded: i == 3 ? [0...5] : [0...24], sun: 8...17, light: i == 0 ? [12...17] : [], dark: i == 0 || i == 3 ? [] : [18.1...18.6])
+        })
+        XCTAssertEqual(set.weeks.map(\.days.count), [7, 7, 7, 7, 7]); XCTAssertEqual(set.months.map(\.days.count), [29, 6])
+        let f = set.facts(0..<35)
+        XCTAssertEqual(f.peak, 18..<19); XCTAssertEqual(f.hours[18].out, 33); XCTAssertEqual(f.hours[18].of, 34)
+        XCTAssertEqual(f.usual!, 0.5, accuracy: 0.001); XCTAssertEqual(f.full, 34); XCTAssertEqual(f.daylight!, 5 / (5 + 33 * 0.5), accuracy: 0.001)
+        XCTAssertNil(set.facts(0..<6).peak); XCTAssertNil(set.facts(0..<4).usual)
+        XCTAssertTrue(set.ready); XCTAssertNil(set.weeks[0].quarters.first(where: { $0 == nil }) ?? nil)
+        XCTAssertGreaterThan(set.weeks[1].quarters[73]!, 0.9); XCTAssertEqual(OutsideDays([]).facts(0..<0).full, 0)
     }
 
     func testNightsAtAPinAtANamelessSpotFilledInAndUnknown() {

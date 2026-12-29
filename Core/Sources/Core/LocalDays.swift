@@ -79,15 +79,6 @@ public struct OutsideDay: Sendable, Equatable {
     public var outside: Double { (light + dark).reduce(0) { $0 + $1.upperBound - $1.lowerBound } }
 }
 
-public struct OutsideFacts: Sendable, Equatable {
-    public var hours: [Double]        // hours outside per hour of the clock, all days together
-    public var busiest: Int?
-    public var usual: Double?         // hours outside on the middle one of the well recorded days
-    public var daylight: Double?      // share
-    public var firstOut, lastIn: Double?
-    public var days: Int              // well recorded ones
-}
-
 public enum Outside {
     /// `spans` in time order, of every kind, overlapping `days`.
     public static func days(_ days: [LocalDay], _ spans: [Span]) -> [OutsideDay] {
@@ -128,21 +119,6 @@ public enum Outside {
             if let l = out.last, x.lowerBound <= l.upperBound + 0.02 { out[out.count - 1] = l.lowerBound...max(l.upperBound, x.upperBound) } else { out.append(x) }
         }
         return out
-    }
-
-    public static func facts(_ days: [OutsideDay]) -> OutsideFacts {
-        var hours = [Double](repeating: 0, count: 24), light = 0.0, all = 0.0, first: [Double] = [], last: [Double] = [], usual: [Double] = []
-        for d in days {
-            let out = (d.light + d.dark).sorted { $0.lowerBound < $1.lowerBound }
-            for o in out { for h in Int(o.lowerBound)..<min(24, Int(o.upperBound.rounded(.up))) { hours[h] += min(o.upperBound, Double(h + 1)) - max(o.lowerBound, Double(h)) } }
-            light += d.light.reduce(0) { $0 + $1.upperBound - $1.lowerBound }; all += d.outside
-            let morning = out.filter { $0.lowerBound >= 4 }   // before that it is still last night
-            if let a = morning.first, let b = morning.last { first.append(a.lowerBound); last.append(b.upperBound) }
-            if d.recorded.reduce(0, { $0 + $1.upperBound - $1.lowerBound }) >= 12 { usual.append(d.outside) }
-        }
-        func middle(_ x: [Double]) -> Double? { x.isEmpty ? nil : x.sorted()[x.count / 2] }
-        return OutsideFacts(hours: hours, busiest: all > 0 ? hours.indices.max { hours[$0] < hours[$1] } : nil, usual: middle(usual),
-                            daylight: all > 0 ? light / all : nil, firstOut: middle(first), lastIn: middle(last), days: usual.count)
     }
 }
 

@@ -7,7 +7,7 @@ enum Habit: String, Hashable { case outside, sleep, edges }
 
 /// Days with their time outside, and the nights, read off the main actor in one go.
 struct HabitData: Sendable {
-    var outside: [OutsideDay]
+    var outside: OutsideDays
     var nights: [Night]
     var spots: [SleepSpot]            // most nights first
     var names: [Int64: String]        // of places on the map, or once named
@@ -25,7 +25,7 @@ struct HabitData: Sendable {
         var nights = known.nights.map { n in var n = n; n.spot = n.spot.flatMap { rank[$0] }; return n }
         // Last night is told once it is over; until then a missing one is no question.
         if let last = nights.last, last.spot == nil, let today = days.last, today.clock(now) < 12 { nights.removeLast() }
-        return HabitData(outside: Outside.days(days, spans), nights: nights, spots: order.map { known.spots[$0] },
+        return HabitData(outside: OutsideDays(Outside.days(days, spans), firstWeekday: Calendar.current.firstWeekday), nights: nights, spots: order.map { known.spots[$0] },
                          names: Dictionary(uniqueKeysWithValues: places.compactMap { p in p.name.map { (p.id, $0) } }))
     }
 
@@ -45,10 +45,9 @@ struct HabitCards: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Your habits").font(.display(22, relativeTo: .title2)).foregroundStyle(Color.ink)
-            let facts = Outside.facts(data.outside)
-            card(.outside, "Time outside", facts.busiest.map { "Most often from \(Format.hours($0))" }) {
-                OutsideChart(days: data.outside, first: Double(max(0, data.outside.count - 90)), span: Double(min(max(data.outside.count, 14), 90)), selected: nil)
-                    .frame(height: 96)
+            let days = data.outside.days.count, span = min(max(days, 14), 90)
+            card(.outside, "Time outside", data.outside.facts(0..<days).peak.map { "Most often from \(Format.clock(Double($0.lowerBound))) to \(Format.clock(Double($0.upperBound)))" }) {
+                OutsideChart(set: data.outside, frame: OutsideFrame(first: Double(max(0, days - span)), span: Double(span), width: 1)).frame(height: 96)
             }
             if !data.nights.isEmpty {
                 card(.sleep, "Where you slept", nil) { SleepWeeks(data: data, weeks: 3, tap: nil) }
