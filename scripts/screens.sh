@@ -23,12 +23,12 @@ WAIT=20; if [ "$(uname -m)" = x86_64 ]; then WAIT=60; fi
 for appearance in light dark; do
   xcrun simctl ui "$UDID" appearance "$appearance"
   shot() { xcrun simctl launch --terminate-running-process "$UDID" app.lifepath.LifePath -demo -appearance "$appearance" "${@:2}"; sleep "${SECS:-25}"; xcrun simctl io "$UDID" screenshot "screens/$1-$appearance.png"; }
-  SECS="$WAIT" shot day1 -screen day -back 1
-  shot day2 -screen day -back 2
-  shot today -screen day
-  shot you -screen you
-  xcrun simctl ui "$UDID" content_size extra-large; shot dayxl -screen day -back 1
-  xcrun simctl ui "$UDID" content_size accessibility-extra-large; shot dayhuge -screen day -back 1
+  SECS="$WAIT" shot sleep -screen sleep
+  shot months -screen sleep -months 1
+  shot lit -screen sleep -lit 1
+  shot ask -screen sleep -ask 1
+  shot pin -screen streets -pin 1
+  xcrun simctl ui "$UDID" content_size accessibility-extra-large; shot sleephuge -screen sleep
   xcrun simctl ui "$UDID" content_size large
 done
 ls -l screens
