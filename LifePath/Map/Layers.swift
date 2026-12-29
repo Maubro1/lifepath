@@ -311,8 +311,8 @@ struct LinesContent: LayerContent, ShapeContent {
         return (Swift.max(0.4, k), k)
     }
 
-    /// Never under 1 pt.
-    private static func held(_ k: Double) -> Double { Swift.max(1 / 3, k) }
+    /// Zoomed out never under 1 pt, unless you chose thinner lines yourself.
+    private static func held(_ k: Double, _ share: Double) -> Double { Swift.max(Swift.min(1 / 3, share), k * share) }
 
     /// All solid lines as one shape with its edge smoothed: bumps and slits between passes of one street go, nothing drawn disappears
     /// (owner, 25 Dec: a visual filter at the end, when the lines are already together). Blurred by half a line's width and cut
@@ -383,7 +383,7 @@ struct LinesContent: LayerContent, ShapeContent {
             for (_, l) in lines { stroke(l, by: share, scale: scale, white: true, in: mask, renderer: renderer) }
             return withExtendedLifetime(mask) { Self.softened(data.assumingMemoryBound(to: UInt8.self), w, h, by: sigma * share) }
         }
-        let share: Double = Self.held(k * width) / k
+        let share: Double = Self.held(k, width) / k
         guard var field = soft(by: share) else { return nil }
         // Slimmer lines alone would come apart where they lie together. So the full-width shape is added, cut higher so its edge moves in
         // by as much as a line loses: what is merged stays merged and slims along (single lines are thinner in it than their own).
@@ -446,10 +446,10 @@ struct LinesContent: LayerContent, ShapeContent {
 
     /// Streets as the outlines of their lines, in the pixels of a picture `w` x `h` at two pixels per point. Also draws the preview in Settings.
     static func shapes(_ streets: [CentreLines.Line], width w: Int, height h: Int, metres: Double, once: Double, often: Double) -> [Contours.Shape]? {
-        let k = thin(metres), least = 6 * held(k * Swift.min(once, often))   // in pixels: 3 points are 6
+        let k = thin(metres), least = 6 * held(k, Swift.min(once, often))   // in pixels: 3 points are 6
         // Slits under 8 m and holes under 18 m between lines fill up; zoomed out, any narrower than a standard line. The same at every
         // thickness, or gaps would come and go with the slider.
-        let gap = Swift.max(8 / metres, 3 * held(k * LineLook.once) * Swift.max(0, Swift.min(1, (metres - 2) / 3)))
+        let gap = Swift.max(8 / metres, 3 * held(k, LineLook.once) * Swift.max(0, Swift.min(1, (metres - 2) / 3)))
         func drawn(_ once: Double, _ often: Double) -> CGContext? {
             guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
                                     bitmapInfo: CGImageAlphaInfo.none.rawValue), let data = c.data else { return nil }
@@ -457,7 +457,7 @@ struct LinesContent: LayerContent, ShapeContent {
             c.translateBy(x: 0, y: CGFloat(h)); c.scaleBy(x: 1, y: -1)
             c.setLineCap(.round); c.setLineJoin(.round); c.setStrokeColor(gray: 1, alpha: 1)
             for s in streets {   // stretches of about one thickness as one stroke
-                let wide = s.passes.map { (6 * held(k * LineLook.width($0, once: once, often: often)) * 8).rounded() / 8 }
+                let wide = s.passes.map { (6 * held(k, LineLook.width($0, once: once, often: often)) * 8).rounded() / 8 }
                 var a = 0
                 for b in 1..<s.points.count where b == s.points.count - 1 || wide[b] != wide[a] {
                     c.setLineWidth(wide[a])
@@ -471,7 +471,7 @@ struct LinesContent: LayerContent, ShapeContent {
         guard let c = drawn(once, often), let data = c.data else { return nil }
         // Thinner lines would come apart where they lie together. There the standard shape, cut back from its edges, holds them together:
         // the slider changes how thick the map is, never which gaps it has (owner, 27 Dec: "the map changes a lot when you move those sliders").
-        let less = 3 * Swift.max(held(k * LineLook.once) - held(k * once), held(k * LineLook.often) - held(k * often))
+        let less = 3 * Swift.max(held(k, LineLook.once) - held(k, once), held(k, LineLook.often) - held(k, often))
         if less > 0.5 {
             guard let full = drawn(LineLook.once, LineLook.often), let whole = full.data else { return nil }
             withExtendedLifetime((c, full)) {
@@ -511,7 +511,7 @@ struct LinesContent: LayerContent, ShapeContent {
     private func stroke(_ l: MapLine, by share: Double, scale: MKZoomScale, extra: Double = 0, white: Bool = false, in ctx: CGContext, renderer: MKOverlayRenderer) {
         // Only vertices whose Visvalingam area beats this zoom's pixel² (nested sets: zooming never reshapes a line).
         let like = Double(shape(scale)), px = 1 / (like * pointsPerMetre(l.coords[0].lat)), cut = px * px
-        let k = Self.held(Self.thin(px) * share)
+        let k = Self.held(Self.thin(px), share)
         let width: Double = (l.rough ? 2.0 : 3.0) * k / like, more: Double = extra * k / like
         ctx.setLineDash(phase: 0, lengths: l.rough ? [4 / shape(scale), 4 / shape(scale)] : [])
         let shown = l.importance.count == l.coords.count ? l.coords.indices.filter { l.importance[$0] >= cut } : Array(l.coords.indices)
