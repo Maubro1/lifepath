@@ -249,11 +249,21 @@ public final class Diary: Sendable {
 
     /// Replaces the cached lines touching `from...` the journey's end with its lines, all or none (stale ones in the gap before it go
     /// too); lines after it stay until their own journey is saved, so a rebuild never empties the map while it runs.
+    /// A trip from the same start to the same end keeps its mark of being matched: matching reads its stored points, never its smoothed ones,
+    /// and takes minutes for all trips where smoothing takes seconds. `repairRests`, the one that changes points, takes the mark away. A line
+    /// from a backup without the street map loses it, as its streets may be missing.
     public func replaceTripLines(with lines: [TripLine], from: Date) throws {
         guard let end = lines.last?.end else { return }
         try pool.write { db in
+            var marks: [[Double]: String] = [:]
+            for l in lines {
+                let span = [l.start.timeIntervalSince1970, l.end.timeIntervalSince1970]
+                marks[span] = try String.fetchOne(db, sql: "SELECT matched FROM tripLine WHERE start = ? AND end = ? AND matched IS NOT NULL AND substr(matched, -1) NOT IN ('=', '~')",
+                                                  arguments: [span[0], span[1]])
+            }
             try db.execute(sql: "DELETE FROM tripLine WHERE end > ? AND start <= ?", arguments: [from.timeIntervalSince1970, end.timeIntervalSince1970])
             for l in lines { try Self.insert(db, l) }
+            for (span, mark) in marks { try db.execute(sql: "UPDATE tripLine SET matched = ? WHERE start = ?", arguments: [mark, span[0]]) }
         }
     }
 
@@ -1025,6 +1035,10 @@ public final class Diary: Sendable {
         try pool.write { db in
             for m in check.moved { try db.execute(sql: "UPDATE point SET lat = ?, lon = ? WHERE t = ?", arguments: [m.lat, m.lon, m.key]) }
             for t in check.removed { try db.execute(sql: "DELETE FROM point WHERE t = ? AND kind = 'still'", arguments: [t]) }
+            // Trips near a corrected rest go on the streets again; a ride looks for its platform up to half an hour around it (`Transit.anchored`).
+            for t in check.moved.map(\.key) + check.removed {
+                try db.execute(sql: "UPDATE tripLine SET matched = NULL WHERE start <= ? AND end >= ?", arguments: [t + 1800, t - 1800])
+            }
             if !check.moved.isEmpty || !check.removed.isEmpty {
                 // Names still waiting since an earlier correction keep waiting.
                 let waiting = try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'placeNames'")

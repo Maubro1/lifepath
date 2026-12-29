@@ -2,22 +2,26 @@ import BackgroundTasks
 import Core
 import Diary
 import Foundation
+import UIKit
 
-/// Smooths finished trips into the derived `smoothedPoint` cache. Only while the app is open or the phone is charging.
+/// Smooths finished trips into the derived `smoothedPoint` cache. Only while the app is open or the phone is charging; when a new version
+/// has to redo old trips, also after you leave the app (owner, 30 Dec 2026).
 enum SmoothingService {
-    static let taskID = "app.lifepath.LifePath.smooth"
+    static let taskID = "app.lifepath.LifePath.smooth", upgradeID = "app.lifepath.LifePath.upgrade"
     private static let margin: TimeInterval = 600   // newest 10 min stay raw
     private static let versionKey = "smoothingVersion"
     @MainActor private static var ranThisForeground = false
     @MainActor static var running: Task<Void, Never>?
+    @MainActor private static var upgrading = false   // old trips are being redone for a new version
     static let linesChanged = Notification.Name("app.lifepath.tripLinesChanged")   // posted on the main actor after a run wrote trip lines
+
+    private static let version = "\(TripSmoother.version).\(TripLines.version)"
 
     /// Cancellable between trips (each journey is saved whole, in time order, so a cancel leaves a clean prefix).
     static func run(_ diary: Diary) async throws -> (trips: Int, points: Int, lines: Int) {
         // A new smoother version re-smooths all history once; until that is done the version carries the last saved journey ("2.9@time"),
         // so short visits to the app add up instead of each starting over.
         // The trip-line version is part of it: a new line format rebuilds the cache once.
-        let version = "\(TripSmoother.version).\(TripLines.version)"
         let done = try diary.meta(versionKey) ?? "", resmooth = done != version
         let resume = done.hasPrefix(version + "@") ? TimeInterval(done.dropFirst(version.count + 1)).map { Date(timeIntervalSince1970: $0) } : nil
         // Trip lines restart at the newest cached trip (it may have been cut by the last run's end), with the whole journey when a train
@@ -95,6 +99,9 @@ enum SmoothingService {
         // Locked before first unlock; during a restore's merge nothing starts (the restore runs the chain after it).
         guard let diary = await MainActor.run(body: { ImportService.shared.merging || Recorder.shared.clockChanged ? nil : Recorder.shared.readDiary }) else { return }
         await Processing.begin()
+        // A handful of trips is done before you could leave.
+        let behind = (try? diary.meta(versionKey)) != version ? ((try? diary.tripSpans().count) ?? 0) : ((try? StreetService.outdated(diary)) ?? 0)
+        await MainActor.run { upgrading = behind > 20; if upgrading { keepGoing() } }
         await Processing.set(.rests, .running(nil))
         let fixed = try? diary.repairRests()
         let corrected = fixed.map { $0.moved + $0.removed } ?? 0
@@ -129,6 +136,7 @@ enum SmoothingService {
         await DayService.run(diary)   // after streets: re-matched trips change the days' walked distance
         if Task.isCancelled { await Processing.hide(); return }
         await Processing.set(.totals, .done)
+        await MainActor.run { upgrading = false }
         await Processing.end()
     }
 
@@ -158,18 +166,54 @@ enum SmoothingService {
         await DayService.running?.value
     }
 
-    /// Re-arms the charging-only background run.
+    /// Asks iOS to let the upgrade go on when you leave the app; it shows how far it is on the lock screen. Without it `arm` takes over.
+    @MainActor private static func keepGoing() {
+        guard !Processing.shared.goesOn, UIApplication.shared.applicationState == .active else { return }
+        let request = BGContinuedProcessingTaskRequest(identifier: upgradeID, title: "Updating your trips", subtitle: "Your points are safe")
+        do { try BGTaskScheduler.shared.submit(request) } catch { Recorder.shared.log("upgrade", "not kept going: \(error)") }
+    }
+
+    @MainActor private static func follow(_ task: BGContinuedProcessingTask) async {
+        if let running, running.isCancelled { await running.value }   // you left before iOS answered
+        let work = start(), all = Processing.shared
+        all.goesOn = true
+        task.expirationHandler = { work.cancel() }   // also when you stop it yourself
+        task.progress.totalUnitCount = 1000
+        while running == work, !work.isCancelled {
+            task.progress.completedUnitCount = max(task.progress.completedUnitCount, Int64(all.share * 1000))
+            if let step = all.current { task.updateTitle("Updating your trips", subtitle: step.title) }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        await work.value
+        all.goesOn = false
+        if !work.isCancelled { task.progress.completedUnitCount = 1000 }
+        task.setTaskCompleted(success: !work.isCancelled)
+        if work.isCancelled { arm() }
+    }
+
+    /// Goes off when the app leaves the screen: the work stops, unless iOS keeps it going, and later runs are asked for.
     @MainActor static func appWentToBackground() {
         ranThisForeground = false
-        running?.cancel()
+        if !Processing.shared.goesOn { running?.cancel() }
+        arm()
+    }
+
+    /// Asks iOS for a run while the phone is charging, or at any time when old trips still have to be redone.
+    @MainActor private static func arm() {
         let request = BGProcessingTaskRequest(identifier: taskID)
-        request.requiresExternalPower = true
+        request.requiresExternalPower = !upgrading
         request.requiresNetworkConnectivity = true   // the street matching after smoothing downloads streets and rail lines
         try? BGTaskScheduler.shared.submit(request)
     }
 
     /// Must run before launch finishes.
     static func register() {
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: upgradeID, using: nil) { task in
+            nonisolated(unsafe) let task = task
+            Task { @MainActor in
+                if let task = task as? BGContinuedProcessingTask { await follow(task) } else { task.setTaskCompleted(success: false) }
+            }
+        }
         BGTaskScheduler.shared.register(forTaskWithIdentifier: taskID, using: nil) { task in
             nonisolated(unsafe) let task = task
             Task { @MainActor in
@@ -177,6 +221,7 @@ enum SmoothingService {
                 task.expirationHandler = { work.cancel() }
                 await BackupStore.shared.saveIfDue()
                 await work.value
+                if work.isCancelled, upgrading { arm() }
                 task.setTaskCompleted(success: !work.isCancelled)
             }
         }

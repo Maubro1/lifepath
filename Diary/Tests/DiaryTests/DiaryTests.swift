@@ -880,6 +880,19 @@ final class DiaryTests: XCTestCase {
         XCTAssertTrue(try diary.areaProgress(bike: false).isEmpty)
     }
 
+    /// A new smoother redraws every trip, but only trips with another start or end go on the streets again.
+    func testRedrawnTripsKeepTheirStreets() throws {
+        let diary = try Diary(path: tempPath())
+        func line(_ a: Double, _ b: Double) -> TripLine {
+            TripLine(start: d(a), end: d(b), minLat: 52, maxLat: 52, minLon: 5, maxLon: 5, distance: 10, coords: [(52, 5, 1), (52, 5.001, 1)])
+        }
+        try diary.saveTripLines([line(100, 200), line(300, 400), line(500, 600)], replacingFrom: d(0))
+        for t in [100.0, 300, 500] { try diary.setMatched(tripStart: d(t), version: "9", complete: true) }
+        try diary.replaceTripLines(with: [line(100, 200), line(300, 410)], from: d(0))
+        XCTAssertEqual(try diary.unmatched(version: "9").map(\.start), [d(300)])
+        XCTAssertEqual(try diary.unmatched(version: "10").count, 3)   // new street rules: all of them
+    }
+
     func testReplaceTripLineTouchesOnlyThatTrip() throws {
         let diary = try Diary(path: tempPath())
         func line(_ start: Double, _ lat: Double) -> TripLine {

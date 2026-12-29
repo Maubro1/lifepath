@@ -27,6 +27,8 @@ import SwiftUI
     var visible = false
     var redrawing = false   // old trips drawn or matched again, not only map downloads: the card then shows that the points stay
     var finished = false
+    var dismissed = false   // swiped away: the work goes on, the card stays gone until the app starts again
+    var goesOn = false      // iOS keeps the work going when you leave the app
     var borders: (text: String, share: Double?)?   // for the places in the You tab; without a share nothing is running
 
     var current: Step? { Step.allCases.first { if case .running = rows[$0]?.state { true } else { false } } }
@@ -39,7 +41,7 @@ import SwiftUI
     nonisolated static func set(_ step: Step, _ state: State, _ detail: String = "", old: Bool = false) async {
         await MainActor.run {
             shared.rows[step] = Row(state: state, detail: detail)
-            if old { shared.visible = true; if step != .download { shared.redrawing = true } }
+            if old { shared.visible = !shared.dismissed; if step != .download { shared.redrawing = true } }
         }
     }
     nonisolated static func borders(_ text: String?, _ share: Double? = nil) async { await MainActor.run { shared.borders = text.map { ($0, share) } } }
@@ -77,6 +79,7 @@ struct ProcessingCard: View {
     @State private var open = DemoData.argument("-progress") == "1"
     @State private var steps: CGFloat = 340   // how tall the list of steps is
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulled: CGFloat = 0
     private let work = Processing.shared
 
     var body: some View {
@@ -86,10 +89,11 @@ struct ProcessingCard: View {
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
-                            if !subtitle.isEmpty { Text(subtitle).font(.footnote).foregroundStyle(Color.muted).monospacedDigit() }
+                            if !subtitle.isEmpty, open || work.finished { Text(subtitle).font(.footnote).foregroundStyle(Color.muted).monospacedDigit() }
                         }
                         .multilineTextAlignment(.leading)
                         Spacer(minLength: 8)
+                        if !open, !work.finished, let step = work.current { Text("\(step.rawValue + 1) of \(Processing.Step.allCases.count)").font(.footnote).foregroundStyle(Color.muted).monospacedDigit() }
                         Image(systemName: "chevron.up").font(.footnote.weight(.semibold)).foregroundStyle(Color.muted)
                             .rotationEffect(.degrees(open ? 180 : 0))
                     }
@@ -108,9 +112,9 @@ struct ProcessingCard: View {
                 }
             }
             if work.redrawing, !work.finished {
-                RedrawDrawing(share: work.share)
-                Text(open ? "Your saved points are safe. Close or update LifePath any time, no backup needed." : "Your points are safe, even if you close LifePath.")
-                    .font(.footnote).foregroundStyle(Color.muted)
+                RedrawDrawing(share: work.share, height: open ? 36 : 22)
+                if open { Text(work.goesOn ? "You can leave LifePath, this keeps going. Just don't swipe it away." : "Your saved points are safe. Close or update LifePath any time, no backup needed.")
+                    .font(.footnote).foregroundStyle(Color.muted) }
             } else if !open, let step = work.current { bar(step) }
             if open {
                 ScrollView {
@@ -128,7 +132,18 @@ struct ProcessingCard: View {
                 .frame(height: min(steps, 340))   // a scroll view by itself takes all it may, also when the steps are few
             }
         }
+        .offset(y: pulled)
+        .opacity(1 - min(pulled / 160, 0.7))
+        .contentShape(.rect)
+        .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { v in if !open { pulled = max(0, v.translation.height) } }.onEnded { v in
+            guard !open else { return }
+            let away = v.translation.height > 40 || abs(v.predictedEndTranslation.width) > 160 || v.predictedEndTranslation.height > 120
+            withAnimation(reduceMotion ? nil : .snappy) { if away { hide() } else { pulled = 0 } }
+        })
+        .accessibilityAction(named: "Hide") { hide() }
     }
+
+    private func hide() { work.dismissed = true; work.visible = false }
 
     private var title: String {
         if work.finished { return work.paused == nil ? "Your old trips are up to date" : "Your old trips are almost done" }

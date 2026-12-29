@@ -44,6 +44,7 @@ struct MapData: Sendable {
     var heatMax = 0.0                                                           // the hottest spot: a place anywhere, or the busiest cell at this zoom
     var places: [Place] = []                    // every pin visible at the end of the range
     var outlines: [Int64: Set<PlaceCell>] = [:] // their regions, at street zoom only
+    var mode = MapMode.streets                         // what it was loaded for
     var fog: [FogStroke] = []                          // what clears the fog, in Fog mode
     var fogFills: [FogFill] = []                       // closed pockets (narrow strips, city blocks no street crosses), cleared whole
     var today: (distance: Double, steps: Int?, newStreets: Int)?
@@ -302,6 +303,7 @@ struct MapOptions: Equatable {
 
     private nonisolated static func load(_ diary: Diary, _ q: Query) throws -> MapData {
         var out = MapData(area: q.area, street: q.street)
+        out.mode = q.mode
         let modesByTrip = q.mode == .fog ? try diary.modes(from: q.from, to: q.to) : [:]   // one read for every trip in range
         var trips: [(coords: [(lat: Double, lon: Double)], speeds: [Double], modes: [TravelMode?], start: Date, segment: Int, rough: Bool)] = []
         var after = q.from.addingTimeInterval(-0.001)   // reads are `t > after`: keep a point exactly at `from`
@@ -614,7 +616,7 @@ struct MapScreen: View {
     /// Bottom: Streets or Fog, the period of your lines, and today in one line.
     private var bottom: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if Processing.shared.visible { ProcessingCard() }   // old trips being redone
+            if Processing.shared.visible { ProcessingCard().transition(.move(edge: .bottom).combined(with: .opacity)) }   // old trips being redone
             Picker("Map", selection: $mode) {
                 ForEach(MapMode.allCases, id: \.self) { m in Label(m.rawValue, systemImage: m.symbol).tag(m) }
             }

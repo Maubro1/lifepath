@@ -34,6 +34,9 @@ enum StreetService {
         await MainActor.run { Recorder.shared.log("streets", detail); Recorder.shared.flush() }
     }
 
+    /// Old trips that a new version still has to put on the streets.
+    static func outdated(_ diary: Diary) throws -> Int { try diary.unmatched(version: version).filter(\.fresh).count }
+
     private static let version = "\(MapMatcher.version).\(TravelModes.version).\(Coverage.version)"
 
     static func copyActivity(_ diary: Diary) async throws {

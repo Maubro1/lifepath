@@ -150,14 +150,15 @@ struct TrackMapView: UIViewRepresentable {
         c.shownOften = lineOften
         c.shownDark = dark
         c.shownSatellite = satellite
-        if mode == .fog {
+        let loaded = data.mode   // the layer you just chose may still be loading: until then the old one stays, not a map full of fog
+        if loaded == .fog {
             let pockets = data.fogFills.reduce(into: Hasher()) { h, f in for r in f.rects { h.combine(r.minLat); h.combine(r.minLon); h.combine(r.maxLat); h.combine(r.maxLon) } }.finalize()
             c.fog.set(data, dark: dark, changed: data.changed || restyled || pockets != c.shownPockets, on: map)
             c.shownPockets = pockets
         } else { c.fog.clear() }
-        c.heatRenderer.set(mode == .heat ? HeatContent(data.heatLines, places: data.heatPlaces, max: data.heatMax, dark: dark) : nil, area: data.rect, changed: data.changed)
+        c.heatRenderer.set(loaded == .heat ? HeatContent(data.heatLines, places: data.heatPlaces, max: data.heatMax, dark: dark) : nil, area: data.rect, changed: data.changed)
         // A dark map or a photo hides a light shadow.
-        c.showLines(mode == .streets ? LinesContent(data.lines, colour: colour, width: lineWidth, often: lineOften, shadow: dark || satellite ? 0.7 : 0.45, dark: dark) : nil, data, restyled: restyled, on: map)
+        c.showLines(loaded == .streets ? LinesContent(data.lines, colour: colour, width: lineWidth, often: lineOften, shadow: dark || satellite ? 0.7 : 0.45, dark: dark) : nil, data, restyled: restyled, on: map)
         // Overlays are keyed: unchanged ones stay on the map, new ones are added before stale ones go, so nothing blinks.
         var wanted: [(key: String, level: MKOverlayLevel, make: () -> MKOverlay)] = []
         for (id, cells) in data.outlines {

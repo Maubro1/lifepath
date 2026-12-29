@@ -349,6 +349,7 @@ struct FlowDrawing: View {
 /// Redrawing old trips: every recorded point is there from the start, only the line through them is drawn again up to `share`.
 struct RedrawDrawing: View {
     let share: Double
+    var height: CGFloat = 36
 
     var body: some View {
         Canvas { g, size in
@@ -360,7 +361,7 @@ struct RedrawDrawing: View {
                 g.fill(Path(ellipseIn: CGRect(x: x - 2.5, y: Street.y(x, size) - 2.5, width: 5, height: 5)), with: .color(.ink))
             }
         }
-        .frame(height: 36)
+        .frame(height: height)
         .accessibilityElement()
         .accessibilityLabel("Drawing new lines through your saved points")
         .accessibilityValue(min(max(share, 0), 1).formatted(.percent.precision(.fractionLength(0))))
