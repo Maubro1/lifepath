@@ -52,6 +52,10 @@ jobs:
           status=${PIPESTATUS[0]}
           # Compile errors become annotations, readable via the public API without a login.
           grep -E "error:" build.log | sort -u | head -10 | while read -r line; do echo "::error::$line"; done
+          # A compiler that crashes prints no "error:"; where it was busy says what it choked on.
+          if [ "$status" != 0 ] && ! grep -q "error:" build.log; then
+            grep -nE "Stack dump|^[0-9]+\.[[:space:]]|While |signal|Assertion|fatal|failed with|FAILED|^\(" build.log | grep -v "Swift version" | tail -9 | cut -c1-700 | while read -r line; do echo "::error::$line"; done
+          fi
           exit $status
       - name: Package IPA
         run: bash scripts/package-ipa.sh build/LifePath.xcarchive build/LifePath.ipa
