@@ -7,41 +7,95 @@ public struct EdgeCorner: Sendable, Equatable {
     public init(lat: Double, lon: Double, day: Date) { self.lat = lat; self.lon = lon; self.day = day }
 }
 
+/// A day that stretched your world.
+public struct EdgeStep: Sendable, Equatable {
+    public var day: Date
+    public var outline: [EdgeCorner]   // counterclockwise, from that day on
+    public var across: Double          // metres between the two corners furthest apart
+}
+
 public struct WorldEdges: Sendable, Equatable {
-    public var everyday: [EdgeCorner]     // counterclockwise
-    public var all: [EdgeCorner]          // the same when you never went far
+    public var steps: [EdgeStep]          // how the everyday world grew, oldest first, never empty
+    public var all: [EdgeCorner]          // journeys too; the same when you never went far
     public var furthest: EdgeCorner?      // of everything, only when it lies outside the everyday world
-    public var stages: [(label: Stage, outline: [EdgeCorner])]   // how the everyday world grew, oldest first
-    public enum Stage: Sendable, Equatable { case day(Int), week(Int), month(Int), year(Int), now }
-    public static func == (a: WorldEdges, b: WorldEdges) -> Bool { a.everyday == b.everyday && a.all == b.all && a.furthest == b.furthest }
+    public var first, last: Date          // days with a trip
+    public var everyday: [EdgeCorner] { steps.last?.outline ?? [] }
+    /// The world as it was on that day.
+    public func at(_ day: Date) -> EdgeStep? { steps.last { $0.day <= day } }
 }
 
 public enum Edges {
-    static let far = 4.0   // a day this many times further than nearly all others is a journey, not your everyday world
-
     /// `lines`: every trip as drawn, with its local day, in time order.
     public static func find(_ lines: [(day: Date, coords: [(lat: Double, lon: Double)])], home: (lat: Double, lon: Double)) -> WorldEdges? {
         // One small outline per day, so a life of trips never has to be compared point by point.
         var days: [(day: Date, outline: [EdgeCorner], reach: Double)] = []
-        for l in lines {
+        for l in lines where !l.coords.isEmpty {
             let corners = l.coords.map { EdgeCorner(lat: $0.lat, lon: $0.lon, day: l.day) }
             if days.last?.day == l.day { days[days.count - 1].outline = hull(days[days.count - 1].outline + hull(corners)) } else { days.append((l.day, hull(corners), 0)) }
         }
         guard let first = days.first?.day, let last = days.last?.day else { return nil }
         for i in days.indices { days[i].reach = days[i].outline.map { Geo.distance(home.lat, home.lon, $0.lat, $0.lon) }.max() ?? 0 }
-        let sorted = days.map(\.reach).sorted(), usual = max(sorted[min(sorted.count - 1, sorted.count * 9 / 10)], 25_000)   // 100 km at least
-        let everyday = sorted.last! > far * usual ? days.filter { $0.reach <= far * usual } : days
-        let all = hull(days.flatMap(\.outline)), near = hull(everyday.flatMap(\.outline))
-        guard near.count >= 3 else { return nil }
-        let age = Int((last.timeIntervalSince(first) / 86_400).rounded())
-        var marks: [(WorldEdges.Stage, Int)] = [(.day(1), 0), (.week(1), 6), (.month(1), 30), (.month(3), 91), (.year(1), 365)]
-        marks += (2..<max(3, age / 365 + 1)).map { (.year($0), $0 * 365) }
-        let stages = marks.filter { $0.1 < age }.suffix(3).map { m in
-            (label: m.0, outline: hull(everyday.filter { $0.day.timeIntervalSince(first) < Double(m.1) * 86_400 + 43_200 }.flatMap(\.outline)))
+        let limit = everydayReach(days.map(\.reach)), everyday = days.filter { $0.reach <= limit }
+        let all = hull(days.flatMap(\.outline))
+        let flat = Flat(home)
+        var steps: [EdgeStep] = [], now: [EdgeCorner] = [], across = 0.0
+        for d in everyday {
+            var left = d.outline, grew = false
+            while true {   // a few hundred metres further is GPS or the other side of the street; the first to get there keeps the corner
+                let least = max(300, across / 100)
+                left = left.filter { flat.gap(now, $0) > least }
+                guard let next = left.max(by: { flat.gap(now, $0) < flat.gap(now, $1) }) else { break }
+                now = hull(now + [next]); across = width(now); grew = true
+                left.removeAll { $0 == next }
+            }
+            if grew { steps.append(EdgeStep(day: d.day, outline: now, across: across)) }
         }
-        return WorldEdges(everyday: near, all: all, furthest: everyday.count == days.count ? nil : all.max {
+        guard !steps.isEmpty else { return nil }
+        return WorldEdges(steps: steps, all: all, furthest: everyday.count == days.count ? nil : all.max {
             Geo.distance(home.lat, home.lon, $0.lat, $0.lon) < Geo.distance(home.lat, home.lon, $1.lat, $1.lon)
-        }, stages: stages + [(.now, near)])
+        }, first: first, last: last)
+    }
+
+    /// How far your ordinary days go. A journey goes over three times as far and over 15 km, on at most one time in ten.
+    static func everydayReach(_ reach: [Double]) -> Double {
+        let sorted = reach.sorted()
+        for i in sorted.indices.dropLast() where sorted[i + 1] > 3 * max(sorted[i], 5000) && Double(i + 1) >= 0.6 * Double(sorted.count) {
+            let journeys = reach.indices.filter { reach[$0] > sorted[i] && ($0 == 0 || reach[$0 - 1] <= sorted[i]) }.count   // days in a row are one
+            if i >= 2, Double(journeys) <= max(1, Double(reach.count) / 10) { return sorted[i] }
+        }
+        return .infinity
+    }
+
+    /// The outline when it is pulled to a spot; the same one when that lies inside.
+    public static func pulled(_ outline: [EdgeCorner], to p: EdgeCorner) -> [EdgeCorner] { hull(outline + [p]) }
+
+    /// Metres from the outline to a spot outside it, 0 inside.
+    public static func gap(_ outline: [EdgeCorner], _ p: EdgeCorner) -> Double { Flat((p.lat, p.lon)).gap(outline, p) }
+
+    static func width(_ o: [EdgeCorner]) -> Double {
+        var most = 0.0
+        for i in o.indices { for j in o.indices where j > i { most = max(most, Geo.distance(o[i].lat, o[i].lon, o[j].lat, o[j].lon)) } }
+        return most
+    }
+
+    /// Metres on a flat map around one spot.
+    private struct Flat {
+        let lat, lon, k: Double
+        init(_ at: (lat: Double, lon: Double)) { lat = at.lat; lon = at.lon; k = cos(at.lat * .pi / 180) }
+        func xy(_ c: EdgeCorner) -> (Double, Double) { ((c.lon - lon) * k * 111_195, (c.lat - lat) * 111_195) }
+
+        func gap(_ o: [EdgeCorner], _ c: EdgeCorner) -> Double {
+            guard !o.isEmpty else { return .infinity }
+            let p = xy(c), q = o.map(xy)
+            var inside = q.count > 2, best = Double.infinity
+            for i in q.indices {
+                let a = q[i], b = q[(i + 1) % q.count], x = b.0 - a.0, y = b.1 - a.1, l = x * x + y * y
+                if x * (p.1 - a.1) - y * (p.0 - a.0) < 0 { inside = false }
+                let t = l > 0 ? min(max(((p.0 - a.0) * x + (p.1 - a.1) * y) / l, 0), 1) : 0
+                best = min(best, hypot(a.0 + x * t - p.0, a.1 + y * t - p.1))
+            }
+            return inside ? 0 : best
+        }
     }
 
     /// Andrew's monotone chain on degrees: a straight line stays straight on the map we draw it on.

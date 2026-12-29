@@ -53,7 +53,7 @@ struct HabitCards: View {
                 card(.sleep, "Where you slept", nil) { SleepWeeks(data: data, weeks: 3, tap: nil) }
             }
             if let world {
-                card(.edges, "The edges of your world", nil) { WorldShape(outline: world.everyday, lines: []).frame(height: 96) }
+                card(.edges, "The edges of your world", world.steps.last.flatMap { $0.across < 1000 ? nil : "\(Int(($0.across / 1000).rounded())) km across" }) { WorldShape(outline: world.everyday).frame(height: 96) }
             }
         }
     }
