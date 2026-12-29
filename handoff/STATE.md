@@ -13,6 +13,7 @@ Last updated: 2026-12-29 (update this line and the sections below whenever the h
 6. Before dark: a new design; its circle and pin are confusing.
 7. Explore: nothing cramped in half a screen.
 8. Walk there (`ChooseWalk`): a full map that pans and pinches, many more choices of minutes, a nice round: not the straight line along a busy road, no zigzags.
+0. First: a line cuts straight across a bend where the street has separate ways for both sides (owner, 29 Dec: "this should bend differently. look at the road"). The fixes run between the parallel ways, so the matcher is under `MapMatcher.confident` (0.48 between two stretches of 1.0) and `TripLines.snapped` draws the fixes instead. Idea: parallel ways of one street (same name, side by side) share their confidence, and a doubtful piece between two sure ones follows the street that joins them. Check on every trip of the newest backup: none may get worse, no line pulled onto a street nobody took.
 For 5-8: draw it first with the owner's own data and show it, then build without waiting. No suggested walks and no "Your ways" again.
 
 A line fix may make no trip worse: compare every trip of the newest backup, old line against new. Merging the pieces of a ride at a stop was tried and taken out: no rail line fits the merged ride, `Transit.link` handles the pieces.
