@@ -5,6 +5,7 @@ import SwiftUI
 struct DayBar: View {
     let data: DayData
     @Binding var at: Double
+    @Environment(\.dynamicTypeSize) private var textSize
     /// Opens the place of a stay, to name it.
     let open: (DayData.Stay) -> Void
     @State private var width: CGFloat = 1
@@ -18,7 +19,7 @@ struct DayBar: View {
             head.frame(minHeight: 48)
             bar.padding(.top, 10)
             HStack(spacing: 0) {
-                ForEach([0, 6, 12, 18, 24], id: \.self) { h in
+                ForEach(textSize.isAccessibilitySize ? [0, 12, 24] : [0, 6, 12, 18, 24], id: \.self) { h in
                     Text(Format.hour(h)).fixedSize().frame(width: 0, alignment: h == 0 ? .leading : h == 24 ? .trailing : .center)
                     if h < 24 { Spacer(minLength: 0) }
                 }
@@ -29,7 +30,7 @@ struct DayBar: View {
 
     private var head: some View {
         HStack(alignment: .center) {
-            Text(Format.clock(min(at, 23.99))).font(.display(34, relativeTo: .largeTitle)).foregroundStyle(Color.ink).monospacedDigit().lineLimit(1)
+            Text(Format.clock(min(at, 23.99))).font(.display(34, relativeTo: .largeTitle)).foregroundStyle(Color.ink).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
             Spacer(minLength: 12)
             if let stay {
                 Button { open(stay) } label: { words(stay.name ?? "Name this place", span, stay.name == nil ? .satsuma : .ink).contentShape(.rect) }
@@ -41,7 +42,7 @@ struct DayBar: View {
     private func words(_ title: String, _ line: String?, _ colour: Color) -> some View {
         VStack(alignment: .trailing, spacing: 1) {
             Text(title).font(.headline).foregroundStyle(colour).lineLimit(1)
-            if let line { Text(line).font(.subheadline.monospacedDigit()).foregroundStyle(Color.muted).lineLimit(1) }
+            if let line { Text(line).font(.subheadline.monospacedDigit()).foregroundStyle(Color.muted).lineLimit(1).minimumScaleFactor(0.5) }
         }
     }
 

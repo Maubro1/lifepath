@@ -94,6 +94,21 @@ final class FogCover: MapCover {
     private weak var map: MKMapView?
     private var near: (content: Task<FogContent, Never>, box: MKMapRect)?, far: Task<FogContent, Never>?
     private var pictures: [Picture] = [], making: Task<Void, Never>?, round = 0   // the last picture counts; those before it are leaving
+    private let spots = CAShapeLayer(), unit = 8.0   // map points
+    private var origin: MKMapPoint?
+
+    /// The white spots again, on top: the map draws its own under the fog, where they hardly show.
+    func mark(_ shapes: [MKPolygon]) {
+        origin = shapes.first?.points()[0]
+        let path = CGMutablePath()
+        if let o = origin {
+            for s in shapes { path.addLines(between: (0..<s.pointCount).map { let p = s.points()[$0]; return CGPoint(x: (p.x - o.x) / unit, y: (p.y - o.y) / unit) }); path.closeSubpath() }
+        }
+        spots.path = path; spots.lineJoin = .round; spots.zPosition = 1
+        spots.fillColor = UIColor.white.withAlphaComponent(0.45).cgColor; spots.strokeColor = UIColor(Palette.satsuma).cgColor
+        if spots.superlayer == nil { layer.addSublayer(spots) }
+        moved()
+    }
 
     /// `changed`: other trips or another look; the old picture stays until the new one is there.
     func set(_ data: MapData, dark: Bool, changed: Bool, on map: MKMapView) {
@@ -117,7 +132,10 @@ final class FogCover: MapCover {
         guard let map, near != nil, map.bounds.width > 0 else { return }
         attach(to: map)
         guard let pose = Pose(map, in: self) else { return }
-        Self.still { for p in pictures { pose.place(p.layer, origin: p.box.origin, unit: p.pixel) } }
+        Self.still {
+            for p in pictures { pose.place(p.layer, origin: p.box.origin, unit: p.pixel) }
+            if let origin { pose.place(spots, origin: origin, unit: unit); spots.lineWidth = 1.5 * pose.scale / unit }   // the edge stays as thin at every size
+        }
         make(map.visibleMapRect, pose.scale)
     }
 

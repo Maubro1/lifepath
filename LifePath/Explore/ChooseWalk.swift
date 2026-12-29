@@ -77,7 +77,7 @@ struct ChooseWalk: View {
         _others = State(initialValue: ways || given != nil ? [] : Array(view.rounds.dropFirst()))
     }
 
-    private var middle: CGPoint { CGPoint(x: size.width / 2, y: size.height / 2 + 28) }
+    private var middle: CGPoint { CGPoint(x: size.width / 2, y: size.height / 2 + (ways ? -8 : 28)) }   // the names of both ends hang under them
     private var line: [CGPoint] { walk.map { $0.coords.map { ReachPaths.at($0, around) } } ?? [] }
     /// Where the thumb sits: as far out as the walk goes, or halfway along another way.
     private var thumb: CGPoint? {
@@ -136,7 +136,7 @@ struct ChooseWalk: View {
     private func settle(animated: Bool = true) {
         guard size.width > 0 else { return }
         let all = line + ends.map(\.at) + trips.flatMap(\.line) + others.flatMap { $0.coords.map { ReachPaths.at($0, around) } }
-        let to = StreetMap.fit(all, CGSize(width: size.width - 80, height: max(100, size.height - 120)))
+        let to = StreetMap.fit(all, CGSize(width: size.width - 80, height: max(100, size.height - (ways ? 140 : 120))))
         withAnimation(animated && !still ? .smooth(duration: 0.45) : nil) { frame = to }
     }
 
