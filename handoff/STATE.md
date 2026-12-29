@@ -1,5 +1,7 @@
 # Project state
 
+0.9.72 also: a line that was fully on its streets is never replaced by one made while streets are missing (`Unmatched.restored`, mark `~`); before, an update dropped that guard and raw-looking lines showed.
+
 0.9.72 also: old trips are redone in the background (`BGContinuedProcessingTask`, else `BGProcessingTask` without charger; unknown on SideStore until tried on the phone), and a redrawn trip keeps its streets (matching was ~97% of an upgrade). Later idea: match several trips at once when `MapMatcher.version` does change.
 
 0.9.71 tagged (v0.9.71-preview.1-intel): GitHub releases it itself once build and tests pass; then fast-forward main to it. 0.9.72 = branch work-073: Apple's map behind the edges of your world; check the pictures (map and band must line up) before release.

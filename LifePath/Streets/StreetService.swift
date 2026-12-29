@@ -203,6 +203,7 @@ enum StreetService {
             try diary.setMatched(tripStart: line.start, version: version, complete: true)   // no trip any more: nothing to match
             return true
         }
+        func keep() throws -> Bool { if line.fresh { try diary.keepLine(tripStart: line.start, version: version) }; return false }
         // Tiles along the path within the matcher's candidate radius, not the whole box: a long diagonal ride would need thousands.
         // The part of a ride already on its route's track needs no streets: two long train rides alone asked for 148 tiles.
         let railed = net == nil && !tiles ? [] : try diary.matches(tripStart: line.start).filter { $0.wayId < 0 }
@@ -231,7 +232,7 @@ enum StreetService {
             } catch { complete = false; going = false; try net.failed(error) }
         }
         if line.restored {
-            guard complete else { return false }   // half a map would spoil the line the backup brought
+            guard complete else { return try keep() }   // half a map would spoil the good line it has
             if line.done {
                 try diary.setMeta("coverageDirty", "1")
                 try diary.setMatched(tripStart: line.start, version: version, complete: true)
@@ -283,7 +284,7 @@ enum StreetService {
             matches.removeAll { $0.start <= s.end && $0.end >= s.start }
             matches.append(s)
         }
-        if line.restored, !complete { return false }
+        if line.restored, !complete { return try keep() }
         modes.removeAll { $0.end < $0.start }
         for w in try diary.ways(ids: matches.map(\.wayId).filter { $0 < 0 }) { byId[w.id] = w }
         try Task.checkCancellation()   // the days recount and the linking below must follow every saved match

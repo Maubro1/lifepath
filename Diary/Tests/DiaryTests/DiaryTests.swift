@@ -890,7 +890,11 @@ final class DiaryTests: XCTestCase {
         for t in [100.0, 300, 500] { try diary.setMatched(tripStart: d(t), version: "9", complete: true) }
         try diary.replaceTripLines(with: [line(100, 200), line(300, 410)], from: d(0))
         XCTAssertEqual(try diary.unmatched(version: "9").map(\.start), [d(300)])
-        XCTAssertEqual(try diary.unmatched(version: "10").count, 3)   // new street rules: all of them
+        // New street rules: all of them, but a good line stays until every street it needs is here, also when it is drawn again.
+        XCTAssertEqual(try diary.unmatched(version: "10").map { [$0.fresh, $0.restored] }, [[true, true], [true, false], [true, true]])
+        try diary.keepLine(tripStart: d(100), version: "10")
+        try diary.replaceTripLines(with: [line(100, 200)], from: d(0))
+        XCTAssertEqual(try diary.unmatched(version: "10").last.map { [$0.fresh, $0.restored, $0.done] }, [false, true, false])
     }
 
     func testReplaceTripLineTouchesOnlyThatTrip() throws {
@@ -1012,8 +1016,9 @@ final class DiaryTests: XCTestCase {
         XCTAssertEqual(try diary.unmatched(version: "1").count, 2)
         try diary.replaceTripLines(with: [line(100, 200)], from: d(100))
         left = try diary.unmatched(version: "1")
-        XCTAssertEqual(left.map(\.start), [d(400), d(200), d(100)].filter { s in left.contains { $0.start == s } })
-        XCTAssertTrue(left.contains { $0.start == d(100) && $0.fresh })
+        XCTAssertEqual(left.map(\.start), [d(400)])   // the same trip drawn again is still on its streets
+        try diary.replaceTripLines(with: [line(100, 210)], from: d(100))
+        XCTAssertTrue(try diary.unmatched(version: "1").contains { $0.start == d(100) && $0.fresh })
         XCTAssertEqual(try diary.unmatched(version: "2").allSatisfy(\.fresh), true)
         XCTAssertEqual(try diary.tripSpans().first?.start, d(100))
     }

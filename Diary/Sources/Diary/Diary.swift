@@ -250,15 +250,14 @@ public final class Diary: Sendable {
     /// Replaces the cached lines touching `from...` the journey's end with its lines, all or none (stale ones in the gap before it go
     /// too); lines after it stay until their own journey is saved, so a rebuild never empties the map while it runs.
     /// A trip from the same start to the same end keeps its mark of being matched: matching reads its stored points, never its smoothed ones,
-    /// and takes minutes for all trips where smoothing takes seconds. `repairRests`, the one that changes points, takes the mark away. A line
-    /// from a backup without the street map loses it, as its streets may be missing.
+    /// and takes minutes for all trips where smoothing takes seconds. `repairRests`, the one that changes points, takes the mark away.
     public func replaceTripLines(with lines: [TripLine], from: Date) throws {
         guard let end = lines.last?.end else { return }
         try pool.write { db in
             var marks: [[Double]: String] = [:]
             for l in lines {
                 let span = [l.start.timeIntervalSince1970, l.end.timeIntervalSince1970]
-                marks[span] = try String.fetchOne(db, sql: "SELECT matched FROM tripLine WHERE start = ? AND end = ? AND matched IS NOT NULL AND substr(matched, -1) NOT IN ('=', '~')",
+                marks[span] = try String.fetchOne(db, sql: "SELECT matched FROM tripLine WHERE start = ? AND end = ?",
                                                   arguments: [span[0], span[1]])
             }
             try db.execute(sql: "DELETE FROM tripLine WHERE end > ? AND start <= ?", arguments: [from.timeIntervalSince1970, end.timeIntervalSince1970])
@@ -274,8 +273,12 @@ public final class Diary: Sendable {
         }
     }
 
+    /// Seen by this version, but not every street it needs is here: its old line stays until they are.
+    public func keepLine(tripStart: Date, version: String) throws { try setMatched(tripStart: tripStart, version: version + "~", complete: false) }
+
     /// A cached line that still misses streets. `fresh`: this version never saw it. `restored`: it came from a backup without the street map,
-    /// so its line is better than any made before all its streets are back; `done`: and it needs nothing but those streets.
+    /// or an earlier version matched it completely, so its line is better than any made before all its streets are here; `done`: and it needs
+    /// nothing but those streets.
     public struct Unmatched: Sendable, Equatable { public let start: Date, end: Date, fresh: Bool, restored: Bool, done: Bool }
 
     /// Cached lines not completely matched by `version`, newest first.
@@ -283,9 +286,9 @@ public final class Diary: Sendable {
         try pool.read { db in
             try Row.fetchAll(db, sql: "SELECT start, end, matched FROM tripLine WHERE matched IS NOT ? ORDER BY start DESC", arguments: [version + "+"]).map { r in
                 let m: String? = r["matched"]
-                let restored = m?.hasSuffix("=") == true || m?.hasSuffix("~") == true
+                let waits = m?.hasSuffix("=") == true || m?.hasSuffix("~") == true
                 return Unmatched(start: Date(timeIntervalSince1970: r["start"]), end: Date(timeIntervalSince1970: r["end"]),
-                                 fresh: m != version && !restored, restored: restored, done: m == version + "=")
+                                 fresh: m != version && !waits, restored: waits || m?.hasSuffix("+") == true, done: m == version + "=")
             }
         }
     }
