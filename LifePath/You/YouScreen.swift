@@ -63,7 +63,7 @@ struct YouScreen: View {
             .onAppear {
                 // Screenshot mode opens a day page or Settings directly.
                 guard DemoData.active, path.isEmpty else { return }
-                if DemoData.argument("-screen") == "day" { path.append(Calendar.current.startOfDay(for: Date())) }
+                if DemoData.argument("-screen") == "day" { path.append(Calendar.current.date(byAdding: .day, value: -(DemoData.argument("-back").flatMap(Int.init) ?? 0), to: Calendar.current.startOfDay(for: Date()))!) }
                 if DemoData.argument("-screen") == "settings" { path.append("settings") }
                 if let h = DemoData.argument("-screen").flatMap({ Habit(rawValue: $0) }) { path.append(h) }
             }
