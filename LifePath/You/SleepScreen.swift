@@ -1,11 +1,13 @@
 import Core
 import Diary
+import MapKit
 import SwiftUI
 
 /// Weeks under each other, one bar per stay. Nights carry the date of their evening.
 struct SleepWeeks: View {
     let data: HabitData
     let weeks: Int
+    var lit: Int?   // one place lit, the rest pale
     let tap: ((_ nights: ArraySlice<Night>) -> Void)?
     @ScaledMetric private var bar: CGFloat = 30
 
@@ -35,17 +37,10 @@ struct SleepWeeks: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            if tap != nil {
-                HStack(spacing: 0) {
-                    ForEach(0..<7, id: \.self) { d in
-                        Text(Calendar.current.veryShortStandaloneWeekdaySymbols[(d + Calendar.current.firstWeekday - 1) % 7]).frame(maxWidth: .infinity)
-                    }
-                }
-                .font(.caption).foregroundStyle(Color.muted).accessibilityHidden(true)
-            }
             LazyVStack(spacing: tap == nil ? 5 : 10) {
-                ForEach(rows.suffix(weeks), id: \.first?.id) { row in week(row) }
+                ForEach(rows.suffix(weeks), id: \.first!.id) { row in week(row) }
             }
+            .scrollTargetLayout()
         }
     }
 
@@ -103,6 +98,7 @@ struct SleepWeeks: View {
                 if tap != nil { Text("?").font(.footnote.weight(.semibold)).foregroundStyle(Color.muted) }
             }
         }
+        .opacity(lit == nil || lit == spot ? 1 : 0.16)
         .contentShape(.rect)
         .accessibilityElement()
         .accessibilityLabel(spot.map { "\(data.name($0)), \(p.length) \(p.length == 1 ? "night" : "nights") from \(when)" } ?? "\(when), not known")
@@ -119,72 +115,162 @@ struct SleepWeeks: View {
     }
 }
 
-/// Where you slept, week by week. A tap on a bar names the place, a tap on a question mark fills it in.
+/// A row per month with a bar per stay: years on one screen.
+private struct SleepMonths: View {
+    let data: HabitData
+    let lit: Int?
+    let open: (_ night: Int) -> Void
+
+    private struct Month: Identifiable { var id: Date; var bars: [(from: Int, nights: Int, spot: Int?)]; var first: Int }
+
+    private var months: [Month] {
+        let cal = Calendar.current
+        var out: [Month] = []
+        for (i, n) in data.nights.enumerated() {
+            let month = cal.dateInterval(of: .month, for: n.date)?.start ?? n.date, day = cal.component(.day, from: n.date) - 1
+            if out.last?.id != month { out.append(Month(id: month, bars: [], first: i)) }
+            let m = out.count - 1
+            if let b = out[m].bars.last, b.spot == n.spot, b.from + b.nights == day { out[m].bars[out[m].bars.count - 1].nights += 1 } else { out[m].bars.append((day, 1, n.spot)) }
+        }
+        return out
+    }
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 8) {
+            let all = months
+            ForEach(Array(all.enumerated()), id: \.element.id) { i, m in
+                let year = Calendar.current.component(.year, from: m.id)
+                if i == 0 || Calendar.current.component(.year, from: all[i - 1].id) != year {
+                    Text(String(year)).font(.display(20, relativeTo: .title3)).foregroundStyle(Color.ink).padding(.top, i == 0 ? 0 : 12)
+                }
+                Button { open(m.first) } label: {
+                    HStack(spacing: 10) {
+                        Text(m.id.formatted(.dateTime.month(.abbreviated))).font(.subheadline).foregroundStyle(Color.muted).frame(width: 40, alignment: .leading)
+                        GeometryReader { g in
+                            let day = g.size.width / 31
+                            ForEach(Array(m.bars.enumerated()), id: \.offset) { _, b in
+                                Group {
+                                    if let s = b.spot { RoundedRectangle(cornerRadius: 5, style: .continuous).fill(SleepWeeks.colour(s)).opacity(lit == nil || lit == s ? 1 : 0.16) } else { Circle().fill(Color.muted).frame(width: 3, height: 3) }
+                                }
+                                .frame(width: max(2, day * CGFloat(b.nights) - 1.5), height: 22).offset(x: day * CGFloat(b.from))
+                            }
+                        }
+                        .frame(height: 22)
+                    }
+                    .frame(minHeight: 34).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(m.id.formatted(.dateTime.month(.wide).year()))
+                .accessibilityHint("Opens its weeks")
+            }
+        }
+    }
+}
+
+/// Where you slept, week by week, newest at the bottom. A tap on a bar opens the place, a tap on a question mark fills it in.
 struct SleepScreen: View {
     @State private var data: HabitData?
-    @State private var all = false
+    @State private var months = DemoData.argument("-months") != nil
+    @State private var lit = DemoData.argument("-lit").flatMap(Int.init)
+    @State private var top: Int?   // the first night of the topmost week in view
     @State private var opened: Place?
     @State private var asking: Night?
     @State private var busy = false
 
     var body: some View {
-        ScrollView {
+        Group {
             if let d = data {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("Every bar is one stay").font(.subheadline).foregroundStyle(Color.muted)
-                    if !all, d.nights.count > 70 { Button("Show earlier weeks") { all = true }.font(.subheadline.weight(.semibold)) }
-                    SleepWeeks(data: d, weeks: all ? .max : 10) { nights in
-                        guard let n = nights.first else { return }
-                        if n.byHand || n.spot == nil { asking = n } else { open(d.spots[n.spot!]) }
-                    }
-                    list(d)
-                    Text("Tap a bar to name the place, a question mark to fill it in.").font(.footnote).foregroundStyle(Color.muted)
-                }
-                .padding(16)
-                .disabled(busy)
-                .overlay { if busy { ProgressView().controlSize(.large) } }
-            } else { ProgressView().padding(.top, 80) }
+                if d.nights.isEmpty {
+                    ContentUnavailableView("Your first night appears tomorrow", systemImage: "moon", description: Text("Every night becomes a piece of a bar."))
+                } else { VStack(spacing: 0) { header(d); nights(d) } }
+            } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
         .background(Color.page)
         .navigationTitle("Where you slept")
         .navigationBarTitleDisplayMode(.inline)
-        .task { data = await HabitData.load() }
+        .toolbar { if let d = data, d.nights.count > 27 { Button(months ? "Weeks" : "Months") { top = nil; months.toggle() } } }
+        .task { data = await HabitData.load(); if DemoData.argument("-ask") != nil { asking = data?.nights.last { $0.spot == nil } } }
         .sheet(item: $opened, onDismiss: { Task { data = await HabitData.load() } }) { PlaceSheet(place: $0) }
-        .confirmationDialog(asking.map { "Where did you sleep on \($0.date.formatted(.dateTime.weekday(.wide).day().month(.wide)))?" } ?? "",
-                            isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), titleVisibility: .visible, presenting: asking) { n in
-            if let d = data {
-                ForEach(Array(d.spots.indices.filter { d.spots[$0].placeId != nil }.prefix(6)), id: \.self) { i in
-                    Button(d.name(i)) { fill(n, d.spots[i]) }
+        .sheet(item: $asking) { n in if let d = data { NightSheet(night: n, data: d) { fill(n, $0) } } }
+    }
+
+    private func header(_ d: HabitData) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(months ? "\(d.nights.filter { $0.spot != nil }.count) nights" : month(d)).font(.display(24, relativeTo: .title2)).foregroundStyle(Color.ink)
+                .contentTransition(.numericText()).padding(.horizontal, 16)
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(d.spots.indices, id: \.self) { i in
+                        Button { withAnimation(.snappy) { lit = lit == i ? nil : i } } label: {
+                            HStack(spacing: 8) {
+                                Circle().fill(SleepWeeks.colour(i)).frame(width: 11, height: 11)
+                                Text(d.name(i)).foregroundStyle(Color.ink)
+                                Text("\(d.spots[i].nights)").foregroundStyle(Color.muted).monospacedDigit()
+                                if lit == i, longest(d, i) > 1 { Text("longest \(longest(d, i))").foregroundStyle(Color.muted) }
+                            }
+                            .font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 44)
+                            .background(lit == i ? Color.inset : Color.card, in: .capsule)
+                            .opacity(lit == nil || lit == i ? 1 : 0.5)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(d.name(i)), \(d.spots[i].nights) nights")
+                        .accessibilityAddTraits(lit == i ? .isSelected : [])
+                    }
                 }
-                if n.byHand { Button("Not known", role: .destructive) { fill(n, nil) } }
+                .padding(.horizontal, 16)
             }
+            .scrollIndicators(.hidden)
+            if !months {
+                HStack(spacing: 0) {
+                    ForEach(0..<7, id: \.self) { n in
+                        Text(Calendar.current.veryShortStandaloneWeekdaySymbols[(n + Calendar.current.firstWeekday - 1) % 7]).frame(maxWidth: .infinity)
+                    }
+                }
+                .font(.caption).foregroundStyle(Color.muted).padding(.horizontal, 16).accessibilityHidden(true)
+            }
+        }
+        .padding(.top, 8).padding(.bottom, 6)
+    }
+
+    private func nights(_ d: HabitData) -> some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                Group {
+                    if months {
+                        SleepMonths(data: d, lit: lit) { n in
+                            months = false
+                            Task { try? await Task.sleep(for: .milliseconds(50)); reader.scrollTo(week(d, n), anchor: .top) }
+                        }
+                    } else {
+                        SleepWeeks(data: d, weeks: .max, lit: lit) { nights in
+                            guard let n = nights.first else { return }
+                            if n.byHand || n.spot == nil { asking = n } else { open(d.spots[n.spot!]) }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 8)
+            }
+            .id(months)   // each opens at its newest end
+            .defaultScrollAnchor(d.nights.count > 35 ? .bottom : .top)
+            .scrollPosition(id: $top, anchor: .top)
+            .disabled(busy)
+            .overlay { if busy { ProgressView().controlSize(.large) } }
         }
     }
 
-    private func list(_ d: HabitData) -> some View {
-        VStack(spacing: 0) {
-            ForEach(d.spots.indices.prefix(12), id: \.self) { i in
-                Button { open(d.spots[i]) } label: { row(SleepWeeks.colour(i), d.name(i), d.spots[i].nights) }.buttonStyle(.plain)
-            }
-            let unknown = d.nights.filter { $0.spot == nil }.count
-            if unknown > 0 { row(nil, "Not known", unknown) }
-        }
-        .padding(.vertical, 6)
-        .background(Color.card, in: .rect(cornerRadius: 22, style: .continuous))
+    /// The first night in the same week, which names its row.
+    private func week(_ d: HabitData, _ n: Int) -> Int {
+        let cal = Calendar.current, offset = (cal.component(.weekday, from: d.nights[0].date) - cal.firstWeekday + 7) % 7
+        return max(0, (n + offset) / 7 * 7 - offset)
     }
 
-    private func row(_ colour: Color?, _ name: String, _ nights: Int) -> some View {
-        HStack(spacing: 12) {
-            if let colour { RoundedRectangle(cornerRadius: 4).fill(colour).frame(width: 16, height: 16) } else {
-                RoundedRectangle(cornerRadius: 4).strokeBorder(Color.muted, style: StrokeStyle(lineWidth: 1, dash: [3, 2])).frame(width: 16, height: 16)
-            }
-            Text(name).foregroundStyle(colour == nil ? Color.muted : Color.ink)
-            Spacer()
-            Text("\(nights) \(nights == 1 ? "night" : "nights")").font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(colour == nil ? Color.muted : Color.ink)
-        }
-        .padding(.horizontal, 16).frame(minHeight: 40)
-        .contentShape(.rect)
-        .accessibilityElement(children: .combine)
+    private func month(_ d: HabitData) -> String {
+        let i = min((top ?? d.nights.count - 1) + (top == nil ? 0 : 10), d.nights.count - 1)
+        return d.nights[max(0, i)].date.formatted(.dateTime.month(.wide).year())
+    }
+
+    private func longest(_ d: HabitData, _ spot: Int) -> Int {
+        d.nights.reduce(into: (best: 0, run: 0)) { x, n in x.run = n.spot == spot ? x.run + 1 : 0; x.best = max(x.best, x.run) }.best
     }
 
     private func open(_ s: SleepSpot) {
@@ -200,3 +286,59 @@ struct SleepScreen: View {
         }
     }
 }
+
+/// A night the phone doesn't know: a few likely places to choose from, on a map.
+private struct NightSheet: View {
+    let night: Night
+    let data: HabitData
+    let choose: (SleepSpot?) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    /// Where you slept before and after it, then where you sleep most.
+    private var guesses: [Int] {
+        guard let i = data.nights.firstIndex(where: { $0.day == night.day }) else { return [] }
+        let near = [data.nights[..<i].last { $0.spot != nil }?.spot, data.nights[(i + 1)...].first { $0.spot != nil }?.spot, night.spot].compactMap { $0 }
+        var out: [Int] = []
+        for s in near + Array(data.spots.indices) where !out.contains(s) && out.count < 4 { out.append(s) }
+        return out
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Map(interactionModes: [.pan, .zoom]) {
+                    ForEach(guesses, id: \.self) { g in
+                        Annotation(data.name(g), coordinate: CLLocationCoordinate2D(latitude: data.spots[g].lat, longitude: data.spots[g].lon)) { PinDot(colour: SleepWeeks.colour(g)) }
+                    }
+                }
+                .mapStyle(.standard(emphasis: .muted, pointsOfInterest: .excludingAll))
+                .frame(height: 260)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Where did you sleep?").font(.display(26, relativeTo: .title)).foregroundStyle(Color.ink)
+                    Text(night.date.formatted(.dateTime.weekday(.wide).day().month(.wide))).foregroundStyle(Color.muted).padding(.bottom, 4)
+                    ForEach(guesses, id: \.self) { g in
+                        Button { choose(data.spots[g]); dismiss() } label: {
+                            HStack(spacing: 12) {
+                                Circle().fill(SleepWeeks.colour(g)).frame(width: 13, height: 13)
+                                Text(data.name(g)).font(.headline).foregroundStyle(Color.ink)
+                                Spacer(minLength: 0)
+                                if night.byHand, night.spot == g { Image(systemName: "checkmark").foregroundStyle(Color.satsuma) }
+                            }
+                            .padding(.horizontal, 16).frame(minHeight: 54)
+                            .background(Color.card, in: .rect(cornerRadius: 18, style: .continuous)).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if night.byHand { Button("Not known", role: .destructive) { choose(nil); dismiss() }.frame(maxWidth: .infinity, minHeight: 44) }
+                }
+                .padding(.horizontal, 16)
+            }
+            .padding(.bottom, 16)
+        }
+        .background(Color.page)
+        .overlay(alignment: .topTrailing) { Button("Cancel") { dismiss() }.font(.headline).buttonStyle(.glass).controlSize(.large).padding(14) }
+        .presentationDragIndicator(.visible)
+    }
+}
+
+extension Night: @retroactive Identifiable { public var id: String { day } }
