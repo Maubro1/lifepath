@@ -226,6 +226,7 @@ struct TrackMapView: UIViewRepresentable {
         var shown: [String: MKOverlay] = [:]   // overlays on the map by key
         lazy var shapes = MapShapes(below: lines)
         let fog = FogCover()
+        let anchor = MapAnchor()
         var centered = false
 
         init(_ parent: TrackMapView) { self.parent = parent }
@@ -311,6 +312,7 @@ struct TrackMapView: UIViewRepresentable {
         /// Many times a second while the map moves: only checks whether the next part must be loaded.
         func mapViewDidChangeVisibleRegion(_ map: MKMapView) {
             parent.onRegion(map.region, Double(map.bounds.width), false)
+            anchor.keep(on: map)
             shapes.moved(); fog.moved(); spotlight.moved(map)
             findNames(map, still: false)
         }
@@ -329,6 +331,7 @@ struct TrackMapView: UIViewRepresentable {
                 v.show(a.name, on: ground, heading: heading)
                 return v
             }
+            if let a = annotation as? MapAnchor { return MapAnchorView(a) { [weak self, weak map] in if let self, let map { fog.moved(); spotlight.moved(map) } } }
             guard let a = annotation as? PlaceAnnotation else { return nil }   // nil keeps the system's own location dot
             let v = map.dequeueReusableAnnotationView(withIdentifier: "place") as? PlaceMarkerView
                 ?? PlaceMarkerView(annotation: a, reuseIdentifier: "place")

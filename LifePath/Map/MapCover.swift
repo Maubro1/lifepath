@@ -2,7 +2,7 @@ import Core
 import MapKit
 
 /// A view right on the map, under its pins and names, for what covers all of it. The map draws its own shapes per square, and a see-through
-/// one as wide as the world came slowly on the phone (owner, 27 Dec); a view only has to be moved along.
+/// one as wide as the world came slowly on the phone (owner, 27 Dec); a view only has to be moved along, by `MapAnchor`.
 class MapCover: UIView {
     /// How the map lies on the screen: turns and sizes a layer that is drawn in map points from `origin`, `unit` of them per point.
     struct Pose {
@@ -53,6 +53,38 @@ class MapCover: UIView {
     static func still(_ change: () -> Void) {
         CATransaction.begin(); CATransaction.setDisableActions(true); change(); CATransaction.commit()
     }
+}
+
+/// A pin nobody sees. The map puts its pins in place in the very frame it draws, so whatever lies over the map moves along when this one does.
+/// Filmed on 29 Dec: moved from the map's own report of a change, a view trailed 8 points on average and up to 136; moved by this pin, half a point.
+final class MapAnchor: MKPointAnnotation {
+    private var placed = false
+
+    /// Kept in view, and off the middle: a pinch or a turn around the middle has to move it too.
+    @MainActor func keep(on map: MKMapView) {
+        let b = map.bounds
+        guard b.width > 0 else { return }
+        if placed, b.insetBy(dx: b.width * 0.1, dy: b.height * 0.1).contains(map.convert(coordinate, toPointTo: map)) { return }
+        coordinate = map.convert(CGPoint(x: b.midX - b.width * 0.2, y: b.midY - b.height * 0.15), toCoordinateFrom: map)
+        if !placed { placed = true; map.addAnnotation(self) }
+    }
+}
+
+final class MapAnchorView: MKAnnotationView {
+    final class Placed: CALayer {
+        var moved: (() -> Void)?
+        override var position: CGPoint { didSet { moved?() } }
+    }
+    override class var layerClass: AnyClass { Placed.self }
+
+    init(_ anchor: MapAnchor, moved: @escaping () -> Void) {
+        super.init(annotation: anchor, reuseIdentifier: nil)
+        frame = CGRect(x: 0, y: 0, width: 1, height: 1); backgroundColor = .clear
+        displayPriority = .required; collisionMode = .none
+        isEnabled = false; isUserInteractionEnabled = false; accessibilityElementsHidden = true
+        (layer as? Placed)?.moved = moved
+    }
+    required init?(coder: NSCoder) { fatalError() }
 }
 
 /// The fog: one picture of the screen and well around it, with plain fog beyond, made anew before the map gets to its edge.
