@@ -29,11 +29,12 @@ extension Diary {
                 i = j + 1
             }
         }
-        var gone: [(lat: Double, lon: Double)] = []
+        var gone: [(lat: Double, lon: Double, day: Int)] = []
         for l in try tripLines(minLat: box.0, maxLat: box.1, minLon: box.2, maxLon: box.3, from: .distantPast, to: .distantFuture) {
+            let day = Int(l.start.timeIntervalSince1970 + Double(TimeZone.current.secondsFromGMT(for: l.start))) / 86_400
             for (a, b) in zip(l.coords, l.coords.dropFirst()) {
                 let n = min(200, max(1, Int(Geo.distance(a.lat, a.lon, b.lat, b.lon) / 50)))
-                for k in 0..<n { let f = Double(k) / Double(n); gone.append((a.lat + (b.lat - a.lat) * f, a.lon + (b.lon - a.lon) * f)) }
+                for k in 0..<n { let f = Double(k) / Double(n); gone.append((a.lat + (b.lat - a.lat) * f, a.lon + (b.lon - a.lon) * f, day)) }
             }
         }
         return Around(ways: ways, trail: trail, gone: gone, lat: lat, lon: lon, radius: radius)

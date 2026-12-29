@@ -18,10 +18,10 @@ final class AroundTests: XCTestCase {
         return ways
     }
     private func around(_ trail: [[(lat: Double, lon: Double)]], extra: [Way] = []) -> Around {
-        var gone: [(lat: Double, lon: Double)] = []
-        for l in trail {
+        var gone: [(lat: Double, lon: Double, day: Int)] = []
+        for (day, l) in trail.enumerated() {
             for (a, b) in zip(l, l.dropFirst()) {
-                for k in 0...20 { let f = Double(k) / 20; gone.append((a.lat + (b.lat - a.lat) * f, a.lon + (b.lon - a.lon) * f)) }
+                for k in 0...20 { let f = Double(k) / 20; gone.append((a.lat + (b.lat - a.lat) * f, a.lon + (b.lon - a.lon) * f, day)) }
             }
         }
         return Around(ways: town() + extra, trail: trail, gone: gone, lat: 52, lon: 5, radius: 1000)
@@ -30,16 +30,23 @@ final class AroundTests: XCTestCase {
     func testCrossingAStreetIsNotHavingBeenInIt() {
         let a = around([[p(-1000, 0), p(1000, 0)]])
         XCTAssertEqual(Set(a.blocks.filter(\.been).compactMap(\.name)), ["East 0"])
-        XCTAssertFalse(a.unseen(minutes: 5).contains { $0.name == "East 0" })
-        XCTAssertEqual(a.unseen(minutes: 5).first?.name, "North 0")
-        XCTAssertEqual(a.unseen(minutes: 5).count, 13)   // three either side of both kinds and North 0, within 317 m
+        XCTAssertFalse(a.streets(minutes: 5).unseen.contains { $0.name == "East 0" })
+        XCTAssertEqual(a.streets(minutes: 5).unseen.first?.name, "North 0")
+        XCTAssertEqual(a.streets(minutes: 5).unseen.count, 13)   // three either side of both kinds and North 0, within 317 m
     }
 
     func testTheSideYouNeverGo() throws {
-        let a = around([[p(0, 0), p(-900, 0)], [p(0, 0), p(-600, 700)], [p(0, 0), p(0, 900)], [p(0, 0), p(0, -900)], [p(0, 0), p(-600, -700)], [p(0, 0), p(200, 0)]])
+        let west = [[p(0, 0), p(-900, 0)], [p(0, 0), p(-600, 700)], [p(0, 0), p(0, 900)], [p(0, 0), p(300, 850)], [p(0, 0), p(0, -900)], [p(0, 0), p(300, -850)], [p(0, 0), p(-600, -700)]]
+        let a = around(west + [[p(0, 0), p(200, 0)]])
         let s = try XCTUnwrap(a.side())
-        XCTAssertEqual(s.middle, 90, accuracy: 6); XCTAssertEqual(s.reach, 200, accuracy: 5)
+        XCTAssertEqual(s.middle, 90, accuracy: 12); XCTAssertEqual(s.width, 160)   // 20 to 180: the one road at 160 is let through
         XCTAssertNil(around([]).side())
+        XCTAssertEqual(a.beam(270).days, 1); XCTAssertEqual(a.beam(90).days, 0); XCTAssertFalse(a.beam(90).been); XCTAssertGreaterThan(a.beam(90).new, 1000); XCTAssertEqual(a.outings, 7)
+        // One road straight through that side changes nothing, however often; a second one next to it does.
+        let road = [p(0, 0), p(950, 0)]
+        let one = try XCTUnwrap(around(west + [road, road, road]).side())
+        XCTAssertEqual(one.width, 140); XCTAssertEqual(one.middle, 90, accuracy: 3)   // the road at 160 is one too many now
+        XCTAssertLessThan(around(west + [road, [p(0, 0), p(650, 650)]]).side()?.width ?? 0, 120)
         // Streets you were in count as having been there, also when no trip line is left of it.
         let b = Around(ways: town(), trail: [[p(0, 0), p(800, 0)]], gone: [], lat: 52, lon: 5, radius: 1000)
         XCTAssertEqual(b.reach[18], 800, accuracy: 15)
@@ -68,6 +75,14 @@ final class AroundTests: XCTestCase {
         }
         let east = try XCTUnwrap(a.walk(minutes: 30, bearing: 90))
         XCTAssertGreaterThan(east.coords.map(\.lon).max()!, p(300, 0).lon)
+        let some = a.rounds(minutes: 30, most: 3)
+        XCTAssertGreaterThan(some.count, 1); XCTAssertEqual(some.first?.coords.count, a.walk(minutes: 30)?.coords.count)
+        let pulled = try XCTUnwrap(a.pulled(to: p(400, 300)))
+        XCTAssertLessThan(pulled.coords.map { Geo.distance($0.lat, $0.lon, p(400, 300).lat, p(400, 300).lon) }.min()!, 1)
+        XCTAssertGreaterThan(pulled.new, pulled.length * 0.6)
+        let there = try XCTUnwrap(a.block(named: "North 3").flatMap(a.there))
+        XCTAssertTrue(there.streets.contains { $0.name == "North 3" }); XCTAssertLessThan(there.length, 1000)
+        XCTAssertEqual(a.block(near: p(310, 250), within: 30).flatMap { a.blocks[$0].name }, "North 3")
         let past = try XCTUnwrap(a.walk(minutes: 30, through: p(-300, 300)))
         XCTAssertLessThan(past.coords.map { Geo.distance($0.lat, $0.lon, p(-300, 300).lat, p(-300, 300).lon) }.min()!, 1)
     }
