@@ -25,7 +25,7 @@ struct LayersSheet: View {
                 }
                 Group {
                 Section {
-                    Picker("Show", selection: $period) {
+                    Picker("Show date", selection: $period) {
                         ForEach(TimeFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                     if period == .custom { Button("Choose dates", action: chooseDates) }
