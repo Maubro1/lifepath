@@ -1,18 +1,27 @@
 import Core
 import Diary
+import MapKit
 import SwiftUI
 
 /// The outline on its own, for a small picture. Fits itself into its frame, north up.
 struct WorldShape: View {
     let outline: [EdgeCorner]
 
+    /// The piece of the map a frame of this size shows, as Apple's maps are drawn, so one fits right under it.
+    static func frame(_ fit: [EdgeCorner], _ size: CGSize, margin: CGFloat) -> MKMapRect {
+        let p = fit.map { MKMapPoint(CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon)) }
+        let a = p.map(\.x).min() ?? 0, b = p.map(\.x).max() ?? 1, c = p.map(\.y).min() ?? 0, d = p.map(\.y).max() ?? 1
+        let s = max((b - a) / max(size.width - 2 * margin, 1), (d - c) / max(size.height - 2 * margin, 1), 1e-3)   // map points in a point on the screen
+        return MKMapRect(x: (a + b - size.width * s) / 2, y: (c + d - size.height * s) / 2, width: size.width * s, height: size.height * s)
+    }
+
     /// Where a place lands in a frame of this size.
     static func project(_ fit: [EdgeCorner], _ size: CGSize, margin: CGFloat) -> (Double, Double) -> CGPoint {
-        let lats = fit.map(\.lat), lons = fit.map(\.lon)
-        let a = lats.min() ?? 0, b = lats.max() ?? 1, c = lons.min() ?? 0, d = lons.max() ?? 1
-        let k = cos((a + b) / 2 * .pi / 180)
-        let s = min((size.width - 2 * margin) / max((d - c) * k, 1e-6), (size.height - 2 * margin) / max(b - a, 1e-6))
-        return { lat, lon in CGPoint(x: size.width / 2 + (lon - (c + d) / 2) * k * s, y: size.height / 2 - (lat - (a + b) / 2) * s) }
+        let r = frame(fit, size, margin: margin), s = size.width / max(r.width, 1e-6)
+        return { lat, lon in
+            let p = MKMapPoint(CLLocationCoordinate2D(latitude: lat, longitude: lon))
+            return CGPoint(x: (p.x - r.minX) * s, y: (p.y - r.minY) * s)
+        }
     }
 
     var body: some View {
@@ -69,6 +78,8 @@ struct EdgesScreen: View {
     @State private var pull: EdgeCorner?
     @State private var from: [EdgeCorner] = []         // the band springs from this shape
     @State private var moves = 0.0
+    @State private var ground: (id: String, image: UIImage)?   // the map under it
+    @Environment(\.colorScheme) private var scheme
     @State private var opening: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.dynamicTypeSize) private var textSize
@@ -179,20 +190,27 @@ struct EdgesScreen: View {
         let now = outline(w), home = EdgeCorner(lat: w.home.lat, lon: w.home.lon, day: w.edges.first)
         let whole = (all ? w.edges.all : w.edges.everyday) + [home]   // the frame stays while the band moves
         return GeometryReader { g in
-            let size = g.size, at = WorldShape.project(Self.roomy(whole), size, margin: 60)
+            let size = g.size, fit = Self.roomy(whole), at = WorldShape.project(fit, size, margin: 60), rect = WorldShape.frame(fit, size, margin: 60)
+            let id = "\(Int(rect.minX)) \(Int(rect.minY)) \(Int(rect.width)) \(size.width) \(size.height) \(scheme)", map = ground?.id == id ? ground?.image : nil
             let shape = pull.map { Edges.pulled(now, to: $0) } ?? now
             ZStack {
+                if let map { Image(uiImage: map).resizable().transition(.opacity).accessibilityHidden(true) }
                 Rings(home: at(home.lat, home.lon), metre: Self.scale(home, at), band: now.map { at($0.lat, $0.lon) })
                 Band(from: (from.isEmpty ? shape : from).map { at($0.lat, $0.lon) }, to: shape.map { at($0.lat, $0.lon) }, start: moves - 1, now: moves, radius: Self.radius)
                 if !all { trails(w, at) }
                 marks(w, now, home, at, size)
+            }
+            .task(id: id) {
+                guard size.width > 50, size.height > 50, let image = await DaySnapshot.map(rect, dark: scheme == .dark, size: size), !Task.isCancelled else { return }
+                withAnimation(still ? nil : .smooth) { ground = (id, image) }
             }
             .contentShape(.rect)
             .gesture(DragGesture(minimumDistance: 8).onChanged { v in
                 guard !all, !now.isEmpty else { return }
                 stop(w); chosen = nil
                 let p = CGPoint(x: min(max(v.location.x, 14), size.width - 14), y: min(max(v.location.y, 14), size.height - 14))
-                pull = Self.unproject(p, at, home, day)
+                let c = MKMapPoint(x: rect.minX + p.x / size.width * rect.width, y: rect.minY + p.y / size.height * rect.height).coordinate
+                pull = EdgeCorner(lat: c.latitude, lon: c.longitude, day: day)
             }.onEnded { _ in
                 guard let p = pull else { return }
                 pull = nil
@@ -229,11 +247,6 @@ struct EdgesScreen: View {
     /// Points on the screen per metre around home.
     private static func scale(_ h: EdgeCorner, _ at: (Double, Double) -> CGPoint) -> Double { abs(at(h.lat + 0.1, h.lon).y - at(h.lat, h.lon).y) / 11_119.5 }
 
-    private static func unproject(_ p: CGPoint, _ at: (Double, Double) -> CGPoint, _ h: EdgeCorner, _ day: Date) -> EdgeCorner {
-        let o = at(h.lat, h.lon), north = at(h.lat + 0.1, h.lon).y - o.y, east = at(h.lat, h.lon + 0.1).x - o.x
-        return EdgeCorner(lat: h.lat + (p.y - o.y) / north * 0.1, lon: h.lon + (p.x - o.x) / east * 0.1, day: day)
-    }
-
     private func trails(_ w: World, _ at: @escaping (Double, Double) -> CGPoint) -> some View {
         let hot = chosen ?? (day < w.edges.last && opening == nil ? day : nil), before = chosen.flatMap { c in w.edges.steps.last { $0.day < c }?.outline }
         return Canvas { g, _ in
@@ -242,7 +255,7 @@ struct EdgesScreen: View {
                 let p = l.coords.map { at($0.lat, $0.lon) }
                 if l.day == hot { orange.addLines(p) } else { trail.addLines(p) }
             }
-            g.stroke(trail, with: .color(.muted.opacity(0.55)), style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
+            g.stroke(trail, with: .color(.ink.opacity(0.5)), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
             if let before { g.stroke(Path { p in p.addLines(before.map { at($0.lat, $0.lon) }); p.closeSubpath() }, with: .color(.ink.opacity(0.55)), style: StrokeStyle(lineWidth: 1.6, dash: [4, 5])) }
             g.stroke(orange, with: .color(.satsuma), style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
         }
@@ -340,10 +353,16 @@ private struct Band: View, Animatable {
                 if c.count == 1 { p.addLine(to: CGPoint(x: f.x + 0.01, y: f.y)) } else { p.closeSubpath() }
             }
             guard !shape.isEmpty else { return }
-            let tint = GraphicsContext.Shading.color(Color.card.mix(with: .satsuma, by: 0.13))
-            g.stroke(shape, with: .color(.satsuma), style: StrokeStyle(lineWidth: 2 * radius + 3.6, lineCap: .round, lineJoin: .round))
-            g.stroke(shape, with: tint, style: StrokeStyle(lineWidth: 2 * radius - 3.6, lineCap: .round, lineJoin: .round))
-            g.fill(shape, with: tint)
+            let inner = StrokeStyle(lineWidth: 2 * radius - 3.6, lineCap: .round, lineJoin: .round)
+            // Only a ring and a thin wash of orange: the map stays readable inside.
+            g.drawLayer { l in
+                l.stroke(shape, with: .color(.satsuma), style: StrokeStyle(lineWidth: 2 * radius + 3.6, lineCap: .round, lineJoin: .round))
+                l.blendMode = .destinationOut
+                l.stroke(shape, with: .color(.black), style: inner)
+                l.fill(shape, with: .color(.black))
+            }
+            g.opacity = 0.13
+            g.drawLayer { l in l.stroke(shape, with: .color(.satsuma), style: inner); l.fill(shape, with: .color(.satsuma)) }
         }
         .accessibilityHidden(true)
     }

@@ -1,5 +1,7 @@
 # Project state
 
+0.9.71 tagged (v0.9.71-preview.1-intel): GitHub releases it itself once build and tests pass; then fast-forward main to it. 0.9.72 = branch work-073: Apple's map behind the edges of your world; check the pictures (map and band must line up) before release.
+
 **30 Dec 2026:** 0.9.70 released (v0.9.70-preview.1-intel, main 3a2980b), its pictures not checked. 0.9.71 = branch work-072: check that it builds, photograph the sleep screen with `-colours`, the pins and the city names, then release. A new rule: nothing may get worse, not even one case.
 
 Last updated: 2026-12-29 (update this line and the sections below whenever the handoff is refreshed).

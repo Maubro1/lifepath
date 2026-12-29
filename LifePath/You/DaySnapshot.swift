@@ -17,6 +17,21 @@ import UIKit
         return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("daymaps").appendingPathComponent(name)
     }
 
+    /// The muted map of exactly this piece of the world; nil without one, or when Apple's map doesn't fit it.
+    static func map(_ rect: MKMapRect, dark: Bool, size: CGSize) async -> UIImage? {
+        guard MKMapRect.world.contains(rect) else { return nil }
+        let o = MKMapSnapshotter.Options()
+        o.mapRect = rect; o.size = size
+        o.traitCollection = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
+        let config = MKStandardMapConfiguration(emphasisStyle: .muted)
+        config.pointOfInterestFilter = .excludingAll
+        o.preferredConfiguration = config
+        guard let shot = try? await MKMapSnapshotter(options: o).start() else { return nil }
+        // Drawn at another scale than asked, everything on it would stand in the wrong place.
+        let a = shot.point(for: rect.origin.coordinate), b = shot.point(for: MKMapPoint(x: rect.maxX, y: rect.maxY).coordinate)
+        return hypot(a.x, a.y) < 2 && hypot(b.x - size.width, b.y - size.height) < 2 ? shot.image : nil
+    }
+
     static func image(key: String, lines: [[(lat: Double, lon: Double)]], dark: Bool, size: CGSize) async -> UIImage? {
         let all = lines.joined()
         guard let first = all.first else { return nil }
