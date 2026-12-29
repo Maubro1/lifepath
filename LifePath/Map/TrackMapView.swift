@@ -132,6 +132,7 @@ struct TrackMapView: UIViewRepresentable {
             if let old = c.spots { map.removeOverlay(old) }
             c.spots = SpotShapes.of(whiteSpots.all)
             if let new = c.spots { map.addOverlay(new, level: .aboveRoads) }
+            c.fog.mark(c.spots?.polygons ?? [])
         }
         if c.style?.satellite != satellite || c.style?.names != (satellite && c.appleNames) {
             c.style = (satellite, satellite && c.appleNames)

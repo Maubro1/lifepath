@@ -87,6 +87,7 @@ struct ExploreScreen: View {
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0; if ready { settle(animated: false) } }
         .clipped()
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)   // words on the picture; the panel below grows all the way
     }
 
     private func walkLine(_ v: ExploreStore.Look) -> [CGPoint] {

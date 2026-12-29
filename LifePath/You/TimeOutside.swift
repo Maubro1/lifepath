@@ -110,8 +110,12 @@ struct TimeOutsideScreen: View {
                 let facts = set.facts(Int(frame.first.rounded())..<max(Int(frame.first.rounded()), Int((frame.first + frame.span).rounded())))
                 VStack(alignment: .leading, spacing: 16) {
                     head(set, facts)
-                    chart(set, column(set).map(set.facts) ?? facts)
-                    HStack(spacing: 18) { key(.sunlight, "Sun is up"); key(.satsuma, "You were outside") }.font(.subheadline).foregroundStyle(Color.muted)
+                    chart(set, column(set).map(set.facts) ?? facts).dynamicTypeSize(...DynamicTypeSize.xxLarge)   // its hours and dates; the words around it grow all the way
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 18) { key(.sunlight, "Sun is up"); key(.satsuma, "You were outside") }
+                        VStack(alignment: .leading, spacing: 6) { key(.sunlight, "Sun is up"); key(.satsuma, "You were outside") }
+                    }
+                    .font(.subheadline).foregroundStyle(Color.muted)
                     if set.ready {
                         FactGrid(facts: [("On a usual day", facts.usual.map(Self.about) ?? "Too few days"),
                                          ("In daylight", facts.daylight?.formatted(.percent.precision(.fractionLength(0))) ?? "Too little to say")])
