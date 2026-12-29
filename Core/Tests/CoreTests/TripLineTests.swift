@@ -74,12 +74,14 @@ final class TripLineTests: XCTestCase {
         XCTAssertEqual(TripLines.make(trip([(50, 4), (50.0001, 4)])).coords.count, 2)
     }
 
-    func testUnknownSpeedTakesTripMedian() {
-        var t = trip([(50, 4), (50.01, 4), (50.01, 4.01)], speed: 3)
-        t.points[0].speed = -1
-        XCTAssertEqual(TripLines.make(t).coords[0].speed, 3)
-        var u = trip([(50, 4), (50.01, 4)]); for i in u.points.indices { u.points[i].speed = -1 }
-        XCTAssertEqual(TripLines.make(u).coords[0].speed, -1)
+    /// Standing on the platform with GPS, then riding without any: the ride has the speed of the way it covered, not that of the platform.
+    func testUnknownSpeedIsTheWayCovered() {
+        let ride = (0..<60).map { i in Geo.offset(lat: 50, lon: 4, north: Double(max(0, i - 40)) * 300, east: 0) }
+        var t = trip(ride.map { ($0.lat, $0.lon) }, speed: 0)
+        for i in t.points.indices { t.points[i].t = Date(timeIntervalSince1970: Double(i) * 10); if i > 40 { t.points[i].speed = -1; t.points[i].kind = .rough } }
+        let v = TripLines.speeds(t.points, t.points.map { ($0.lat, $0.lon) })
+        XCTAssertEqual(v[20], 0); XCTAssertEqual(v[55], 30, accuracy: 1)
+        XCTAssertEqual(TripLines.make(t).coords.last!.speed, 30, accuracy: 1)
     }
 
     func testSnappedFollowsWay() {

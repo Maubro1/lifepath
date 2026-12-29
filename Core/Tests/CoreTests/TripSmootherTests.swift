@@ -163,6 +163,25 @@ final class TripSmootherTests: XCTestCase {
         XCTAssertLessThan(mean(withPace), mean(without))
     }
 
+    /// A slow ride whose GPS turns weak for a minute while the step counter says nobody walks: the line stays with the ride,
+    /// and the good fixes afterwards are believed at once.
+    func testRideWithoutStepsIsNotHeldBack() {
+        let w = walk(path: [(0, 0), (400, 0), (400, 300)], speed: 1.9, every: 2, noise: 3, seed: 5, start: t0, doppler: .foot)
+        let fixes = w.samples.enumerated().map { i, s -> Sample in
+            (100..<140).contains(i) ? Sample(t: s.t, lat: s.lat, lon: s.lon, hAcc: 39, speed: -1, course: -1) : s
+        }
+        let still = stride(from: 0.0, to: 600, by: 30).map { (t: t0.addingTimeInterval($0), speed: 0.0) }
+        let worst = zip(TripSmoother.smooth(fixes, pace: still), fixes).map { Geo.distance($0.lat, $0.lon, $1.lat, $1.lon) }.max()!
+        XCTAssertLessThan(worst, 20)
+    }
+
+    /// Steps are gone after 7 days: an old line stays unless it left the precise fixes.
+    func testAnOldWalkKeepsItsLine() {
+        let fixes = (0..<20).map { Sample(t: t0.addingTimeInterval(Double($0)), lat: 50 + Double($0) * 0.0001, lon: 4, hAcc: 5, speed: 1, course: 0) }
+        let on = fixes.map { (lat: $0.lat, lon: $0.lon) }, near = on.map { (lat: $0.lat, lon: $0.lon + 0.0002) }, off = on.map { (lat: $0.lat, lon: $0.lon + 0.002) }
+        XCTAssertTrue(TripSmoother.keeps(near, over: on, fixes)); XCTAssertFalse(TripSmoother.keeps(off, over: on, fixes)); XCTAssertFalse(TripSmoother.keeps([], over: on, fixes))
+    }
+
     /// A walk to a hall, then 4 minutes there without speed while the fixes wander 90 m off and back. It really happened only
     /// when the phone reported walking or a fix out there was precise.
     func testDetourNothingProvesIsDrawnStraight() {

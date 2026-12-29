@@ -205,6 +205,19 @@ final class DiaryTests: XCTestCase {
         XCTAssertNil(try diary.tripLinesSpan(from: .distantPast, to: d(1)))
     }
 
+    /// Train, 2 min at a stop, last hop at 27 km/h, a fast bike ride home, and a drive an hour later: only the hop counts as the train, wherever you look.
+    func testLastHopCountsWithItsRide() throws {
+        let diary = try Diary(path: tempPath())
+        var lines = [line(100, 1000), line(1120, 1300, lat: 60...61), line(1300, 1500), line(5000, 5100)]
+        for (i, v) in [20, 7.5, 7.2, 8].enumerated() { lines[i].topSpeed = v }
+        try diary.saveTripLines(lines, replacingFrom: d(0))
+        for (l, m) in zip(lines, [TravelMode.train, .train, .bike, .car]) {
+            try diary.saveMatches(tripStart: l.start, [], modes: [ModeStretch(seq: 0, mode: m, confidence: 1, start: l.start, end: l.end)])
+        }
+        XCTAssertEqual(try diary.tripLines(minLat: 0, maxLat: 90, minLon: 0, maxLon: 90, from: d(0), to: d(9000)).map(\.topSpeed), [20, 20, 7.2, 8])
+        XCTAssertEqual(try diary.tripLines(minLat: 60, maxLat: 61, minLon: 0, maxLon: 90, from: d(0), to: d(9000)).map(\.topSpeed), [20])
+    }
+
     func testTripLineOverlapQueries() throws {
         let diary = try Diary(path: tempPath())
         try diary.saveTripLines([line(100, 200)], replacingFrom: d(0))

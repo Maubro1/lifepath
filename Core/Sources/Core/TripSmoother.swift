@@ -9,7 +9,7 @@ public enum TripSmoother {
     private static let metresPerDegree = 6_371_008.8 * Double.pi / 180
 
     /// Bump to re-smooth every stored trip once (SmoothingService compares it with the diary's `meta`).
-    public static let version = 4   // 3: detours nothing proves are drawn straight; 4: trips end at the corrected rest
+    public static let version = 5   // 4: trips end at the corrected rest; 5: steps no longer hold back a ride
 
     /// Time-weighted median speed: valid Doppler, and each rough stretch at its end-to-end speed (a train ride of rough
     /// fixes is not a walk). Below 2.5 m/s the trip counts as walking.
@@ -91,6 +91,15 @@ public enum TripSmoother {
             }
         }
 
+        // On a bike or in a car the step counter says you hardly move. Held to that, a ride once drifted 170 m off its street, so the
+        // pace counts only where the fixes of the 30 s around do not clearly get further than the steps.
+        func outran(_ i: Int, _ speed: Double) -> Bool {
+            var a = i, b = i
+            while a > 0, gap(a - 1, i) <= 15 { a -= 1 }
+            while b < n - 1, gap(i, b + 1) <= 15 { b += 1 }
+            return hypot(z[b].x - z[a].x, z[b].y - z[a].y) - 1.5 * speed * gap(a, b) > max(25, min(r[a] + r[b], 40))
+        }
+
         var pred: [S] = [], filt: [S] = []
         pred.reserveCapacity(fixes.count); filt.reserveCapacity(fixes.count)
         var s = S()
@@ -130,7 +139,7 @@ public enum TripSmoother {
                     // shortcut: an isotropic 2-D velocity update keeps the shared covariance but is overconfident across the heading; upgrade if corners suffer
                     while pj + 1 < pace.count, pace[pj + 1].t <= f.t { pj += 1 }
                     let sp = hypot(s.vx, s.vy)
-                    if pace[pj].t <= f.t, f.t.timeIntervalSince(pace[pj].t) < 30, sp > 0.1 {
+                    if pace[pj].t <= f.t, f.t.timeIntervalSince(pace[pj].t) < 30, sp > 0.1, !outran(i, pace[pj].speed) {
                         let k = pace[pj].speed / sp - 1
                         velocity(&s, k * s.vx, k * s.vy, 0.09)
                     }
@@ -190,6 +199,15 @@ public enum TripSmoother {
             let p = Geo.offset(lat: o.lat, lon: o.lon, north: s.y, east: s.x)
             return (f.t, p.lat, p.lon)
         }
+    }
+
+    /// A walk drawn while the step counter still knew it (iOS keeps 7 days) keeps that line: made again without the steps, some got worse.
+    /// Unless it strays from the precise fixes, over 25 m farther than the new one.
+    public static func keeps(_ old: [(lat: Double, lon: Double)], over new: [(lat: Double, lon: Double)], _ fixes: [Sample]) -> Bool {
+        func stray(_ line: [(lat: Double, lon: Double)]) -> Double {
+            zip(line, fixes).filter { (0...15).contains($1.hAcc) }.map { Geo.distance($0.lat, $0.lon, $1.lat, $1.lon) }.max() ?? 0
+        }
+        return old.count == fixes.count && stray(old) <= stray(new) + 25
     }
 
     /// Velocity measurement update with innovation (evx, evy) and per-axis variance `rv`.

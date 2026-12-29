@@ -331,7 +331,7 @@ struct MapOptions: Equatable {
                     let byT = Dictionary(smooth.map { ($0.t, (lat: $0.lat, lon: $0.lon)) }, uniquingKeysWith: { a, _ in a })
                     for (i, p) in trip.points.enumerated() where p.kind != .rough { if let s = byT[p.t] { coords[i] = s } }   // rough points stay raw
                 }
-                let speeds = MapColors.filledSpeeds(trip.points.map(\.speed))
+                let speeds = TripLines.speeds(trip.points, coords)
                 let rough = trip.points.map { $0.kind == .rough }
                 let modes = MapColors.pointModes(modesByTrip[trip.start] ?? [], times: trip.points.map(\.t))   // the trip's, recorded or matched
                 // Runs of rough and precise points become separate lines; a rough run takes its precise neighbours, so every edge touching a rough point is dashed.

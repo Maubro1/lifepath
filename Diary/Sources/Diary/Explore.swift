@@ -50,11 +50,4 @@ extension Diary {
         }
         return Around(ways: ways, trail: trail, gone: gone, lat: lat, lon: lon, radius: radius)
     }
-
-    /// The ways you usually go from a spot, over the last two years.
-    public func usualWays(lat: Double, lon: Double, now: Date = Date()) throws -> [UsualWays] {
-        let from = now.addingTimeInterval(-2 * 366 * 86_400)
-        return Journeys.usual(home: (lat, lon), stays: try stays(from: from).map { ($0.span, $0.placeId) },
-                              lines: try tripLines(from: from, to: now).map { l in (l.start, l.end, l.coords.map { (lat: $0.lat, lon: $0.lon) }) })
-    }
 }

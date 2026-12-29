@@ -44,9 +44,9 @@ final class CentreLinesTests: XCTestCase {
     }
 
     func testSliderPlaceAndThicknessAgree() {
-        for w in [0.4, 0.8, 2.6, 5] { XCTAssertEqual(LineLook.width(at: LineLook.place(w)), w, accuracy: 0.001) }
-        XCTAssertEqual(LineLook.width(at: -1), 0.4)
-        XCTAssertEqual(LineLook.width(at: 2), 5)
+        for w in [0.35, 0.8, 2.6, 5, 9] { XCTAssertEqual(LineLook.width(at: LineLook.place(w)), w, accuracy: 0.001) }
+        XCTAssertEqual(LineLook.width(at: -1), 0.35)
+        XCTAssertEqual(LineLook.width(at: 2), 9)
     }
 
     func testThicknessGrowsFromOnceToOften() {

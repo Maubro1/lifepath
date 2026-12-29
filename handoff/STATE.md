@@ -1,8 +1,22 @@
 # Project state
 
-Last updated: 2026-12-27 (update this line and the sections below whenever the handoff is refreshed).
+Last updated: 2026-12-29 (update this line and the sections below whenever the handoff is refreshed).
 
-## Open after v0.9.69
+## Open after v0.9.70
+
+**The owner's feedback on 0.9.69 (29 Dec), still to build, small to big. Release after every step.**
+1. Sleep calendar: colours too alike; let the owner pick colours from a nice palette (`SleepScreen`, `SleepWeeks.colours`).
+2. Square pins flicker while the map moves, probably rounding to pixels (`MapNameViews`, `PlaceMarkerView`).
+3. Own city names (`MapNamer`, `MapNames`) sit wrong for some towns when zoomed in, right when zoomed out.
+4. The edges of your world: the actual map behind them (`EdgesScreen`).
+5. Unseen side: the biggest angle back, as in 0.9.68; the dashed circle goes. 500 m around the pin and roads straight out never block it.
+6. Before dark: a new design; its circle and pin are confusing.
+7. Explore: nothing cramped in half a screen.
+8. Walk there (`ChooseWalk`): a full map that pans and pinches, many more choices of minutes, a nice round: not the straight line along a busy road, no zigzags.
+For 5-8: draw it first with the owner's own data and show it, then build without waiting. No suggested walks and no "Your ways" again.
+
+A line fix may make no trip worse: compare every trip of the newest backup, old line against new. Merging the pieces of a ride at a stop was tried and taken out: no rail line fits the merged ride, `Transit.link` handles the pieces.
+
 
 - To check on the phone: how long a backup takes, a folder in iCloud Drive, the weekly backup by itself, a restore (its map comes in one file, over Wi-Fi). Google Drive: try signing in, uploading and signing out.
 - To check on the phone: panning, a fast fling, a pinch out to Europe, switching period or mode; heat glows of places. Fog pockets still appear only once the map stops. How fast the fog of 0.9.65 is on the phone: ask the owner.
@@ -23,6 +37,7 @@ Last updated: 2026-12-27 (update this line and the sections below whenever the h
 | v0.1.0-preview.1 / .2 | Stage 1: the recorder. IMM Kalman filter with Doppler, motion engine (moving/settling/still, wander backoff, fidget-proof wakes, tunnels, indoor fallback), deep-sleep automatic mix (thermal fair only counts off the charger), diary, status box, health report, onboarding, SideStore reminder. |
 | v0.2.0-preview.1 | Stage 2a: map tab (lines by date or speed, time filters, satellite, heat map, rest dots, locate-me), offline RTS trip smoothing (open or charging only). |
 | v0.2.1-preview.1 | Life-long map: per-trip level-of-detail line cache; every trip shown at every zoom; chunked reads instead of any cap; heat and rest dots from all points. |
+| v0.9.70-preview.1-intel | **Lines and speeds**: a step counter that says "standing still" on a bike no longer holds the line back (`TripSmoother.outran`); walks older than 7 days keep the line made with their steps (`keeps`); speeds the phone did not give come from the way covered, not the trip's median (`TripLines.speeds`); the last hop of a ride counts with the ride under "Over 40" (`Diary.tripLines`). **Simpler**: suggested walks and Your ways are gone, Behind the scenes is one switch in Settings, thicker lines possible, the top stats are days, walked, streets, total. |
 | v0.9.69-preview.2-intel | **Google Drive switched on**: the client ID of the owner's own Google Cloud project is in `project.yml`. **The new pages**: the day as a map with one bar (`DayPage`, `DayParts`), Explore as one map with a handle (`ExploreScreen`, `ReachMap`), walks you pull (`ChooseWalk`, `WalkScreen`), where you slept in weeks and months, time outside by day or hour, the edges as a band, a town's streets by how near they are to being walked (`PlaceCard`, `TownStreets`). White spots are MapKit's own shapes and open a card. Tabs: Map, Explore, You. Fog and the lit neighbourhood are moved by `MapAnchor`, a pin nobody sees, in the same frame as the map (a delegate or display link trails, filmed 29 Dec). Preview 1 never built: a function passed straight into `Binding(get:set:)` crashes the compiler, write a closure. |
 | v0.9.68-preview.1-intel | **Explore**, a third tab (choices of the owner, 28 Dec): ten minutes from your door, the side you never go, your ways, before dark, and walks of 15, 30 or 45 minutes past what is new. White spots are a switch in Layers. All from `Around` (streets cut into blocks, been or not) and `Journeys` (usual ways), read by `Diary/Explore.swift`; a walk under way is kept on disk (`OpenWalk`). |
 | v0.9.67-preview.1-intel | **Time outside, where you slept, the edges of your world, the day strip** (You and the day page; choices of the owner, 28 Dec). Built on `Stays` (position alone, not the kind of the points), kept as `span` rows (`Diary.updateSpans`, always from the last sure stay on). `zone` notes the time zone, `Sun` the light. Pins by hand (`place.kept`): a tapped unnamed place becomes one, "Delete pin" takes it away. |

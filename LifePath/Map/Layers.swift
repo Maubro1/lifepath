@@ -262,7 +262,7 @@ struct LinesContent: LayerContent, ShapeContent {
         ctx.setLineCap(.round); ctx.setLineJoin(.round)
         // Up close everything is worked out on the pixels of `LineLook.closest` and only then enlarged, so each zoom shows the very same shape.
         let device = abs(ctx.ctm.a), grid = device * shape(scale) / scale, g = Double(grid)
-        let reach = 12 / Double(shape(scale))   // covers the blur, the small gaps and the shadow across tile seams
+        let reach = Swift.max(12, 1.5 * often + 8) / Double(shape(scale))   // covers the thickest line, the blur, the small gaps and the shadow across tile seams
         let near = Self.snapped(rect.insetBy(dx: -reach, dy: -reach), to: g)
         let lines = self.lines.filter { $0.rect.intersects(near) }
         let rough = lines.filter { $0.line.rough && $0.line.coords.count > 1 }, smooth = lines.filter { !$0.line.rough && $0.line.coords.count > 1 }

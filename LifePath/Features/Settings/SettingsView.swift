@@ -15,6 +15,8 @@ struct SettingsView: View {
     let settings = AppSettings()
     @State private var now = Date()
     @State private var pointsToday = 0
+    @State private var pointsStored: Int?
+    @AppStorage("recordedLine") private var recordedLine = false
     @State private var report = ReportDocument(text: "")
     @State private var exporting = false
     @State private var backupError: String?
@@ -83,6 +85,9 @@ struct SettingsView: View {
                 Color.clear.fileExporter(isPresented: $exporting, document: report, contentType: .plainText, defaultFilename: filename) { _ in }
             }
             .navigationDestination(isPresented: $showingBackups) { BackupsScreen() }
+            .task {
+                if let diary = recorder.readDiary { pointsStored = await Task.detached(priority: .utility) { try? diary.lifeStats().points }.value }
+            }
             .task {
                 await backups.refresh()
                 if DemoData.argument("-backups") != nil { showingBackups = true }
@@ -219,9 +224,14 @@ struct SettingsView: View {
     @ViewBuilder private var moreSections: some View {
         Section {
             Button("Save health report") { report = ReportDocument(text: recorder.healthReport()); exporting = true }
-            NavigationLink("Behind the scenes") { DiagnosticsView(pointsToday: pointsToday) }
         } header: { Text("If something seems off") } footer: {
             Text("A text file about the last 3 days that helps find the cause.")
+        }
+        Section {
+            Toggle("Show trips as recorded", isOn: $recordedLine).id("recorded")
+            InfoPair(InfoRow("Points saved today", value: pointsToday.formatted()), InfoRow("In total", value: pointsStored?.formatted() ?? "…"))
+        } footer: {
+            Text("Draws the points your phone saved, before LifePath tidies them up and puts them on the streets.")
         }
         Section {
             InfoRow("Version", value: version).id("end")
@@ -341,35 +351,5 @@ private struct Wedge: Shape {
         p.addLine(to: CGPoint(x: r.minX + 1, y: r.midY + 1))
         p.addArc(center: CGPoint(x: r.minX + 1, y: r.midY), radius: 1, startAngle: .degrees(90), endAngle: .degrees(270), clockwise: false)
         return p
-    }
-}
-
-/// For checking the tracking: the line as recorded, and how many points are stored.
-private struct DiagnosticsView: View {
-    let pointsToday: Int
-    @AppStorage("recordedLine") private var recordedLine = false
-    @State private var stored: Int?
-
-    var body: some View {
-        List { Group {
-            Section {
-                Toggle("Show trips as recorded", isOn: $recordedLine)
-            } footer: {
-                Text("Draws the raw points your phone saved, not yet tidied up or put on the streets.")
-            }
-            Section {
-                InfoRow("Last location saved", value: Recorder.shared.lastPoint?.formatted(date: .abbreviated, time: .shortened) ?? "none yet")
-                InfoPair(InfoRow("Saved today", value: pointsToday.formatted()), InfoRow("Saved in total", value: stored?.formatted() ?? "…"))
-            }
-            }
-            .listRowBackground(Color.card)   // paper cards, as everywhere in LifePath
-        }
-        .scrollContentBackground(.hidden)
-        .background(Color.page)
-        .navigationTitle("Behind the scenes")
-        .task {
-            guard let diary = Recorder.shared.readDiary else { return }
-            stored = await Task.detached(priority: .utility) { try? diary.lifeStats().points }.value
-        }
     }
 }

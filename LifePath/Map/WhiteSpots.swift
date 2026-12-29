@@ -37,6 +37,7 @@ final class SpotShapes: MKMultiPolygon {
 struct SpotCard: View {
     let spot: WhiteSpot
     @State private var look: ExploreStore.Look?
+    @State private var way: Around.Walk?
     @State private var days = 0
     @State private var done = false
     @State private var choosing = false
@@ -51,7 +52,7 @@ struct SpotCard: View {
                         Text("\(Format.distance(spot.spot.streets)) of streets inside").foregroundStyle(Color.muted)
                     }
                     .font(.callout)
-                    if let look, let w = look.rounds.first {
+                    if let look, let w = way {
                         RoundPicture(around: look.around, walk: w).frame(height: 190).frame(maxWidth: .infinity)
                             .background(Color.card).clipShape(.rect(cornerRadius: 18, style: .continuous))
                         Button("Walk into it") { choosing = true }.buttonStyle(PillButton(main: true))
@@ -66,7 +67,7 @@ struct SpotCard: View {
             .navigationBarTitleDisplayMode(.inline)
             .closeToTitle()
             .navigationDestination(isPresented: $choosing) {
-                if let look { ChooseWalk(view: look, from: spot.from, ways: false, given: look.rounds.first) { walking = $0 } }
+                if let look, let way { ChooseWalk(view: look, given: way) { walking = $0 } }
             }
         }
         .presentationDetents(choosing ? [.large] : [.medium, .large])
@@ -77,15 +78,15 @@ struct SpotCard: View {
     private func load() async {
         guard let diary = Recorder.shared.readDiary else { done = true; return }
         let s = spot
-        let found = await Task.detached(priority: .userInitiated) { () -> (ExploreStore.Look?, Int) in
+        let found = await Task.detached(priority: .userInitiated) { () -> (ExploreStore.Look?, Around.Walk?, Int) in
             let ring = s.spot.ring, pad = 0.0005
             let near = (try? diary.tripLines(minLat: ring.map(\.lat).min()! - pad, maxLat: ring.map(\.lat).max()! + pad, minLon: ring.map(\.lon).min()! - pad, maxLon: ring.map(\.lon).max()! + pad,
                                              from: .distantPast, to: .distantFuture)) ?? []
             let past = near.filter { l in l.coords.contains { p in ring.contains { Geo.distance($0.lat, $0.lon, p.lat, p.lon) < 45 } } }
             let days = Set(past.map { Calendar.current.startOfDay(for: $0.start) }).count
-            guard let a = try? diary.around(lat: s.from.lat, lon: s.from.lon, radius: ExploreStore.radius), let w = a.pulled(to: (s.spot.lat, s.spot.lon)) else { return (nil, days) }
-            return (ExploreStore.Look(around: a, paths: ReachPaths(a, whole: false), side: nil, rounds: [w]), days)
+            guard let a = try? diary.around(lat: s.from.lat, lon: s.from.lon, radius: ExploreStore.radius), let w = a.pulled(to: (s.spot.lat, s.spot.lon)) else { return (nil, nil, days) }
+            return (ExploreStore.Look(around: a, paths: ReachPaths(a, whole: false), side: nil), w, days)
         }.value
-        look = found.0; days = found.1; done = true
+        look = found.0; way = found.1; days = found.2; done = true
     }
 }

@@ -45,10 +45,16 @@ enum SmoothingService {
                     let fixes = trip.points.map { Sample(t: $0.t, lat: $0.rawLat, lon: $0.rawLon, hAcc: $0.hAcc, speed: $0.speed, course: $0.course) }
                     let rough = Set(trip.points.indices.filter { trip.points[$0].kind == .rough })
                     // Walks within CoreMotion's 7-day history get the step counter's pace; older trips smooth without it.
-                    let pace = TripSmoother.medianSpeed(fixes, rough: rough) < 2.5 && trip.start > Date().addingTimeInterval(-7 * 86_400)
+                    let walk = TripSmoother.medianSpeed(fixes, rough: rough) < 2.5, recent = trip.start > Date().addingTimeInterval(-7 * 86_400)
+                    let pace = walk && recent
                         ? await MotionService.pace(from: trip.start, to: trip.end) : []
                     // The whole trip each time: saving only the newest part left steps of up to 81 m where two runs met.
-                    let smooth = try TripSmoother.smooth(fixes, rough: rough, pace: pace, activities: diary.activities(from: trip.start, to: trip.end))
+                    var smooth = try TripSmoother.smooth(fixes, rough: rough, pace: pace, activities: diary.activities(from: trip.start, to: trip.end))
+                    if walk, !recent {
+                        let had = Dictionary(try diary.smoothed(from: trip.start, to: trip.end).map { ($0.t, (lat: $0.lat, lon: $0.lon)) }, uniquingKeysWith: { a, _ in a })
+                        let old = fixes.compactMap { had[$0.t] }
+                        if TripSmoother.keeps(old, over: smooth.map { ($0.lat, $0.lon) }, fixes) { smooth = zip(fixes, old).map { ($0.t, $1.lat, $1.lon) } }
+                    }
                     try diary.saveSmoothed(smooth)
                     points += smooth.count
                     // Smoothed where smoothed, snapped where matched (as the map draws it).

@@ -98,10 +98,10 @@ struct YouScreen: View {
 
     private func facts(_ d: YouData) -> some View {
         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 16) {
-            fact(d.streets.formatted(), countCycling ? "streets walked or cycled" : "streets walked")
-            fact(Format.distance(d.life.walked), "walked, all time")
-            fact(d.neighbourhoods.formatted(), "neighbourhoods explored")
             fact(d.life.days.formatted(), "days recorded")
+            fact(Format.distance(d.life.walked), "walked, all time")
+            fact(d.streets.formatted(), countCycling ? "streets walked or cycled" : "streets walked")
+            fact(Format.distance(d.life.distance), "total, all time")
         }
         .padding(16)
         .background(Color.card, in: .rect(cornerRadius: 22, style: .continuous))
@@ -384,7 +384,6 @@ struct YouData: Sendable {
     struct City: Sendable, Identifiable { var id: Int64; var name: String; var share: Double; var covered: Int; var districts: [City] }   // a district's are its neighbourhoods
     var life: LifeStats
     var streets: Int
-    var neighbourhoods: Int
     var newThisWeek: Int
     var cities: [City]
     var weeks: [Double]                 // metres walked per week, 52, oldest first
@@ -399,11 +398,7 @@ struct YouData: Sendable {
                 return City(id: a.id, name: a.name, share: Double(p.covered) / Double(p.total), covered: p.covered, districts: districts(a))
             }.sorted { ($0.share, $0.covered, $1.name) > ($1.share, $1.covered, $0.name) }
         }
-        let tops = Areas.cities(in: areas)
-        let cities = listed(tops) { listed(Areas.districts(of: $0, in: areas)) { listed(Areas.neighbourhoods(of: $0, in: areas)) { _ in [] } } }
-        // Neighbourhoods walked in; an area holding finer ones is left out, as in the place card.
-        let top = Set(tops.map(\.id)), fine = areas.filter { !top.contains($0.id) && progress[$0.id]!.covered > 0 }
-        let explored = fine.filter { a in !fine.contains { $0.id != a.id && a.contains(lat: $0.middle.lat, lon: $0.middle.lon) } }.count
+        let cities = listed(Areas.cities(in: areas)) { listed(Areas.districts(of: $0, in: areas)) { listed(Areas.neighbourhoods(of: $0, in: areas)) { _ in [] } } }
         let weekStart = cal.dateInterval(of: .weekOfYear, for: now)?.start ?? now
         let days = try diary.days()
         var weeks = [Double](repeating: 0, count: 52)
@@ -421,7 +416,7 @@ struct YouData: Sendable {
                           new: try diary.newStreets(from: date, to: end, bike: bike))
             if months.last?.title == title { months[months.count - 1].days.append(day) } else { months.append((title, [day])) }
         }
-        return YouData(life: try diary.lifeStats(), streets: try diary.streetsWalked(bike: bike)?.covered ?? 0, neighbourhoods: explored,
+        return YouData(life: try diary.lifeStats(), streets: try diary.streetsWalked(bike: bike)?.covered ?? 0,
                        newThisWeek: try diary.newStreets(from: weekStart, to: .distantFuture, bike: bike), cities: cities, weeks: weeks, months: months)
     }
 }

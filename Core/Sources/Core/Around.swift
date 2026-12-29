@@ -49,14 +49,6 @@ public struct Around: Sendable {
             }
         }
 
-        /// The same walk from the other end.
-        public var reversed: Walk {
-            var w = self
-            w.coords.reverse(); w.streets.reverse()
-            w.fresh = fresh.reversed().map { (length - $0.to, length - $0.from, $0.name) }
-            return w
-        }
-
         /// How much was new up to `done` m, and in how many streets.
         public func found(at done: Double) -> (metres: Double, streets: Int) {
             let done = fresh.map { ($0.name, max(0, min($0.to, done) - $0.from)) }.filter { $0.1 > 0 }
@@ -461,29 +453,6 @@ public struct Around: Sendable {
 
     /// The shortest way on foot.
     public func way(from a: (lat: Double, lon: Double), to b: (lat: Double, lon: Double)) -> Walk? { way(from: a, to: b) { blocks[$0].length } }
-
-    /// A way past a spot under your finger.
-    public func way(from a: (lat: Double, lon: Double), to b: (lat: Double, lon: Double), through p: (lat: Double, lon: Double)) -> Walk? {
-        guard let one = way(from: a, to: p), let two = way(from: p, to: b) else { return nil }
-        var w = one
-        w.coords += two.coords.dropFirst(); w.streets += two.streets
-        w.fresh += two.fresh.map { (one.length + $0.from, one.length + $0.to, $0.name) }
-        w.length += two.length; w.new += two.new
-        return w
-    }
-
-    /// A way that keeps off the `taken` ones, for at most a quarter more than the shortest; nil when there is none that differs for half of it.
-    public func untaken(from a: (lat: Double, lon: Double), to b: (lat: Double, lon: Double), taken: [[(lat: Double, lon: Double)]]) -> Walk? {
-        guard let short = way(from: a, to: b) else { return nil }
-        var old = Grid(40)
-        for l in taken { for (p, q) in zip(l, l.dropFirst()) { Self.walk(xy(p), xy(q)) { old.add($0, $1) } } }
-        let near = blocks.map { old.holds($0.middle.x, $0.middle.y, 35) }
-        guard let other = way(from: a, to: b, { k in blocks[k].length * (near[k] ? 3 : 1) * (blocks[k].busy ? 1.8 : 1) * (blocks[k].been ? 1 : 0.85) }),
-              other.length <= 1.25 * short.length else { return nil }
-        var all = 0, same = 0
-        for (p, q) in zip(other.coords, other.coords.dropFirst()) { Self.walk(xy(p), xy(q)) { x, y in all += 1; if old.holds(x, y, 35) { same += 1 } } }
-        return same * 2 < all ? other : nil
-    }
 
     private func way(from a: (lat: Double, lon: Double), to b: (lat: Double, lon: Double), _ cost: (Int) -> Double) -> Walk? {
         guard let u = corner(near: a), let v = corner(near: b), u != v else { return nil }

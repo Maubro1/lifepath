@@ -54,7 +54,7 @@ public struct TripLine: Sendable, Equatable {
 
 public enum TripLines {
     public static let tolerance: Double = 3  // m: detail kept in the cache; the map thins by Visvalingam area per zoom
-    public static let version = 11   // a new version rebuilds the cache once; 3: top speed per trip; 4: pottering is no trip; 5: rough fixes smoothed; 6: roundabouts the short way; 7: no out-and-back jumps; 8: train rides are trips of their own; 9: rides cut short by an app opening restored; 10: a rest filled in during a ride no longer cuts it; 11: nor one moved onto the ride, and a gap before a ride is part of it, and GPS sliding back to a stop is left out
+    public static let version = 12   // 12: speeds from the way covered where the phone gave none; a new version rebuilds the cache once; 3: top speed per trip; 4: pottering is no trip; 5: rough fixes smoothed; 6: roundabouts the short way; 7: no out-and-back jumps; 8: train rides are trips of their own; 9: rides cut short by an app opening restored; 10: a rest filled in during a ride no longer cuts it; 11: nor one moved onto the ride, and a gap before a ride is part of it, and GPS sliding back to a stop is left out
 
     /// Where an incremental rebuild restarts: the newest line's start, or, when a train ride cut its run into trips that share their
     /// boundary points, the start of that whole run. Restarting halfway replaced a full ride with its last minutes (v0.9.24).
@@ -138,18 +138,30 @@ public enum TripLines {
         }
     }
 
-    /// Kept points' speeds; unknown (< 0) take the trip's median valid speed, or stay -1 when none is valid.
+    /// Every point's speed. Where the phone gave none (tunnels, rough fixes): how far the line `at` got in the 30 s on both sides, 2 min for a
+    /// rough fix. The trip's median used to fill in: standing on a platform then made the whole train ride 0 km/h.
+    public static func speeds(_ p: [FilteredPoint], _ at: [(lat: Double, lon: Double)]) -> [Double] {
+        p.indices.map { i in
+            if p[i].speed >= 0 { return p[i].speed }
+            let half: TimeInterval = p[i].kind == .rough ? 120 : 30
+            var a = i, b = i
+            while a > 0, a == i || p[i].t.timeIntervalSince(p[a - 1].t) <= half { a -= 1 }
+            while b < p.count - 1, b == i || p[b + 1].t.timeIntervalSince(p[i].t) <= half { b += 1 }
+            let dt = p[b].t.timeIntervalSince(p[a].t)
+            return dt > 0 ? Geo.distance(at[a].lat, at[a].lon, at[b].lat, at[b].lon) / dt : 0
+        }
+    }
+
+    /// The points as recorded, thinned.
     public static func make(_ trip: Trip) -> TripLine {
         let p = trip.points
-        let valid = p.map(\.speed).filter { $0 >= 0 }.sorted()
-        let median = valid.isEmpty ? -1 : valid[valid.count / 2]
-        let pts = p.map { (lat: $0.lat, lon: $0.lon) }, clean = Simplify.dropSpikes(pts, walked: walked(p, pts))   // out-and-back jumps first
+        let pts = p.map { (lat: $0.lat, lon: $0.lon) }, speed = speeds(p, pts), clean = Simplify.dropSpikes(pts, walked: walked(p, pts))   // out-and-back jumps first
         let kept = Simplify.douglasPeucker(clean.map { pts[$0] }, tolerance: tolerance).map { clean[$0] }
         let lats = p.map(\.lat), lons = p.map(\.lon)
         return TripLine(start: trip.start, end: trip.end,
                         minLat: lats.min()!, maxLat: lats.max()!, minLon: lons.min()!, maxLon: lons.max()!,
                         distance: trip.distance,
-                        coords: kept.map { (p[$0].lat, p[$0].lon, p[$0].speed >= 0 ? p[$0].speed : median) }, topSpeed: topSpeed(p))
+                        coords: kept.map { (p[$0].lat, p[$0].lon, speed[$0]) }, topSpeed: topSpeed(p))
     }
 
     /// Rough fixes that tell nothing: guesses from the phone masts with one same spot before and after them (50 m), or at the trip's end,
@@ -191,7 +203,7 @@ public enum TripLines {
         // Rough fixes too: the smoother weighs a lone one (iOS's "2 km" fix in a tram) almost to nothing, so drawing it raw
         // put a 700 m spike on the line (21 Nov 2026); a long rough run keeps its shape through its own consistency.
         var coords = p.map { q in smoothed[q.t] ?? (lat: q.lat, lon: q.lon) }
-        var speeds = MapColors.filledSpeeds(p.map(\.speed)), real = walked(p, coords)
+        var speeds = speeds(p, coords), real = walked(p, coords)
         let at = Dictionary(p.enumerated().map { ($1.t, $0) }, uniquingKeysWith: { a, _ in a })
         var idle = guesses(p)
         var nc: [(lat: Double, lon: Double)] = [], ns: [Double] = [], nr: [Bool] = [], next = 0, piece = 0, past = 0.0   // piece: where the last street begins in nc; past: metres of ways drawn past the fixes

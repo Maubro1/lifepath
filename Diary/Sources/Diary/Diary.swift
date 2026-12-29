@@ -368,12 +368,18 @@ public final class Diary: Sendable {
         }
     }
 
+    /// A ride cut in pieces by stops counts whole: a piece over 25 km/h, with more than walking or cycling in it, takes the top speed of one up to 5 min before or after it. The last
+    /// hop of a train into the city stayed on the map as a slow trip while the rest of the ride was hidden.
     public func tripLines(minLat: Double, maxLat: Double, minLon: Double, maxLon: Double, from: Date, to: Date) throws -> [TripLine] {
         try pool.read { db in
             TripLines.joined(try Row.fetchAll(db, sql: """
-                SELECT * FROM tripLine WHERE maxLat >= ? AND minLat <= ? AND maxLon >= ? AND minLon <= ?
+                SELECT *, CASE WHEN topSpeed >= 25 / 3.6 AND EXISTS (SELECT 1 FROM modeStretch m WHERE m.tripStart = tripLine.start AND m.mode NOT IN ('walk', 'run', 'bike')) THEN (SELECT MAX(n.topSpeed) FROM tripLine n
+                    WHERE n.start BETWEEN tripLine.start - 86400 AND tripLine.end + 300 AND n.end >= tripLine.start - 300) END AS ride
+                FROM tripLine WHERE maxLat >= ? AND minLat <= ? AND maxLon >= ? AND minLon <= ?
                 AND end >= ? AND start <= ? ORDER BY start
-                """, arguments: [minLat, maxLat, minLon, maxLon, from.timeIntervalSince1970, to.timeIntervalSince1970]).map(Self.tripLine))
+                """, arguments: [minLat, maxLat, minLon, maxLon, from.timeIntervalSince1970, to.timeIntervalSince1970]).map { r in
+                var l = Self.tripLine(r); l.topSpeed = r["ride"] ?? l.topSpeed; return l
+            })
         }
     }
 

@@ -16,12 +16,6 @@ import SwiftUI
         var around: Around
         var paths: ReachPaths
         var side: Around.Side?
-        var rounds: [Around.Walk]     // about half an hour, in different directions
-        var ways: UsualWays?
-        var toName: String?
-        var untaken: Around.Walk?
-        var between: (around: Around, paths: ReachPaths)?     // the streets between both ends, to pull another way through
-        var lastHere: Date?      // only for where you are now, somewhere you rarely come
     }
 
     private(set) var spots: [Spot] = []
@@ -78,22 +72,7 @@ import SwiftUI
 
     private nonisolated static func look(_ diary: Diary, _ s: Spot) throws -> Look? {
         guard let a = try diary.around(lat: s.lat, lon: s.lon, radius: radius) else { return nil }
-        var v = Look(around: a, paths: ReachPaths(a), side: a.side(), rounds: a.rounds(minutes: 30, most: 3))
-        if s.id == 0 {
-            let near = try diary.spans().filter { $0.kind == .stay && Geo.distance($0.lat, $0.lon, s.lat, s.lon) < 3000 }
-            let days = Set(near.map { Calendar.current.startOfDay(for: $0.start) }).filter { $0 < Date().addingTimeInterval(-14 * 86_400) }
-            if days.count <= 3 { v.lastHere = days.max() }
-        } else if let u = try diary.usualWays(lat: s.lat, lon: s.lon).first {
-            v.ways = u
-            v.toName = try u.placeId.flatMap { id in try diary.places().first { $0.id == id }?.name }
-            let far = Geo.distance(u.home.lat, u.home.lon, u.to.lat, u.to.lon)
-            if far < 8000 {
-                let mid = (lat: (u.home.lat + u.to.lat) / 2, lon: (u.home.lon + u.to.lon) / 2)
-                v.between = try diary.around(lat: mid.lat, lon: mid.lon, radius: far / 2 + 900).map { ($0, ReachPaths($0, whole: false)) }
-                v.untaken = v.between?.around.untaken(from: u.home, to: u.to, taken: u.ways.flatMap(\.lines))
-            }
-        }
-        return v
+        return Look(around: a, paths: ReachPaths(a), side: a.side())
     }
 
     /// White spots around every place you are at often, for the map.

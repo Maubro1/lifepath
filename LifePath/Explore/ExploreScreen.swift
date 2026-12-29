@@ -2,13 +2,10 @@ import Core
 import CoreLocation
 import SwiftUI
 
-/// The pages behind the Explore tab.
-enum ExplorePage: String, Hashable { case walk, ways }
-
 /// Explore: what you can do from where you are. One map, three ways to look at it, each with one handle to pull.
 struct ExploreScreen: View {
     @State private var store = ExploreStore.shared
-    @State private var path = NavigationPath()
+    @State private var choosing = false
     @State private var walking: OpenWalk?
     @State private var planned: Around.Walk?
     @State private var lens = ReachMap.Lens.door
@@ -31,7 +28,7 @@ struct ExploreScreen: View {
     private static let overlap: CGFloat = 26, sunStrip: CGFloat = 104
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack {
             GeometryReader { g in
                 VStack(spacing: -Self.overlap) {
                     map.frame(height: (g.size.height + g.safeAreaInsets.top) * (textSize.isAccessibilitySize ? 0.4 : 0.56))
@@ -42,15 +39,14 @@ struct ExploreScreen: View {
             .background(Color.page)
             .toolbar(.hidden, for: .navigationBar)
             .navigationTitle("Explore")
-            .navigationDestination(for: ExplorePage.self) { page in
-                if let v = store.view { ChooseWalk(view: v, from: store.chosen, ways: page == .ways, given: page == .walk ? planned : nil) { walking = $0 } } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.page) }
+            .navigationDestination(isPresented: $choosing) {
+                if let v = store.view, let planned { ChooseWalk(view: v, given: planned) { walking = $0 } }
             }
         }
         .onAppear {
             store.refresh()
             if walking == nil { walking = OpenWalk.load() }
             if let l = DemoData.argument("-lens").flatMap(Int.init) { lens = ReachMap.Lens.allCases[l]; chosenLens = true }
-            if let p = DemoData.argument("-page").flatMap({ ExplorePage(rawValue: $0) }) { path.append(p) }
             if ready { settle(animated: false) }     // the sun has moved on
         }
         .onChange(of: store.view != nil, initial: true) { _, there in
@@ -59,7 +55,8 @@ struct ExploreScreen: View {
             if !chosenLens, let left = light(v)?.left, left > 1200, left < 9000 { lens = .dark }   // the last light of the day comes first
             open(v)
             if DemoData.argument("-surprise") != nil { surprise(v) }
-            if DemoData.argument("-walk") != nil, let w = v.rounds.first { walking = OpenWalk(w, home: (v.around.lat, v.around.lon)) }
+            if DemoData.argument("-choose") != nil, let w = v.around.walk(minutes: 30) { plan(w) }
+            if DemoData.argument("-walk") != nil, let w = v.around.walk(minutes: 30) { walking = OpenWalk(w, home: (v.around.lat, v.around.lon)) }
         }
         .fullScreenCover(item: $walking) { WalkScreen(open: $0) }
         .sensoryFeedback(.selection, trigger: minutes)
@@ -260,7 +257,7 @@ struct ExploreScreen: View {
             VStack(alignment: .leading, spacing: 16) {
                 Picker("Look at", selection: Binding(get: { lens }, set: { look($0) })) { ForEach(ReachMap.Lens.allCases) { Text($0 == .door ? "\(minutes) minutes" : $0.rawValue).tag($0) } }
                     .pickerStyle(.segmented).controlSize(.large)
-                if let v = store.view { said(v); cards(v) } else if store.loading {
+                if let v = store.view { said(v) } else if store.loading {
                     ProgressView("Looking at your streets").frame(maxWidth: .infinity).padding(.top, 24)
                 } else { empty }
             }
@@ -287,15 +284,9 @@ struct ExploreScreen: View {
                 case .door:
                     if let p = pick {
                         Button("Walk there") { plan(p.walk) }.buttonStyle(PillButton(main: true))
-                        if v.paths.streets[minutes].unseen.count > 1 { Button("Another") { surprise(v) }.buttonStyle(PillButton(main: false)).frame(maxWidth: 130) }
-                    } else if !v.paths.streets[minutes].unseen.isEmpty { Button("Surprise me") { surprise(v) }.buttonStyle(PillButton(main: true)) }
-                case .side:
-                    if !held, v.around.beam(turn).new > 500 { Button("Walk that way") { if let r = v.around.walk(minutes: 45, bearing: (turn + 720).truncatingRemainder(dividingBy: 360)) { plan(r) } }.buttonStyle(PillButton(main: true)) }
-                case .dark:
-                    if let l = light(v), let left = l.left, let set = l.set, left > 1200 {
-                        let from = leave ?? l.now, most = min(45, set.timeIntervalSince(from) / 60 - 5)
-                        if most >= 12 { Button("A walk, back by \(Self.clock(from.addingTimeInterval(most * 60)))") { if let r = v.around.walk(minutes: most * 0.92) { plan(r) } }.buttonStyle(PillButton(main: true)) }
-                    }
+                        if v.paths.streets[minutes].unseen.count > 1 { Button("Random") { surprise(v) }.buttonStyle(PillButton(main: false)).frame(maxWidth: 130) }
+                    } else if !v.paths.streets[minutes].unseen.isEmpty { Button("Random street") { surprise(v) }.buttonStyle(PillButton(main: true)) }
+                case .side, .dark: EmptyView()
                 }
             }
             .padding(.top, 10)
@@ -303,7 +294,7 @@ struct ExploreScreen: View {
         .animation(still ? nil : .snappy, value: pick?.name)
     }
 
-    private func plan(_ w: Around.Walk) { planned = w; path.append(ExplorePage.walk) }
+    private func plan(_ w: Around.Walk) { planned = w; choosing = true }
 
     private func words(_ v: ExploreStore.Look) -> (title: String, line: String) {
         switch lens {
@@ -341,37 +332,6 @@ struct ExploreScreen: View {
     static func walkTime(_ metres: Double) -> String { let m = max(1, Int((metres / Around.pace / 60).rounded())); return m == 1 ? "1 minute" : "\(m) minutes" }
     static func compass(_ degrees: Double) -> String {
         ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"][Int((degrees / 45).rounded() + 800) % 8]
-    }
-
-    @ViewBuilder private func cards(_ v: ExploreStore.Look) -> some View {
-        if let w = v.rounds.first {
-            card("A walk past what's new", v.lastHere.map { "Last here on \($0.formatted(.dateTime.day().month(.wide).year()))" } ?? "\(Self.walkTime(w.length)), \(Format.distance(w.new)) new to you") { planned = nil; path.append(ExplorePage.walk) } picture: {
-                RoundPicture(around: v.around, walk: w)
-            }
-        }
-        if let u = v.ways, u.ways[0].count >= 3 {
-            card("Your ways", "\(u.ways[0].count) of \(u.count) times the same way") { path.append(ExplorePage.ways) } picture: { WaysPicture(ways: u, untaken: v.untaken) }
-        }
-    }
-
-    private func card(_ title: String, _ line: String, _ go: @escaping () -> Void, @ViewBuilder picture: () -> some View) -> some View {
-        Button(action: go) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(title).font(.headline).foregroundStyle(Color.ink)
-                        Text(line).font(.subheadline).foregroundStyle(Color.muted)
-                    }
-                    Spacer(minLength: 8)
-                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.muted).accessibilityHidden(true)
-                }
-                picture().frame(height: 150).frame(maxWidth: .infinity).background(Color.page).clipShape(.rect(cornerRadius: 14, style: .continuous))
-            }
-            .padding(16)
-            .background(Color.card, in: .rect(cornerRadius: 22, style: .continuous))
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
     }
 
     private var empty: some View {

@@ -8,7 +8,7 @@ public enum LineLook {
     /// Line thickness as a share of 3 points, the slider with two handles in Settings: the two ends of one scale, from a street
     /// taken once to one taken `many` times or more, with every other street in between
     /// (owner, 26 and 27 Dec). The standard draws as wide as 0.9.45 did, the owner's golden standard: 2.6 and 6.7 points.
-    public static let once = 0.9, often = 2.45, range = 0.4...5.0
+    public static let once = 0.9, often = 2.45, range = 0.35...9.0
     public static let many = 40.0
 
     /// Where a thickness is on the slider, 0 to 1, and back in steps of 0.05. By ratio: thin lines need the finest control.
