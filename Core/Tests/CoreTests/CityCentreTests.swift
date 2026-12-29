@@ -16,7 +16,7 @@ final class CityCentreTests: XCTestCase {
 
     private func weights(_ ways: [Way], share: Int = 10) -> [Tile: Double] {
         var out: [Tile: Double] = [:]
-        for x in 666...676 where x - 666 <= share { for y in 555...565 { out[Tile(x: x, y: y)] = 1 } }
+        for x in 665...677 where x - 666 <= share { for y in 555...565 { out[Tile(x: x, y: y)] = 1 } }
         for w in ways { out[Tile(lat: w.coords[0].lat, lon: w.coords[0].lon), default: 0] += 50 }
         return out
     }
@@ -28,7 +28,7 @@ final class CityCentreTests: XCTestCase {
 
     func testUnknownWhereStreetsAreMissing() {
         let s = streets()
-        XCTAssertNil(CityCentre.find(city, weights: weights(s, share: 3)) { _ in s })
+        XCTAssertNil(CityCentre.find(city, weights: weights(s, share: 8)) { _ in s })
         XCTAssertNil(CityCentre.find(city, weights: weights([])) { _ in self.streets(named: false) })
     }
 }
