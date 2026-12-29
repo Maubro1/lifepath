@@ -83,7 +83,7 @@ struct SleepWeeks: View {
         let when = p.nights.first!.date.formatted(.dateTime.weekday(.wide).day().month(.wide))
         ZStack {
             if let spot {
-                shape.fill(Self.colour(spot))
+                shape.fill(data.colour(spot))
                 if p.nights.first?.byHand == true { shape.strokeBorder(Color.page.opacity(0.7), style: StrokeStyle(lineWidth: 1.5, dash: [3, 3])).padding(2) }
                 if tap != nil {
                     HStack(spacing: 4) {
@@ -92,7 +92,7 @@ struct SleepWeeks: View {
                         if end { if !narrow { Spacer(minLength: 2) }; Text("\(p.length)").font(.footnote.weight(.semibold)).monospacedDigit() }
                     }
                     .font(p.nights.count == 1 ? .caption2.weight(.semibold) : .footnote.weight(.semibold))
-                    .foregroundStyle(Self.text(spot)).padding(.horizontal, p.nights.count == 1 ? 4 : 10)
+                    .foregroundStyle(Self.text(data.colours[spot])).padding(.horizontal, p.nights.count == 1 ? 4 : 10)
                 }
             } else {
                 shape.strokeBorder(Color.muted.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
@@ -106,11 +106,11 @@ struct SleepWeeks: View {
         .accessibilityAddTraits(.isButton)
     }
 
-    private static let colours = [Palette.satsuma, Palette.earth, Palette.sand, Palette.navy, Palette.mustard, Palette.plum]
-    static func colour(_ spot: Int) -> Color { spot < colours.count ? Color(UIColor(colours[spot])) : Color(UIColor(Palette.unsure)) }
+    static func hex(_ colour: Int?) -> Hex { colour.map { SleepColours.all[$0] } ?? Palette.unsure }
+    static func colour(_ colour: Int?) -> Color { Color(UIColor(hex(colour))) }
     /// White or dark text, whichever reads better on the bar.
-    private static func text(_ spot: Int) -> Color {
-        let c = spot < colours.count ? colours[spot] : Palette.unsure
+    static func text(_ colour: Int?) -> Color {
+        let c = hex(colour)
         func best(_ on: UInt32) -> UInt32 { Palette.contrast(on, 0xFFFFFF) >= 4.3 ? 0xFFFFFF : Palette.text.light }
         return Color(UIColor(Hex(light: best(c.light), dark: best(c.dark))))
     }
@@ -151,7 +151,7 @@ private struct SleepMonths: View {
                             let day = g.size.width / 31
                             ForEach(Array(m.bars.enumerated()), id: \.offset) { _, b in
                                 Group {
-                                    if let s = b.spot { RoundedRectangle(cornerRadius: 5, style: .continuous).fill(SleepWeeks.colour(s)).opacity(lit == nil || lit == s ? 1 : 0.16) } else { Circle().fill(Color.muted).frame(width: 3, height: 3) }
+                                    if let s = b.spot { RoundedRectangle(cornerRadius: 5, style: .continuous).fill(data.colour(s)).opacity(lit == nil || lit == s ? 1 : 0.16) } else { Circle().fill(Color.muted).frame(width: 3, height: 3) }
                                 }
                                 .frame(width: max(2, day * CGFloat(b.nights) - 1.5), height: 22).offset(x: day * CGFloat(b.from))
                             }
@@ -204,7 +204,7 @@ struct SleepScreen: View {
                     ForEach(d.spots.indices, id: \.self) { i in
                         Button { withAnimation(.snappy) { lit = lit == i ? nil : i } } label: {
                             HStack(spacing: 8) {
-                                Circle().fill(SleepWeeks.colour(i)).frame(width: 11, height: 11)
+                                Circle().fill(d.colour(i)).frame(width: 11, height: 11)
                                 Text(d.name(i)).foregroundStyle(Color.ink)
                                 Text("\(d.spots[i].nights)").foregroundStyle(Color.muted).monospacedDigit()
                                 if lit == i, longest(d, i) > 1 { Text("longest \(longest(d, i))").foregroundStyle(Color.muted) }
@@ -221,6 +221,7 @@ struct SleepScreen: View {
                 .padding(.horizontal, 16)
             }
             .scrollIndicators(.hidden)
+            if let lit { swatches(d, lit) }
             if !months {
                 HStack(spacing: 0) {
                     ForEach(0..<7, id: \.self) { n in
@@ -231,6 +232,29 @@ struct SleepScreen: View {
             }
         }
         .padding(.top, 8).padding(.bottom, 6)
+    }
+
+    /// The palette, for the place that is lit.
+    private func swatches(_ d: HabitData, _ spot: Int) -> some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 2) {
+                ForEach(SleepColours.all.indices, id: \.self) { c in
+                    let on = d.colours[spot] == c
+                    Button { withAnimation(.snappy) { data?.choose(c, for: spot) } } label: {
+                        Circle().fill(SleepWeeks.colour(c)).frame(width: 30, height: 30)
+                            .overlay { if on { Image(systemName: "checkmark").font(.footnote.weight(.bold)).foregroundStyle(SleepWeeks.text(c)) } }
+                            .frame(width: 44, height: 44).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Color \(c + 1) for \(d.name(spot))")
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 9)
+        }
+        .scrollIndicators(.hidden)
+        .sensoryFeedback(.selection, trigger: d.colours[spot])
+        .transition(.opacity.combined(with: .move(edge: .top)))
     }
 
     private func nights(_ d: HabitData) -> some View {
@@ -310,7 +334,7 @@ private struct NightSheet: View {
             VStack(alignment: .leading, spacing: 16) {
                 Map(interactionModes: [.pan, .zoom]) {
                     ForEach(guesses, id: \.self) { g in
-                        Annotation(data.name(g), coordinate: CLLocationCoordinate2D(latitude: data.spots[g].lat, longitude: data.spots[g].lon)) { PinDot(colour: SleepWeeks.colour(g)) }
+                        Annotation(data.name(g), coordinate: CLLocationCoordinate2D(latitude: data.spots[g].lat, longitude: data.spots[g].lon)) { PinDot(colour: data.colour(g)) }
                     }
                 }
                 .mapStyle(.standard(emphasis: .muted, pointsOfInterest: .excludingAll))
@@ -321,7 +345,7 @@ private struct NightSheet: View {
                     ForEach(guesses, id: \.self) { g in
                         Button { choose(data.spots[g]); dismiss() } label: {
                             HStack(spacing: 12) {
-                                Circle().fill(SleepWeeks.colour(g)).frame(width: 13, height: 13)
+                                Circle().fill(data.colour(g)).frame(width: 13, height: 13)
                                 Text(data.name(g)).font(.headline).foregroundStyle(Color.ink)
                                 Spacer(minLength: 0)
                                 if night.byHand, night.spot == g { Image(systemName: "checkmark").foregroundStyle(Color.satsuma) }

@@ -11,6 +11,10 @@ struct HabitData: Sendable {
     var nights: [Night]
     var spots: [SleepSpot]            // most nights first
     var names: [Int64: String]        // of places on the map, or once named
+    var choices: [SleepColours.Choice]
+    private(set) var colours: [Int?]   // per spot, see `SleepColours`
+
+    private static let key = "sleepColours"   // in the diary, so it comes along in every backup
 
     static func read(_ diary: Diary, now: Date = Date()) throws -> HabitData? {
         let spans = try diary.spans()
@@ -25,8 +29,10 @@ struct HabitData: Sendable {
         var nights = known.nights.map { n in var n = n; n.spot = n.spot.flatMap { rank[$0] }; return n }
         // Last night is told once it is over; until then a missing one is no question.
         if let last = nights.last, last.spot == nil, let today = days.last, today.clock(now) < 12 { nights.removeLast() }
-        return HabitData(outside: OutsideDays(Outside.days(days, spans), firstWeekday: Calendar.current.firstWeekday), nights: nights, spots: order.map { known.spots[$0] },
-                         names: Dictionary(uniqueKeysWithValues: places.compactMap { p in p.name.map { (p.id, $0) } }))
+        let spots = order.map { known.spots[$0] }
+        let choices = (try diary.meta(key)).flatMap { try? JSONDecoder().decode([SleepColours.Choice].self, from: Data($0.utf8)) } ?? []
+        return HabitData(outside: OutsideDays(Outside.days(days, spans), firstWeekday: Calendar.current.firstWeekday), nights: nights, spots: spots,
+                         names: Dictionary(uniqueKeysWithValues: places.compactMap { p in p.name.map { (p.id, $0) } }), choices: choices, colours: SleepColours.of(spots, choices))
     }
 
     static func load() async -> HabitData? {
@@ -34,6 +40,18 @@ struct HabitData: Sendable {
         return await Task.detached(priority: .userInitiated) { try? read(diary) }.value
     }
 
+    /// Shows the new colour at once and keeps it.
+    mutating func choose(_ colour: Int, for spot: Int) {
+        choices = SleepColours.choosing(colour, for: spots[spot], in: choices)
+        colours = SleepColours.of(spots, choices)
+        guard let text = try? JSONEncoder().encode(choices) else { return }
+        Task { @MainActor in
+            guard let diary = Recorder.shared.readDiary else { return }
+            await Task.detached { try? diary.setMeta(HabitData.key, String(decoding: text, as: UTF8.self)) }.value
+        }
+    }
+
+    func colour(_ spot: Int) -> Color { SleepWeeks.colour(colours[spot]) }
     func name(_ spot: Int) -> String { spots[spot].placeId.flatMap { names[$0] } ?? "No name" }
 }
 

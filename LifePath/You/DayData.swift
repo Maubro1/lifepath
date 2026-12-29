@@ -23,7 +23,7 @@ struct DayData: Sendable {
     var parts: DayParts
     var before: (seen: Date, at: MKMapPoint)?   // the last sure moment before this day
     var distance: Double, moving: TimeInterval, steps: Int?, streets: Int
-    var ranks: [Int64: Int]   // places by how often you slept there: their colours in Where you slept
+    var ranks: [Int64: Int]   // the colours places have in Where you slept
 
     enum Spot { case sure(MKMapPoint), last(MKMapPoint, hour: Double?), none }
 
@@ -101,7 +101,7 @@ struct DayData: Sendable {
         let last = try diary.spans(from: local.start.addingTimeInterval(-30 * 86_400), to: local.start).last { $0.start < local.start }
         let summary = try diary.days().first { $0.summary.day == key }
         var ranks: [Int64: Int] = [:]
-        if let habits = try HabitData.read(diary) { for (i, s) in habits.spots.enumerated() { if let id = s.placeId, ranks[id] == nil { ranks[id] = i } } }
+        if let habits = try HabitData.read(diary) { for (i, s) in habits.spots.enumerated() { if let id = s.placeId, ranks[id] == nil { ranks[id] = habits.colours[i] } } }
         return DayData(day: day, stays: stays, trips: trips, parts: parts,
                        before: last.map { (min($0.end, local.start), MKMapPoint(CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon))) },
                        distance: summary?.summary.distance ?? 0, moving: summary?.summary.movingTime ?? 0, steps: summary?.steps,

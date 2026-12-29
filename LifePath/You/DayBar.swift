@@ -112,5 +112,5 @@ struct DayBar: View {
 
 extension DayData {
     /// The colour the place has in Where you slept; grey where you never slept.
-    func colour(_ s: Stay) -> Color { SleepWeeks.colour(s.placeId.flatMap { ranks[$0] } ?? .max) }
+    func colour(_ s: Stay) -> Color { SleepWeeks.colour(s.placeId.flatMap { ranks[$0] }) }
 }
