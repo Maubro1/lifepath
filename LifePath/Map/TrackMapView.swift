@@ -301,6 +301,7 @@ struct TrackMapView: UIViewRepresentable {
         /// Many times a second while the map moves: only checks whether the next part must be loaded.
         func mapViewDidChangeVisibleRegion(_ map: MKMapView) {
             parent.onRegion(map.region, Double(map.bounds.width), false)
+            if let l = LagProbe.shared { l.calls += 1; l.byDelegate.moved(map) }
             shapes.moved(); fog.moved(); spots.moved(map); spotlight.moved(map)
             findNames(map, still: false)
         }
@@ -310,9 +311,16 @@ struct TrackMapView: UIViewRepresentable {
             guard !centered, let loc = userLocation.location else { return }
             centered = true
             map.setRegion(MKCoordinateRegion(center: loc.coordinate, latitudinalMeters: 1500, longitudinalMeters: 1500), animated: false)
+            if DemoData.argument("-lag") != nil { Task { try? await Task.sleep(for: .seconds(4)); _ = LagProbe(map) } }
         }
 
         func mapView(_ map: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            if annotation is LagProbe.Spot {
+                let v = LagProbe.HookView(annotation: annotation, reuseIdentifier: nil)
+                v.frame = CGRect(x: 0, y: 0, width: 24, height: 24); v.backgroundColor = .cyan; v.displayPriority = .required
+                (v.layer as? LagProbe.HookLayer)?.hook = { [weak map] in if let map, let l = LagProbe.shared { l.hooks += 1; l.byHook.moved(map) } }
+                return v
+            }
             if let a = annotation as? NameAnnotation {
                 let v = map.dequeueReusableAnnotationView(withIdentifier: "name") as? NameMarkerView ?? NameMarkerView(annotation: a, reuseIdentifier: "name")
                 v.annotation = a
@@ -338,6 +346,9 @@ struct TrackMapView: UIViewRepresentable {
         }
 
         func mapView(_ map: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            if let l = LagProbe.shared, overlay === l.overlay || overlay === l.shade {
+                let r = MKPolygonRenderer(polygon: overlay as! MKPolygon); r.fillColor = overlay === l.shade ? UIColor(white: 0, alpha: 0.5) : .red; return r
+            }
             if overlay === lines { return linesRenderer }
             if let r = shapes.renderer(for: overlay) { return r }
             if let shape = overlay as? MKMultiPolygon {
