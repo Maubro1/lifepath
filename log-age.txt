@@ -1,0 +1,13 @@
+DRAW linesdate0.92.450.7true items 18 here 6 scale 0.03125 device 0.03125 286 ms
+DRAW linesdate0.92.450.7true items 18 here 18 scale 0.03125 device 0.03125 614 ms
+DRAW linesdate0.92.450.7true items 18 here 14 scale 0.03125 device 0.03125 470 ms
+DRAW linesdate0.92.450.7true items 18 here 2 scale 0.03125 device 0.03125 434 ms
+DRAW linesdate0.92.450.7true items 18 here 0 scale 0.03125 device 0.03125 0 ms
+DRAW linesdate0.92.450.7true items 18 here 0 scale 0.03125 device 0.03125 0 ms
+DRAW linesdate0.92.450.7true items 18 here 6 scale 0.03125 device 0.03125 466 ms
+DRAW linesdate0.92.450.7true items 18 here 18 scale 0.03125 device 0.03125 489 ms
+DRAW linesdate0.92.450.7true items 18 here 14 scale 0.03125 device 0.03125 353 ms
+DRAW linesdate0.92.450.7true items 18 here 2 scale 0.03125 device 0.03125 352 ms
+DRAW linesdate0.92.450.7true items 18 here 0 scale 0.03125 device 0.03125 0 ms
+DRAW linesdate0.92.450.7true items 18 here 0 scale 0.03125 device 0.03125 0 ms
+app.lifepath.LifePath: 40606

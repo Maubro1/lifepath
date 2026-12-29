@@ -1,0 +1,14 @@
+DRAW linesspeed0.92.450.7true items 18 here 0 scale 0.03125 device 0.03125 9 ms
+DRAW linesspeed0.92.450.7true items 18 here 6 scale 0.03125 device 0.03125 376 ms
+DRAW linesspeed0.92.450.7true items 18 here 18 scale 0.03125 device 0.03125 335 ms
+DRAW linesspeed0.92.450.7true items 18 here 14 scale 0.03125 device 0.03125 354 ms
+DRAW linesspeed0.92.450.7true items 18 here 2 scale 0.03125 device 0.03125 261 ms
+DRAW linesspeed0.92.450.7true items 18 here 0 scale 0.03125 device 0.03125 0 ms
+DRAW linesspeed0.92.450.7true items 18 here 0 scale 0.03125 device 0.03125 0 ms
+DRAW linesspeed0.92.450.7true items 18 here 6 scale 0.03125 device 0.03125 280 ms
+DRAW linesspeed0.92.450.7true items 18 here 18 scale 0.03125 device 0.03125 422 ms
+DRAW linesspeed0.92.450.7true items 18 here 14 scale 0.03125 device 0.03125 265 ms
+DRAW linesspeed0.92.450.7true items 18 here 2 scale 0.03125 device 0.03125 297 ms
+DRAW linesspeed0.92.450.7true items 18 here 0 scale 0.03125 device 0.03125 0 ms
+DRAW linesspeed0.92.450.7true items 18 here 0 scale 0.03125 device 0.03125 0 ms
+app.lifepath.LifePath: 32501
