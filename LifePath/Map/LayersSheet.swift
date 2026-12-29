@@ -15,7 +15,7 @@ struct LayersSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Map") {
+                Section {
                     Picker("Map style", selection: $satellite) {
                         Text("Standard").tag(false)
                         Text("Satellite").tag(true)
