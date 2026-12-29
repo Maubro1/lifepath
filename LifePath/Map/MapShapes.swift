@@ -1,7 +1,7 @@
 import Core
 import MapKit
 
-/// What the map can draw itself: the outlines for one zoom step, made off the main thread, and how they are painted, lowest first.
+/// What the map can draw itself: the outlines for one zoom step (two to every doubling, `MapShapes.size`), made off the main thread, and how they are painted, lowest first.
 protocol ShapeContent: Sendable {
     func traced(_ box: MKMapRect, step: Int) async -> [[Contours.Shape]]?   // nil: too much to trace, or stopped
     @MainActor func painted(_ shapes: [[Contours.Shape]], box: MKMapRect, step: Int) -> [MKMultiPolygonRenderer]
@@ -32,9 +32,12 @@ protocol ShapeContent: Sendable {
         return MKPolygon(points: p, count: p.count, interiorPolygons: holes)
     }
 
+    /// Map points in a screen point at a zoom step. Two steps to every doubling: with one, the shape changed too suddenly (owner, 29 Dec).
+    nonisolated static func size(_ step: Int) -> Double { pow(2, Double(step) / 2) }
+
     private weak var map: MKMapView?
     private let below: MKOverlay   // the picture layer: shapes lie right above it
-    private let closest = LineLook.closest   // the finest step
+    private let closest = 2 * LineLook.closest   // the finest step
     private var near: (content: any ShapeContent, box: MKMapRect)?, far: (content: any ShapeContent, whole: Bool)?
     private var levels: [Level] = [], making: Task<Void, Never>?, link: CADisplayLink?, round = 0
     private weak var shown: Level?   // the one step on the map, since `since`
@@ -62,10 +65,10 @@ protocol ShapeContent: Sendable {
     }
 
     /// The zoom in steps; the whole part is the step that shows.
-    /// Up close it stays at `closest`; from there half a step on, so the lines keep the thickness they had.
+    /// Up close it stays at `closest`; from there half a step on, so the lines are on average as thick as they should be.
     private func depth(_ map: MKMapView) -> Double {
-        let t = log2(map.visibleMapRect.width / Swift.max(1, Double(map.bounds.width))), c = Double(closest)
-        return Swift.min(20, Swift.max(c, t + 0.5 * Swift.max(0, Swift.min(1, (t - c) / 2))))
+        let t = log2(map.visibleMapRect.width / Swift.max(1, Double(map.bounds.width))), c = Double(LineLook.closest)
+        return 2 * Swift.min(20, Swift.max(c, t + 0.25 * Swift.max(0, Swift.min(1, (t - c) / 2))))
     }
 
     /// For every step of a moving map: shows the right step and makes the ones that will be needed next.
@@ -81,7 +84,7 @@ protocol ShapeContent: Sendable {
 
     private func wanted(_ step: Int, _ view: MKMapRect) -> (content: any ShapeContent, box: MKMapRect, coarse: Bool)? {
         guard let near else { return nil }
-        let point = pow(2, Double(step)), g = 64 * point, grow = 800 * point
+        let point = Self.size(step), g = 64 * point, grow = 800 * point
         func out(_ r: MKMapRect) -> MKMapRect {
             let x = (r.minX / g).rounded(.down) * g, y = (r.minY / g).rounded(.down) * g
             return MKMapRect(x: x, y: y, width: (r.maxX / g).rounded(.up) * g - x, height: (r.maxY / g).rounded(.up) * g - y).intersection(.world)
@@ -96,9 +99,9 @@ protocol ShapeContent: Sendable {
     private func make() {
         guard making == nil, let map else { return }
         let view = map.visibleMapRect, d = depth(map), low = Int(d)
-        for step in [low, low + 1, low - 1, low + 2] where step >= closest && step <= 21 {
+        for step in [low, low + 1, low - 1, low + 2] where step >= closest && step <= 42 {
             guard let w = wanted(step, view) else { continue }
-            let edge = -200 * pow(2, Double(step)), room = view.insetBy(dx: edge, dy: edge).intersection(.world)
+            let edge = -200 * Self.size(step), room = view.insetBy(dx: edge, dy: edge).intersection(.world)
             if levels.contains(where: { l in
                 l.step == step && !l.stale && (!l.coarse || w.coarse) && (l.box.contains(room) || MKMapRectEqualToRect(l.box, w.box))
             }) { continue }

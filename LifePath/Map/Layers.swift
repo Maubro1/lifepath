@@ -413,7 +413,7 @@ struct LinesContent: LayerContent, ShapeContent {
     /// The lines as outlines the map itself draws, for one zoom step: pictures come at a third of the screen's sharpness, however fine they
     /// are made (owner, 27 Dec). Your own trips, as thick as the street was taken often. nil: too much to trace, or stopped.
     func traced(_ box: MKMapRect, step: Int) async -> [[Contours.Shape]]? {
-        let map = pow(2, Double(step)), pixel = map / 2   // map points in a screen point, and in a pixel
+        let map = MapShapes.size(step), pixel = map / 2   // map points in a screen point, and in a pixel
         let w = Int((box.width / pixel).rounded()), h = Int((box.height / pixel).rounded())
         guard w > 8, h > 8, w * h < 64_000_000 else { return nil }
         let metres = map / pointsPerMetre(MKMapPoint(x: box.midX, y: box.midY).coordinate.latitude), cut = metres * metres
@@ -435,7 +435,7 @@ struct LinesContent: LayerContent, ShapeContent {
     /// The shadow, then the lines.
     func painted(_ shapes: [[Contours.Shape]], box: MKMapRect, step: Int) -> [MKMultiPolygonRenderer] {
         guard let shapes = shapes.first, !shapes.isEmpty else { return [] }
-        let map = pow(2, Double(step)), lift = Self.lift(MKMetersPerMapPointAtLatitude(MKMapPoint(x: box.midX, y: box.midY).coordinate.latitude) * map)
+        let map = MapShapes.size(step), lift = Self.lift(MKMetersPerMapPointAtLatitude(MKMapPoint(x: box.midX, y: box.midY).coordinate.latitude) * map)
         let under = MKMultiPolygonRenderer(multiPolygon: MapShapes.polygons(shapes, down: 1.2 * lift.size * map))
         under.fillColor = UIColor(white: 0, alpha: shadow * 0.6 * lift.strength)
         under.strokeColor = UIColor(white: 0, alpha: shadow * 0.35 * lift.strength); under.lineWidth = 2 * lift.size; under.lineJoin = .round
