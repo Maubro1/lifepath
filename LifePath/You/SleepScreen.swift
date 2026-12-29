@@ -87,8 +87,9 @@ struct SleepWeeks: View {
                 if p.nights.first?.byHand == true { shape.strokeBorder(Color.page.opacity(0.7), style: StrokeStyle(lineWidth: 1.5, dash: [3, 3])).padding(2) }
                 if tap != nil {
                     HStack(spacing: 4) {
-                        Text(data.name(spot)).lineLimit(1).minimumScaleFactor(0.65)
-                        if p.length > 1, !p.goesOn, p.nights.count > 1 || p.length > 1 { Spacer(minLength: 2); Text("\(p.length)").monospacedDigit() }
+                        let end = p.length > 1 && !p.goesOn, narrow = end && p.nights.count == 1   // the last day of a longer stay: the number alone fits
+                        if !narrow { Text(data.name(spot)).lineLimit(1).minimumScaleFactor(0.65) }
+                        if end { if !narrow { Spacer(minLength: 2) }; Text("\(p.length)").font(.footnote.weight(.semibold)).monospacedDigit() }
                     }
                     .font(p.nights.count == 1 ? .caption2.weight(.semibold) : .footnote.weight(.semibold))
                     .foregroundStyle(Self.text(spot)).padding(.horizontal, p.nights.count == 1 ? 4 : 10)
@@ -252,6 +253,7 @@ struct SleepScreen: View {
             }
             .id(months)   // each opens at its newest end
             .defaultScrollAnchor(d.nights.count > 35 ? .bottom : .top)
+            .defaultScrollAnchor(.top, for: .alignment)   // a short list begins at the top
             .scrollPosition(id: $top, anchor: .top)
             .disabled(busy)
             .overlay { if busy { ProgressView().controlSize(.large) } }
