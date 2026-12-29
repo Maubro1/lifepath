@@ -9,14 +9,12 @@ import UIKit
 
     private(set) var items: [BackupItem] = []
     private(set) var trash: [BackupItem] = []
-    private(set) var folder = BackupFolder(url: BackupFolder.home, kind: .app)
+    private(set) var folder = BackupFolder(url: BackupFolder.home)
     private(set) var appVersion: String?   // of the installer and source code in the folder
     private(set) var saving = false
-    private(set) var moving = false
     private(set) var fetchingApp = false
     var problem: String?
 
-    private static let lost = "Your folder can't be reached, so new backups are kept on this iPhone. Choose the folder again."
     @ObservationIgnored private let settings = UserDefaults.standard
     // The same keys and standards as the switches in `BackupsScreen` and `SettingsView`.
     private var automatic: Bool { settings.object(forKey: "autoBackup") as? Bool ?? true }
@@ -37,10 +35,9 @@ import UIKit
         }.value
         self.folder = folder
         items = found.items; trash = found.trash; appVersion = app
-        if folder.lost { problem = Self.lost }
     }
 
-    /// Makes a backup and puts it in the folder. If the owner's folder can't take it, LifePath's own one does: a backup is never lost for that.
+    /// Makes a backup and puts it in the folder.
     func save(automatic: Bool = false) async throws {
         guard !saving, !ImportService.shared.merging else { return }
         saving = true
@@ -51,23 +48,18 @@ import UIKit
 
         let name = Backups.Name(date: Date(), automatic: automatic), keep = keep
         let file = try await Recorder.shared.backup(name)
-        let (bytes, fellBack) = try await Task.detached(priority: .utility) {
+        let bytes = try await Task.detached(priority: .utility) {
             defer { try? FileManager.default.removeItem(at: file) }
             let folder = BackupFolder.current(), bytes = BackupFolder.bytes(file)
-            var fellBack = folder.lost
-            do { try folder.add(file, as: file.lastPathComponent) } catch {
-                guard folder.kind != .app else { throw error }
-                try BackupFolder(url: BackupFolder.home, kind: .app).add(file, as: file.lastPathComponent)
-                fellBack = true
-            }
+            try folder.add(file, as: file.lastPathComponent)
             let all = folder.items().items, surplus = Backups.surplus(all.map(\.name), keep: keep)
             try? folder.throwAway(all.filter { surplus.contains($0.name) })
-            return (bytes, fellBack)
+            return bytes
         }.value
         settings.set(name.date.timeIntervalSince1970, forKey: "backupSaved")
         settings.set(name.date.timeIntervalSince1970, forKey: "lastBackup"); settings.set(Int(bytes), forKey: "lastBackupSize")
-        problem = fellBack ? Self.lost : nil
-        Recorder.shared.log("backup", "saved bytes=\(bytes) auto=\(automatic) fell=\(fellBack)")
+        problem = nil
+        Recorder.shared.log("backup", "saved bytes=\(bytes) auto=\(automatic)")
         await refresh()
         updateApp()
         Task { await DriveStore.shared.upload() }
@@ -106,21 +98,6 @@ import UIKit
             fetchingApp = false
             await refresh()
         }
-    }
-
-    func choose(_ url: URL) async {
-        moving = true
-        defer { moving = false }
-        let old = folder
-        let outcome = await Task.detached(priority: .userInitiated) { () -> String? in
-            let new: BackupFolder
-            do { new = try BackupFolder.choose(url) } catch { return "LifePath can't save in that folder. Your backups stay where they are." }
-            guard new.url.standardizedFileURL != old.url.standardizedFileURL else { return nil }
-            do { try old.move(to: new) } catch { return "Some backups couldn't be moved. They are still in the old folder." }
-            return nil
-        }.value
-        problem = outcome
-        await refresh()
     }
 
     func throwAway(_ item: BackupItem) async {

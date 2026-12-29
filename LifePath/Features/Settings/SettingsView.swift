@@ -260,7 +260,7 @@ struct SettingsView: View {
 
     private var backupsLine: String {
         let n = backups.items.count
-        return n == 0 ? "None yet" : backups.folder.kind == .app ? "\(n) on this iPhone" : "\(n) in \(backups.folder.name)"
+        return n == 0 ? "None yet" : "\(n) on this iPhone"
     }
 
     /// Never saved, or more than 35 days ago: later than any automatic one.

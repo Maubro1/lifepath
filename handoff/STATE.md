@@ -19,7 +19,7 @@ For 5-8: draw it first with the owner's own data and show it, then build without
 A line fix may make no trip worse: compare every trip of the newest backup, old line against new. Merging the pieces of a ride at a stop was tried and taken out: no rail line fits the merged ride, `Transit.link` handles the pieces.
 
 
-- To check on the phone: how long a backup takes, a folder in iCloud Drive, the weekly backup by itself, a restore (its map comes in one file, over Wi-Fi). Google Drive: try signing in, uploading and signing out.
+- To check on the phone: how long a backup takes, the weekly backup by itself, a restore (its map comes in one file, over Wi-Fi). Google Drive: try signing in, uploading and signing out.
 - To check on the phone: panning, a fast fling, a pinch out to Europe, switching period or mode; heat glows of places. Fog pockets still appear only once the map stops. How fast the fog of 0.9.65 is on the phone: ask the owner.
 - To check on the phone: the notification after closing the app, the map download (closed halfway, Wi-Fi to mobile data, delete), battery with points 7 m apart between many streets.
 - **Next: downloadable map of the Netherlands** (owner, 25 Dec: whole country, detailed, max 1 GB). Measured: 2.9 million ways, 122 MB in small blocks without node ids; keep node ids. Then other countries the same way; public servers only as fallback.

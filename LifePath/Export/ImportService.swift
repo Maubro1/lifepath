@@ -15,7 +15,7 @@ import Observation
     /// The copy being merged; a rebuild that ends after a newer restore began must not close that one.
     private var mergingCopy: URL?
 
-    /// Copies the picked file into the temporary folder (an iCloud file downloads first) and reads its summary from the copy.
+    /// Copies the picked file into the temporary folder (a file kept online downloads first) and reads its summary from the copy.
     func read(_ picked: URL) async {
         phase = .reading
         let copy = FileManager.default.temporaryDirectory.appendingPathComponent("import-\(UUID().uuidString).lifepath")
@@ -35,7 +35,7 @@ import Observation
         case .failure(let error):
             try? FileManager.default.removeItem(at: copy)
             phase = .failed((error as? DiaryError) == .newerBackup ? error.localizedDescription
-                : error is CocoaError ? "The file couldn't be read. If it is in iCloud Drive, check the connection and try again."
+                : error is CocoaError ? "The file couldn't be read. If it is kept online, check the connection and try again."
                 : "This file isn't a LifePath backup.")
         }
     }

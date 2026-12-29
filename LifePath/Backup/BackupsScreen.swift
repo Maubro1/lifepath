@@ -1,6 +1,5 @@
 import Core
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// A row with a small picture in front, its title and what it is set to underneath.
 struct IconRow: View {
@@ -77,15 +76,12 @@ struct BackupsScreen: View {
     @AppStorage("autoBackup") private var automatic = true
     @AppStorage("autoBackupKeep") private var keep = 8
     @AppStorage("backupApp") private var keepsApp = true
-    @State private var picking = false
     @State private var showingTrash = false
 
     var body: some View {
         PaperList {
             Section {
-                PlaceRow(icon: store.folder.kind == .iCloud ? "icloud" : store.folder.kind == .own ? "folder" : "iphone", title: store.folder.name,
-                         value: store.moving ? "Moving your backups…" : safety, busy: store.moving, button: "Change") { picking = true }
-                    .disabled(store.moving || store.saving)
+                IconRow(icon: "iphone", title: "On this iPhone", value: "Gone if you delete LifePath").fullSeparator()
                 if drive.available {
                     PlaceRow(icon: "externaldrive", title: "Google Drive", value: driveLine, busy: drive.busy,
                              button: drive.account == nil ? "Sign in" : "Sign out") {
@@ -94,7 +90,7 @@ struct BackupsScreen: View {
                 }
             } header: { Text("Saved in") } footer: {
                 if let problem = store.problem ?? drive.problem { Label(problem, systemImage: "exclamationmark.triangle") }
-                else if store.folder.kind == .app { Text("Tip: a folder in iCloud Drive survives a lost iPhone.") }
+                else if drive.available, drive.account == nil { Text("Tip: with Google Drive your diary survives a lost iPhone.") }
             }
             if store.items.isEmpty {
                 Section { Text(store.saving ? "Making a backup…" : "No backups here yet") }
@@ -124,9 +120,6 @@ struct BackupsScreen: View {
             Button("Trashcan", systemImage: "trash") { showingTrash = true }.badge(store.trash.count)
         }
         .sheet(isPresented: $showingTrash) { TrashSheet() }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
-            if case .success(let url) = result { Task { await store.choose(url) } }
-        }
         .task {
             await store.refresh()
             if DemoData.argument("-backups") == "trash" { showingTrash = true }
@@ -137,13 +130,6 @@ struct BackupsScreen: View {
     private var driveLine: String {
         guard let account = drive.account else { return "A second copy of every backup" }
         return drive.busy ? "Uploading…" : account + (drive.last.map { "\nLast: \(Self.date($0))" } ?? "")
-    }
-    private var safety: String {
-        switch store.folder.kind {
-        case .app: "Gone if you delete LifePath"
-        case .own: "Stays if you delete LifePath"
-        case .iCloud: "Safe if you lose your iPhone"
-        }
     }
     private var appLine: String {
         store.fetchingApp ? "Downloading…" : store.appVersion.map { "Version \($0)" } ?? (keepsApp ? "Comes in once there is Wi-Fi" : "Off")

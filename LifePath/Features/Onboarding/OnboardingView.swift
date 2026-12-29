@@ -15,7 +15,7 @@ struct OnboardingView: View {
                  "LifePath keeps a private diary of where you go. Your diary stays on this iPhone.", nil).tag(0)
             if offerRestore == true {
                 screen("archivebox.fill", "Used LifePath before?",
-                       "Restore your diary from a backup file in Files or iCloud Drive. You can also do this later in Settings.") {
+                       "Restore your diary from a backup file in the Files app. You can also do this later in Settings.") {
                     RestoreButton(title: "Restore from a backup", pill: PillButton(main: true))
                 }.tag(1)
             }
