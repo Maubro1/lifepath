@@ -1,0 +1,7 @@
+DRAW linesdate0.92.450.45false items 18 here 0 scale 0.03125 device 0.03125 0 ms
+DRAW linesdate0.92.450.45false items 18 here 0 scale 0.03125 device 0.03125 0 ms
+DRAW linesdate0.92.450.45false items 18 here 2 scale 0.03125 device 0.03125 533 ms
+DRAW linesdate0.92.450.45false items 18 here 14 scale 0.03125 device 0.03125 388 ms
+DRAW linesdate0.92.450.45false items 18 here 18 scale 0.03125 device 0.03125 487 ms
+DRAW linesdate0.92.450.45false items 18 here 6 scale 0.03125 device 0.03125 243 ms
+app.lifepath.LifePath: 34346
