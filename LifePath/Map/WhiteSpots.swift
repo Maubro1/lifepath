@@ -26,7 +26,7 @@ final class SpotShapes: MKMultiPolygon {
         s.shown = good
         return s
     }
-    var renderer: MKOverlayRenderer {
+    @MainActor var renderer: MKOverlayRenderer {
         let r = MKMultiPolygonRenderer(multiPolygon: self)
         r.fillColor = UIColor.white.withAlphaComponent(0.45); r.strokeColor = UIColor(Palette.satsuma); r.lineWidth = 1.5; r.lineJoin = .round
         return r

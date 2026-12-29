@@ -337,7 +337,7 @@ struct ExploreScreen: View {
         }
     }
 
-    private static func walkTime(_ metres: Double) -> String { let m = max(1, Int((metres / Around.pace / 60).rounded())); return m == 1 ? "1 minute" : "\(m) minutes" }
+    static func walkTime(_ metres: Double) -> String { let m = max(1, Int((metres / Around.pace / 60).rounded())); return m == 1 ? "1 minute" : "\(m) minutes" }
     static func compass(_ degrees: Double) -> String {
         ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"][Int((degrees / 45).rounded() + 800) % 8]
     }
