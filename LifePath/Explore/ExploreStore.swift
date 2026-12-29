@@ -62,7 +62,7 @@ import SwiftUI
     }
 
     /// Where you spent most of the last two months, at least a night's worth; and where you are now.
-    private nonisolated static func spots(_ diary: Diary, here: (Double, Double)?) throws -> [Spot] {
+    nonisolated static func spots(_ diary: Diary, here: (Double, Double)?) throws -> [Spot] {
         let now = Date()
         var time: [Int64: TimeInterval] = [:]
         for v in try diary.stayVisits(from: now.addingTimeInterval(-60 * 86_400)) { if let id = v.placeId { time[id, default: 0] += v.end.timeIntervalSince(v.start) } }

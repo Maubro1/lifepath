@@ -3,6 +3,17 @@ import Foundation
 import GRDB
 
 extension Diary {
+    /// Every street of a town by how near it is to being walked.
+    public func town(_ city: Area, bike: Bool) throws -> TownStreets {
+        let b = city.bounds, pad = 0.002
+        let ways = try self.ways(minLat: b.minLat - pad, maxLat: b.maxLat + pad, minLon: b.minLon - pad, maxLon: b.maxLon + pad)
+        let hits = try pool.read { db in
+            try Row.fetchAll(db, sql: "SELECT wayId, seg, bike FROM segmentHit WHERE wayId IN (SELECT id FROM way WHERE maxLat >= ? AND minLat <= ? AND maxLon >= ? AND minLon <= ?)",
+                             arguments: [b.minLat - pad, b.maxLat + pad, b.minLon - pad, b.maxLon + pad]).map { SegmentHit(wayId: $0["wayId"], seg: $0["seg"], bike: $0["bike"]) }
+        }
+        return TownStreets(ways: ways, hits: hits, areas: try areas(minLat: b.minLat, maxLat: b.maxLat, minLon: b.minLon, maxLon: b.maxLon), area: city.id, bike: bike)
+    }
+
     /// The streets around a spot with where you walked or cycled; nil when the street map there isn't on the phone.
     public func around(lat: Double, lon: Double, radius: Double) throws -> Around? {
         let dLat = radius / PlaceGrid.mPerLat, dLon = dLat / max(cos(lat * .pi / 180), 0.05)

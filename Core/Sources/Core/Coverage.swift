@@ -140,3 +140,53 @@ public enum Coverage {
         return (totals.map { AreaProgress(areaId: $0.key, covered: $0.value.covered, total: $0.value.total) }.sorted { $0.areaId < $1.areaId }, covered)
     }
 }
+
+/// Every street of an area by how near it is to being walked.
+public struct TownStreets: Sendable {
+    public enum Kind: Int, Sendable, CaseIterable { case walked, nearly, corner, further }
+    public struct Street: Sendable {
+        public var name: String?
+        public var kind: Kind
+        public var areas: [Int64]                            // the parts of town it lies in
+        public var lines: [[(lat: Double, lon: Double)]]
+        public var missing: [[(lat: Double, lon: Double)]]   // of a nearly walked one: the bits still to do
+    }
+    public var streets: [Street]
+
+    /// Nearly: half or more done and at most 150 m to go. Corner: it begins where you once walked. The rest is further.
+    public init(ways all: [Way], hits: [SegmentHit], areas: [Area], area: Int64, bike: Bool) {
+        let ways = all.filter(\.countable), root = Coverage.groups(ways)
+        var segs: [Int64: Set<Int>] = [:]
+        for h in hits where bike || !h.bike { segs[h.wayId, default: []].insert(h.seg) }
+        let lens = ways.map { w in zip(w.coords, w.coords.dropFirst()).reduce(0) { $0 + Geo.distance($1.0.lat, $1.0.lon, $1.1.lat, $1.1.lon) } }
+        var corners: Set<Int64> = [], members: [Int: [Int]] = [:]
+        for (i, w) in ways.enumerated() {
+            members[root[i], default: []].append(i)
+            guard let mine = segs[w.id], w.nodes.count == w.coords.count else { continue }
+            let n = Coverage.segments(lens[i]), unit = lens[i] / Double(n)
+            var m = 0.0
+            for k in w.coords.indices {
+                if k > 0 { m += Geo.distance(w.coords[k - 1].lat, w.coords[k - 1].lon, w.coords[k].lat, w.coords[k].lon) }
+                let s = unit > 0 ? min(n - 1, Int(m / unit)) : 0
+                if mine.contains(s) || mine.contains(s - 1) { corners.insert(w.nodes[k]) }
+            }
+        }
+        streets = []
+        for idx in members.sorted(by: { $0.key < $1.key }).map(\.value) {
+            let longest = idx.max { lens[$0] < lens[$1] }!
+            guard let mid = ways[longest].slice(fromM: lens[longest] / 2, toM: lens[longest] / 2).first else { continue }
+            let place = Areas.locate(lat: mid.lat, lon: mid.lon, in: areas)
+            guard place.city?.id == area || place.parts.contains(where: { $0.id == area }) else { continue }
+            var l = 0.0, h = 0.0, s = 0, n = 0
+            var missing: [[(lat: Double, lon: Double)]] = []
+            for i in idx {
+                let c = Coverage.segments(lens[i]), unit = lens[i] / Double(c), mine = segs[ways[i].id] ?? []
+                l += lens[i]; s += c
+                for k in 0..<c { if mine.contains(k) { n += 1; h += unit } else { missing.append(ways[i].slice(fromM: Double(k) * unit, toM: Double(k + 1) * unit)) } }
+            }
+            let done = s <= 10 ? n == s : h >= 0.9 * l - 1e-6, name = ways[longest].name
+            let kind: Kind = done ? .walked : name != nil && h >= l / 2 && l - h <= 150 ? .nearly : idx.contains { ways[$0].nodes.contains(where: corners.contains) } ? .corner : .further
+            streets.append(Street(name: name, kind: kind, areas: place.parts.map(\.id), lines: idx.map { ways[$0].coords }, missing: kind == .nearly ? missing : []))
+        }
+    }
+}

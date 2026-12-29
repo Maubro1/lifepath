@@ -146,4 +146,20 @@ final class CoverageTests: XCTestCase {
         XCTAssertTrue(r.areas.isEmpty)
         XCTAssertEqual(r.covered, ["1": t0])   // still a new street for the day counts
     }
+
+    func testTheRestOfATown() {
+        func p(_ x: Double, _ y: Double) -> (lat: Double, lon: Double) { Geo.offset(lat: 52, lon: 5, north: y, east: x) }
+        func way(_ id: Int64, _ name: String, _ nodes: [Int64], _ c: [(lat: Double, lon: Double)]) -> Way { Way(id: id, kind: .road, name: name, oneway: false, nodes: nodes, coords: c) }
+        // Main street walked, Nearly for 200 of 300 m, Corner begins on the main street, Far doesn't touch anything walked.
+        let ways = [way(1, "Main", [1, 2, 3], [p(0, 0), p(100, 0), p(200, 0)]), way(2, "Nearly", [3, 4], [p(200, 0), p(200, 300)]),
+                    way(3, "Corner", [2, 5], [p(100, 0), p(100, -300)]), way(4, "Far", [5, 6], [p(100, -300), p(400, -300)])]
+        let hits = (0..<10).map { SegmentHit(wayId: 1, seg: $0, bike: false) } + (0..<10).map { SegmentHit(wayId: 2, seg: $0, bike: false) } + [SegmentHit(wayId: 4, seg: 14, bike: true)]
+        let ring = [p(-500, -500), p(500, -500), p(500, 500), p(-500, 500), p(-500, -500)]
+        let town = Area(id: 7, level: 8, name: "Town", rings: [ring], holes: [])
+        let t = TownStreets(ways: ways, hits: hits, areas: [town], area: 7, bike: false)
+        XCTAssertEqual(t.streets.map(\.name), ["Main", "Nearly", "Corner", "Far"])
+        XCTAssertEqual(t.streets.map(\.kind), [.walked, .nearly, .corner, .further])
+        XCTAssertEqual(t.streets[1].missing.count, 5)
+        XCTAssertTrue(TownStreets(ways: ways, hits: hits, areas: [town], area: 8, bike: false).streets.isEmpty)
+    }
 }
