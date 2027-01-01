@@ -63,7 +63,7 @@ struct ExploreMap: UIViewRepresentable {
         var parent: ExploreMap
         private var drawn: [String: String] = [:], framed = ""
         private var layers: [String: [MKOverlay]] = [:], marks: [String: Mark] = [:]
-        private static let order = ["trips", "side", "shade", "edges", "round"]
+        private static let order = ["trips", "side", "shade", "round"]
 
         init(_ parent: ExploreMap) { self.parent = parent }
 
@@ -88,16 +88,15 @@ struct ExploreMap: UIViewRepresentable {
             }
             put("side", base + " \(p.side.map { "\($0.from) \($0.width)" } ?? "")", on: map) {
                 guard let s = p.side else { return [] }
-                let arc = stride(from: 0.0, through: s.width, by: 2.5).map { Self.out(a, s.from + $0, a.radius) }
-                let wedge: [(lat: Double, lon: Double)] = [(lat: a.lat, lon: a.lon)] + arc, area = MKPolygon(coordinates: wedge.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }, count: wedge.count)
-                area.title = "side"
-                return [area]
-            }
-            put("edges", base + " \(p.side.map { "\($0.from) \($0.width)" } ?? "")", on: map) {
-                guard let s = p.side else { return [] }
-                let corner = line([Self.out(a, s.from, a.radius), (a.lat, a.lon), Self.out(a, s.from + s.width, a.radius)])
-                corner.title = "corner"
-                return [corner]
+                let scale = cos(a.lat * .pi / 180)
+                let fresh = a.blocks.filter { b in
+                    guard !b.been, let p = b.coords.dropFirst(b.coords.count / 2).first else { return false }
+                    let turn = atan2((p.lon - a.lon) * scale, p.lat - a.lat) * 180 / .pi - s.from
+                    return turn - 360 * (turn / 360).rounded(.down) < s.width
+                }
+                let m = MKMultiPolyline(fresh.map { line($0.coords) })
+                m.title = "side"
+                return [m]
             }
             put("shade", base + " \(p.shade?.key ?? "")", on: map) {
                 guard let s = p.shade else { return [] }
@@ -126,11 +125,6 @@ struct ExploreMap: UIViewRepresentable {
             map.addAnnotation(m)
         }
 
-        private static func out(_ a: Around, _ degrees: Double, _ metres: Double) -> (lat: Double, lon: Double) {
-            let r = degrees * .pi / 180
-            return Geo.offset(lat: a.lat, lon: a.lon, north: cos(r) * metres, east: sin(r) * metres)
-        }
-
         func fit(_ map: MKMapView) {
             guard framed != parent.frame.key, map.bounds.width > 0, map.bounds.height > 300, !parent.frame.rect.isNull else { return }
             let first = framed.isEmpty
@@ -142,15 +136,16 @@ struct ExploreMap: UIViewRepresentable {
             func colour(_ h: Hex, _ alpha: CGFloat = 1) -> UIColor { UIColor(h).resolvedColor(with: map.traitCollection).withAlphaComponent(alpha) }
             if let m = overlay as? MKMultiPolyline {
                 let r = MKMultiPolylineRenderer(multiPolyline: m)
-                r.strokeColor = colour(Palette.line, m.title == "pale" ? 0.35 : 0.9); r.lineWidth = 2.5; r.lineCap = .round; r.lineJoin = .round
+                let side = m.title == "side"   // blue: orange is where you have been
+                r.strokeColor = side ? colour(Palette.navy, 0.9) : colour(Palette.line, m.title == "pale" ? 0.35 : 0.9); r.lineWidth = side ? 1.75 : 2.5; r.lineCap = .round; r.lineJoin = .round
                 return r
             }
             if let p = overlay as? MKPolygon {
                 let r = MKPolygonRenderer(polygon: p)
                 switch p.title {
-                case "night": r.fillColor = colour(Hex(light: 0x1B2540, dark: 0x05070D), 0.72); r.strokeColor = colour(Palette.mustard); r.lineWidth = 2
+                case "night": r.fillColor = colour(Hex(light: 0x1B2540, dark: 0x05070D), 0.72)
                 case "mist": r.fillColor = colour(Palette.fog, 0.62)
-                default: r.fillColor = colour(Palette.satsuma, 0.16)
+                default: break
                 }
                 r.lineJoin = .round
                 return r

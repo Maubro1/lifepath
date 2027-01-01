@@ -215,7 +215,7 @@ struct ExploreScreen: View {
         case .near:
             let s = v.near[minutes], known = s.all - s.unseen.count
             let line = s.all == 0 ? "Only paths here, no streets with a name." : known == 0 ? "All \(s.all) streets here are new to you." : s.unseen.isEmpty ? "You know all \(s.all) streets here." : "You know \(known) of the \(s.all) streets here."
-            return ("\(minutes) minutes from \(store.chosen?.id == 0 ? "here" : "your door")", line + " Tap anywhere to walk there.")
+            return ("\(minutes) minutes on foot", line + " Tap anywhere to walk there.")
         case .side:
             guard v.around.outings > 0 else { return ("Nowhere yet from here", "Go further than 500 m a few times and this shows which side you skip.") }
             guard let s = v.side else { return ("You go every way", "There is no whole side you skip from here.") }
