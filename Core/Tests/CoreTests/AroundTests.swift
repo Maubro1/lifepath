@@ -87,6 +87,24 @@ final class AroundTests: XCTestCase {
         XCTAssertLessThan(past.coords.map { Geo.distance($0.lat, $0.lon, p(-300, 300).lat, p(-300, 300).lon) }.min()!, 1)
     }
 
+    func testARoundPastASpot() throws {
+        let a = around([[p(-1000, 0), p(1000, 0)]]), spot = p(300, 400)
+        XCTAssertEqual(a.least(past: spot), 25)   // 700 m each way
+        for minutes in [30.0, 45, 60] {
+            let some = a.rounds(past: spot, minutes: minutes, most: 3), w = try XCTUnwrap(some.first)
+            XCTAssertEqual(w.length / Around.pace / 60, minutes, accuracy: minutes * 0.08 + 0.1)
+            XCTAssertLessThan(w.coords.map { Geo.distance($0.lat, $0.lon, spot.lat, spot.lon) }.min()!, 1)
+            XCTAssertLessThan(Geo.distance(w.coords[0].lat, w.coords[0].lon, w.coords.last!.lat, w.coords.last!.lon), 1)
+            for (a, b) in zip(w.coords, w.coords.dropFirst()) { XCTAssertLessThan(Geo.distance(a.lat, a.lon, b.lat, b.lon), 101) }
+            XCTAssertGreaterThan(w.new, w.length * 0.8)
+            let corners = zip(zip(w.coords, w.coords.dropFirst()), w.coords.dropFirst(2)).count { abs(($0.0.lat - $0.1.lat) - ($0.1.lat - $1.lat)) > 1e-5 }
+            XCTAssertLessThan(Double(corners), w.length / 200)   // a staircase of 100 m steps has twice as many
+            let steps = zip(w.coords, w.coords.dropFirst()).map { [min($0.lat, $1.lat), min($0.lon, $1.lon), max($0.lat, $1.lat), max($0.lon, $1.lon)].map { Int(($0 * 1e5).rounded()) } }
+            XCTAssertLessThan(steps.count - Set(steps).count, 4)   // home another way
+        }
+        XCTAssertEqual(a.rounds(past: spot, minutes: 10, most: 3).count, 0)   // too far for that
+    }
+
     func testFollowingAWalk() throws {
         let street = [p(-500, 0), p(500, 0)], a = around([street])
         XCTAssertEqual(try XCTUnwrap(a.way(from: street[0], to: street[1])).length, 1000, accuracy: 8)

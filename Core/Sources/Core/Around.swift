@@ -429,6 +429,86 @@ public struct Around: Sendable {
         return out.map(\.walk)
     }
 
+    /// The shortest round past a spot, in minutes, by fives: what `rounds(past:)` can start from.
+    public func least(past p: (lat: Double, lon: Double)) -> Int? {
+        guard let t = corner(near: p), t != door else { return nil }
+        let way = distances(from: door, to: t) { blocks[$0].length }.cost[t]
+        return way < .infinity ? max(10, Int((2.1 * way / Self.pace / 300).rounded(.up)) * 5) : nil
+    }
+
+    /// Rounds of about `minutes` past a spot, the nicest first and each clearly another way: new streets, away from busy roads, few
+    /// turns and no street twice. Every round goes out on one side of the straight line and comes home on the other (owner, 29 Dec:
+    /// no boring straight road, no zigzags). Empty: none of that length.
+    public func rounds(past p: (lat: Double, lon: Double), minutes: Double, most: Int) -> [Walk] {
+        guard let t = corner(near: p), t != door else { return [] }
+        let goal = minutes * 60 * Self.pace, half = goal / 2, home = spots[door], far = hypot(spots[t].x - home.x, spots[t].y - home.y)
+        guard far > 1 else { return [] }
+        let ux = (spots[t].x - home.x) / far, uy = (spots[t].y - home.y) / far
+        func cost(_ k: Int) -> Double { blocks[k].length * (blocks[k].busy ? 1.9 : 1) * (blocks[k].been ? 1.25 : 1) }
+        let out = distances(from: door, cost), on = distances(from: t, cost)
+        struct Half { var path: [(block: Int, from: Int)]; var cells: Set<Int64>; var length, score, area: Double }
+        var halves: [[Half]] = [[], []], tried: Set<[Int]> = []
+        let size = max(60, goal / 40)
+        for c in spots.indices where c != door && c != t && out.cost[c] < .infinity && on.cost[c] < .infinity {
+            let x = spots[c].x - home.x, y = spots[c].y - home.y, along = x * ux + y * uy, off = y * ux - x * uy
+            guard along > -0.25 * far, along < 1.25 * far, abs(off) > 40, abs(off) < half / 2 else { continue }
+            let side = off > 0 ? 1 : 0
+            guard tried.insert([side, Int((x / size).rounded(.down)), Int((y / size).rounded(.down))]).inserted else { continue }   // one corner per square is enough
+            var path: [(block: Int, from: Int)] = [], at = c
+            while at != door { let k = out.via[at], o = blocks[k].a == at ? blocks[k].b : blocks[k].a; path.append((k, o)); at = o }
+            path.reverse(); at = c
+            while at != t { let k = on.via[at]; path.append((k, at)); at = blocks[k].a == at ? blocks[k].b : blocks[k].a }
+            guard Set(path.map(\.block)).count == path.count else { continue }   // into a dead end and back
+            let length = path.reduce(0) { $0 + blocks[$1.block].length }
+            guard abs(length - half) < 0.35 * half else { continue }
+            let new = path.reduce(0) { $0 + (blocks[$1.block].counts && !blocks[$1.block].been ? blocks[$1.block].length : 0) }
+            let busy = path.reduce(0) { $0 + (blocks[$1.block].busy ? blocks[$1.block].length : 0) }
+            // Back beside where it came from: a square next to one passed at least eight squares earlier.
+            var passed: [Int64: Int] = [:], again = 0.0
+            let squares = path.flatMap { blocks[$0.block].a == $0.from ? blocks[$0.block].cells : blocks[$0.block].cells.reversed() }
+            for (i, q) in squares.enumerated() { if Self.beside(q).contains(where: { (passed[$0] ?? i) < i - 8 }) { again += 1 }; if passed[q] == nil { passed[q] = i } }
+            var area = 0.0, last = home
+            for l in path { let b = blocks[l.block], n = spots[b.a == l.from ? b.b : b.a]; area += (last.x * n.y - n.x * last.y) / 2; last = n }
+            halves[side].append(Half(path: path, cells: Set(squares), length: length, score: new - 1.3 * busy - 45 * Double(turns(path)) - 3 * length * again / Double(squares.count), area: area))
+        }
+        var pairs: [(score: Double, a: Int, b: Int)] = []
+        for (i, a) in halves[0].enumerated() { for (j, b) in halves[1].enumerated() where abs(a.length + b.length - goal) < 0.08 * goal {
+            let length = a.length + b.length, round = min(4 * .pi * abs(a.area - b.area) / (length * length), 0.6)   // 1 is a circle, 0 there and back
+            pairs.append(((((a.score + b.score) / length + round) * 1e6).rounded(), i, j))   // the last digits differ from run to run
+        } }
+        pairs.sort { ($0.score, $1.a, $1.b) > ($1.score, $0.a, $0.b) }
+        var found: [(walk: Walk, cells: Set<Int64>)] = []
+        // With one bridge to a spot you cross it twice: only then may more of the way be the same.
+        for share in [15, 50] where found.isEmpty {
+            for p in pairs.prefix(4000) where found.count < most {
+                let a = halves[0][p.a], b = halves[1][p.b], cells = a.cells.union(b.cells)
+                guard a.cells.count + b.cells.count - cells.count <= cells.count * share / 100,
+                      found.allSatisfy({ $0.cells.intersection(cells).count * 10 < cells.count * 6 }) else { continue }
+                let path = a.path + b.path.reversed().map { ($0.block, blocks[$0.block].a == $0.from ? blocks[$0.block].b : blocks[$0.block].a) }
+                let new = Set(path.map(\.0)).reduce(0) { $0 + (blocks[$1].counts && !blocks[$1].been ? blocks[$1].length : 0) }
+                found.append((Walk(path.map { (blocks[$0.0], $0.1) }, new: new), cells))
+            }
+        }
+        return found.map(\.walk)
+    }
+
+    /// How often a path bends more than 50 degrees within 25 m.
+    private func turns(_ path: [(block: Int, from: Int)]) -> Int {
+        var n = 0, last: (x: Double, y: Double)?, heading: Double?
+        for l in path {
+            let b = blocks[l.block]
+            for c in b.a == l.from ? b.coords : b.coords.reversed() {
+                let p = xy(c)
+                guard let q = last else { last = p; continue }
+                guard hypot(p.x - q.x, p.y - q.y) >= 25 else { continue }
+                let h = atan2(p.x - q.x, p.y - q.y)
+                if let heading, abs(remainder(h - heading, 2 * .pi)) > 50 * .pi / 180 { n += 1 }
+                heading = h; last = p
+            }
+        }
+        return n
+    }
+
     /// The round that goes past a spot under your finger: out along one side, back along the other. Quick enough to follow the finger.
     public func pulled(to p: (lat: Double, lon: Double)) -> Walk? {
         guard let turn = corner(near: p), turn != door else { return nil }
