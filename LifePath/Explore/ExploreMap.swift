@@ -57,7 +57,7 @@ struct ExploreMap: UIViewRepresentable {
         coords.reduce(MKMapRect.null) { $0.union(MKMapRect(origin: MKMapPoint(CLLocationCoordinate2D(latitude: $1.lat, longitude: $1.lon)), size: MKMapSize(width: 0, height: 0))) }
     }
 
-    final class Mark: MKPointAnnotation { var words: String?; var home = false }
+    final class Mark: MKPointAnnotation { var home = false }
 
     @MainActor final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
         var parent: ExploreMap
@@ -96,9 +96,8 @@ struct ExploreMap: UIViewRepresentable {
             put("edges", base + " \(p.side.map { "\($0.from) \($0.width)" } ?? "")", on: map) {
                 guard let s = p.side else { return [] }
                 let corner = line([Self.out(a, s.from, a.radius), (a.lat, a.lon), Self.out(a, s.from + s.width, a.radius)])
-                let bow = line(stride(from: 0.0, through: s.width, by: 2.5).map { Self.out(a, s.from + $0, 360) })
-                corner.title = "corner"; bow.title = "bow"
-                return [corner, bow]
+                corner.title = "corner"
+                return [corner]
             }
             put("shade", base + " \(p.shade?.key ?? "")", on: map) {
                 guard let s = p.shade else { return [] }
@@ -112,19 +111,17 @@ struct ExploreMap: UIViewRepresentable {
                 guard p.round.count > 1 else { return [] }
                 return ["roundEdge", "round"].map { let l = line(p.round); l.title = $0; return l }
             }
-            mark("home", CLLocationCoordinate2D(latitude: a.lat, longitude: a.lon), nil, on: map)
-            mark("spot", p.spot, nil, on: map)
-            let word = p.side.map { s in Self.out(a, s.from + s.width / 2, 950) }
-            mark("words", word.map { CLLocationCoordinate2D(latitude: $0.0, longitude: $0.1) }, p.side.map { "\(Int($0.width))°" }, on: map)
+            mark("home", CLLocationCoordinate2D(latitude: a.lat, longitude: a.lon), on: map)
+            mark("spot", p.spot, on: map)
         }
 
-        private func mark(_ name: String, _ at: CLLocationCoordinate2D?, _ words: String?, on map: MKMapView) {
-            let key = at.map { "\($0.latitude) \($0.longitude) \(words ?? "") \(parent.scheme == .dark)" } ?? ""
+        private func mark(_ name: String, _ at: CLLocationCoordinate2D?, on map: MKMapView) {
+            let key = at.map { "\($0.latitude) \($0.longitude) \(parent.scheme == .dark)" } ?? ""
             guard drawn["mark " + name] != key else { return }
             drawn["mark " + name] = key
             if let old = marks.removeValue(forKey: name) { map.removeAnnotation(old) }
             guard let at else { return }
-            let m = Mark(); m.coordinate = at; m.words = words; m.home = name == "home"
+            let m = Mark(); m.coordinate = at; m.home = name == "home"
             marks[name] = m
             map.addAnnotation(m)
         }
@@ -162,7 +159,7 @@ struct ExploreMap: UIViewRepresentable {
             let r = MKPolylineRenderer(polyline: l)
             r.lineCap = .round; r.lineJoin = .round
             r.strokeColor = colour(l.title == "roundEdge" ? Palette.page : Palette.satsuma)
-            r.lineWidth = switch l.title { case "roundEdge": 11; case "round": 6.5; case "bow": 5; default: 2.5 }
+            r.lineWidth = switch l.title { case "roundEdge": 11; case "round": 6.5; default: 2.5 }
             return r
         }
 
@@ -171,13 +168,6 @@ struct ExploreMap: UIViewRepresentable {
             let v = MKAnnotationView(annotation: m, reuseIdentifier: nil)
             v.displayPriority = .required; v.isEnabled = false; v.zPriority = .max
             func colour(_ h: Hex) -> UIColor { UIColor(h).resolvedColor(with: map.traitCollection) }
-            if let words = m.words {
-                let l = UILabel(), font = UIFont(name: "BricolageGrotesque-96ptExtraBold", size: 46) ?? .systemFont(ofSize: 46, weight: .heavy)
-                l.attributedText = NSAttributedString(string: words, attributes: [.font: font, .foregroundColor: colour(Palette.satsuma), .strokeColor: colour(Palette.page), .strokeWidth: -7])
-                l.sizeToFit()
-                v.frame = l.bounds; v.addSubview(l)
-                return v
-            }
             let size: CGFloat = m.home ? 20 : 22
             v.frame = CGRect(x: 0, y: 0, width: size, height: size)
             v.backgroundColor = colour(m.home ? Palette.text : Palette.satsuma)
