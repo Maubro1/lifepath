@@ -1,101 +1,86 @@
 import Core
 import CoreLocation
+import MapKit
 import SwiftUI
 
-/// Explore: what you can do from where you are. One map, three ways to look at it, each with one handle to pull.
+/// Explore: what you can do from where you are. One map you can move, one card that says what you see.
 struct ExploreScreen: View {
+    enum Lens: String, CaseIterable, Identifiable { case near = "Nearby", side = "Unseen side", dark = "Before dark"; var id: String { rawValue } }
+
     @State private var store = ExploreStore.shared
-    @State private var choosing = false
-    @State private var walking: OpenWalk?
-    @State private var planned: Around.Walk?
-    @State private var lens = ReachMap.Lens.door
+    @State private var lens = Lens.near
     @State private var chosenLens = false
-    @State private var minutes = 10                 // the 10-minutes view, 3 to 30
-    @State private var shown = 0.0                  // what the map shows now
-    @State private var turn = 0.0
-    @State private var hand = 45.0                  // the direction the handle stands in
-    @State private var scale = 0.2
-    @State private var leave: Date?                 // before dark: when you go, nil is now
-    @State private var ready = false
-    @State private var pick: (name: String, away: Double, been: Bool, walk: Around.Walk)?
-    @State private var surprised: Set<String> = []
-    @State private var tooFar: Double?
-    @State private var held = false
-    @State private var onSun = false
-    @State private var size = CGSize(width: 390, height: 430)
+    @State private var minutes = 10             // Nearby, 3 to 30
+    @State private var leave: Date?             // Before dark: when you go, nil is now
+    @State private var to: Target?
+    @State private var walking: OpenWalk?
+    @State private var random: Set<String> = []
+    @State private var card: CGFloat = 260
+    @State private var rested = 0               // goes up when the map has to fit again
     @Environment(\.accessibilityReduceMotion) private var still
-    @Environment(\.dynamicTypeSize) private var textSize
-    private static let overlap: CGFloat = 26, sunStrip: CGFloat = 104
+
+    private struct Target: Hashable { var lat, lon: Double }
 
     var body: some View {
         NavigationStack {
-            GeometryReader { g in
-                VStack(spacing: -Self.overlap) {
-                    map.frame(height: (g.size.height + g.safeAreaInsets.top) * (textSize.isAccessibilitySize ? 0.4 : 0.56))
-                    panel
-                }
-                .ignoresSafeArea(edges: .top)
+            ZStack {
+                if let v = store.view {
+                    ExploreMap(look: v, shade: shade(v), side: lens == .side ? v.side : nil, frame: (area(v), "\(v.around.lat) \(v.around.lon) \(lens) \(rested)"), below: card) { c in
+                        // Any spot is somewhere to walk to.
+                        guard Geo.distance(c.latitude, c.longitude, v.around.lat, v.around.lon) < v.around.radius else { return }
+                        to = Target(lat: c.latitude, lon: c.longitude)
+                    }
+                    .ignoresSafeArea()
+                } else { Color(UIColor(Palette.fog)).opacity(0.6).ignoresSafeArea() }
             }
-            .background(Color.page)
+            .overlay(alignment: .top) {
+                LinearGradient(colors: [.page.opacity(0.85), .page.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 20).ignoresSafeArea(edges: .top).allowsHitTesting(false)
+            }
+            .overlay(alignment: .topLeading) { if let spot = store.chosen { chooser(spot).padding(.leading, 12).padding(.top, 6) } }
+            .overlay(alignment: .bottom) {
+                FloatingCard {
+                    Picker("Look at", selection: Binding(get: { lens }, set: { look($0) })) { ForEach(Lens.allCases) { Text($0.rawValue).tag($0) } }
+                        .pickerStyle(.segmented).controlSize(.large)
+                    if let v = store.view { said(v) } else if store.loading {
+                        ProgressView("Looking at your streets").frame(maxWidth: .infinity, minHeight: 120)
+                    } else { empty }
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { card = $0 }
+            }
             .toolbar(.hidden, for: .navigationBar)
             .navigationTitle("Explore")
-            .navigationDestination(isPresented: $choosing) {
-                if let v = store.view, let planned { ChooseWalk(view: v, given: planned) { walking = $0 } }
+            .navigationDestination(item: $to) { t in
+                if let v = store.view { ChooseWalk(view: v, to: (t.lat, t.lon)) { walking = $0 } }
             }
         }
         .onAppear {
             store.refresh()
             if walking == nil { walking = OpenWalk.load() }
-            if let l = DemoData.argument("-lens").flatMap(Int.init) { lens = ReachMap.Lens.allCases[l]; chosenLens = true }
-            if ready { settle(animated: false) }     // the sun has moved on
+            if let l = DemoData.argument("-lens").flatMap(Int.init) { lens = Lens.allCases[l]; chosenLens = true }
         }
         .onChange(of: store.view != nil, initial: true) { _, there in
-            guard there, let v = store.view else { ready = false; return }
-            pick = nil; surprised = []; leave = nil; tooFar = nil
-            if !chosenLens, let left = light(v)?.left, left > 1200, left < 9000 { lens = .dark }   // the last light of the day comes first
-            open(v)
-            if DemoData.argument("-surprise") != nil { surprise(v) }
-            if DemoData.argument("-choose") != nil, let w = v.around.walk(minutes: 30) { plan(w) }
-            if DemoData.argument("-walk") != nil, let w = v.around.walk(minutes: 30) { walking = OpenWalk(w, home: (v.around.lat, v.around.lon)) }
+            guard there, let v = store.view else { return }
+            random = []; leave = nil; rested += 1
+            if !chosenLens, let left = light(v).left, left > 1200, left < 9000 { lens = .dark }   // the last light of the day comes first
+            if let m = DemoData.argument("-leave").flatMap(Double.init) { leave = light(v).now.addingTimeInterval(m * 60) }
+            if DemoData.argument("-choose") != nil || DemoData.argument("-walk") != nil { demo(v) }
         }
         .fullScreenCover(item: $walking) { WalkScreen(open: $0) }
-        .sensoryFeedback(.selection, trigger: minutes)
-        .sensoryFeedback(.impact(weight: .light), trigger: store.view.map { v in v.paths.days[Int(turn.truncatingRemainder(dividingBy: 360) / 5 + 72) % 72] > 0 ? Int(turn / 5) : -1 })
+        .sensoryFeedback(.selection, trigger: lens)
     }
 
-    // MARK: - The map
-
-    private var middle: CGPoint { CGPoint(x: size.width / 2, y: 60 + (size.height - 60 - Self.overlap - (lens == .dark ? Self.sunStrip : 0)) / 2 + 20) }
-    private var room: Double { max(60, min(size.width / 2 - 26, size.height - Self.overlap - (lens == .dark ? Self.sunStrip : 0) - middle.y - 14)) }
-
-    private var map: some View {
-        ZStack(alignment: .topLeading) {
-            if let v = store.view {
-                ReachMap(paths: v.paths, lens: lens, minutes: shown, turn: turn, scale: scale, walk: walkLine(v), middle: middle)
-                    .contentShape(.rect)
-                    .gesture(DragGesture(minimumDistance: 6).onChanged { drag($0, v) }.onEnded { _ in letGo(v) })
-                    .onTapGesture { tap($0, v) }
-                    .accessibilityElement().accessibilityLabel(lens.rawValue).accessibilityValue(words(v).title)
-                    .accessibilityAdjustableAction { d in adjust(d == .increment ? 1 : -1, v) }
-                handle(v).allowsHitTesting(false)
-                if lens == .dark, let l = light(v), l.rise != nil { sun(l) }
-            } else { Color(UIColor(Palette.fog)).opacity(0.6) }
-            if let spot = store.chosen { chooser(spot).padding(.leading, 12).padding(.top, 60) }
-        }
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0; if ready { settle(animated: false) } }
-        .clipped()
-        .dynamicTypeSize(...DynamicTypeSize.xxLarge)   // words on the picture; the panel below grows all the way
+    private func look(_ l: Lens) {
+        withAnimation(still ? nil : .snappy) { lens = l }
+        chosenLens = true; leave = nil; minutes = 10; rested += 1
     }
 
-    private func walkLine(_ v: ExploreStore.Look) -> [CGPoint] {
-        guard let w = pick?.walk, lens == .door else { return [] }
-        return w.coords.map { ReachPaths.at($0, v.around) }
+    private func demo(_ v: ExploreStore.Look) {
+        guard let s = v.near[15].unseen.last(where: { $0.away > 600 }) ?? v.near[30].unseen.last, let p = spot(named: s.name, v) else { return }
+        if DemoData.argument("-walk") != nil { walking = v.around.rounds(past: p, minutes: 50, most: 1).first.map { OpenWalk($0, home: (v.around.lat, v.around.lon)) } } else { to = Target(lat: p.lat, lon: p.lon) }
     }
 
-    @ViewBuilder private func handle(_ v: ExploreStore.Look) -> some View {
-        let deg = lens == .side ? turn : hand, r = lens == .side ? ReachMap.ring * scale - 34 : v.paths.reach(hand, shown) * scale
-        let p = CGPoint(x: middle.x + sin(deg * .pi / 180) * r, y: middle.y - cos(deg * .pi / 180) * r)
-        if lens == .side || shown > 0.5 { Handle(text: lens == .door ? "\(minutes) min" : nil).position(x: min(max(p.x, 30), size.width - 30), y: min(max(p.y, 110), size.height - 60)) }
+    private func spot(named name: String, _ v: ExploreStore.Look) -> (lat: Double, lon: Double)? {
+        v.around.block(named: name).map { let c = v.around.blocks[$0].coords; return c[c.count / 2] }
     }
 
     private func chooser(_ spot: ExploreStore.Spot) -> some View {
@@ -111,221 +96,137 @@ struct ExploreScreen: View {
         .accessibilityHint("Choose another place to look from")
     }
 
-    /// The sun's way over the day, along the edge of the panel. The knob is when you leave.
-    private func sun(_ l: Daylight) -> some View {
-        let base = size.height - Self.overlap - 16, w = size.width - 124, high = Self.sunStrip - 44
-        func at(_ f: Double) -> CGPoint { CGPoint(x: 62 + w * f, y: base - high * sin(f * .pi)) }
-        func arc(_ a: Double, _ b: Double) -> Path { Path { p in p.addLines((0...40).map { at(a + (b - a) * Double($0) / 40) }) } }
-        let day = l.set!.timeIntervalSince(l.rise!), now = min(max(l.now.timeIntervalSince(l.rise!) / day, 0), 1), f = min(max((leave ?? l.now).timeIntervalSince(l.rise!) / day, 0), 1)
-        return ZStack {
-            LinearGradient(colors: [.page.opacity(0), .page], startPoint: .top, endPoint: .bottom).frame(height: Self.sunStrip + 50).frame(maxHeight: .infinity, alignment: .bottom)
-            arc(0, f).stroke(Color.muted.opacity(0.35), style: StrokeStyle(lineWidth: 4, lineCap: .round))
-            arc(f, 1).stroke(Color.satsuma, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-            if leave != nil, l.left != nil { Circle().fill(Color.satsuma).frame(width: 11, height: 11).position(at(now)) }
-            Handle(text: leave.map(Self.clock), sun: true).position(at(f))
-            ForEach([l.rise!, l.set!], id: \.self) { t in
-                Text(Self.clock(t)).font(.footnote.monospacedDigit().weight(.medium)).foregroundStyle(Color.muted).fixedSize().position(x: t == l.rise ? 32 : size.width - 32, y: base)
-            }
+    // MARK: - The map
+
+    private func shade(_ v: ExploreStore.Look) -> ExploreMap.Shade? {
+        let metres: Double, kind: ExploreMap.Shade.Kind
+        switch lens {
+        case .near: metres = Double(minutes) * 60 * Around.pace; kind = .mist
+        case .side: return nil
+        case .dark:
+            let l = light(v)
+            if l.always { return nil }
+            metres = (out(l) * 60 * Around.pace / 50).rounded() * 50; kind = .night
         }
-        .allowsHitTesting(false).accessibilityHidden(true)
+        let none = kind == .night && metres < 60
+        guard none || metres < Around.Ground.most else { return nil }     // further than you would walk: all of it is in the light
+        let clear = none ? [] : v.ground?.reach(metres) ?? []
+        return ExploreMap.Shade(kind: kind, clear: clear.map { $0.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) } }, key: "\(kind) \(Int(metres))")
     }
 
-    private static func clock(_ d: Date) -> String { d.formatted(date: .omitted, time: .shortened) }
+    private func area(_ v: ExploreStore.Look) -> MKMapRect {
+        let metres: Double = switch lens {
+        case .near: Double(minutes) * 60 * Around.pace
+        case .side: v.around.radius * 0.72
+        case .dark: min(max(out(light(v)), 12) * 60 * Around.pace * 0.85, 4200)
+        }
+        return ExploreMap.around(v.around.lat, v.around.lon, max(metres, 250))
+    }
 
-    // MARK: - The sun
+    // MARK: - The light
 
-    /// Today's light, or tomorrow's once the sun is down.
-    private func light(_ v: ExploreStore.Look) -> Daylight? {
+    /// Today's light, or tomorrow's once it is dark.
+    private func light(_ v: ExploreStore.Look) -> Daylight {
         let l = Daylight.now(v.around.lat, v.around.lon)
         if let set = l.set, l.now >= set { return Daylight.now(v.around.lat, v.around.lon, tomorrow: true) }
         return l
     }
     /// The earliest you can leave in the light.
     private func start(_ l: Daylight) -> Date { max(l.now, l.rise ?? l.now) }
-    /// Minutes out, so that you are back at sunset.
-    private func out(_ l: Daylight) -> Double {
-        guard let set = l.set, leave != nil || l.left != nil else { return 0 }   // dark now: nothing until you choose a time
-        return max(0, set.timeIntervalSince(leave ?? start(l)) / 120)
-    }
+    /// Minutes out, so that you are back when it gets dark.
+    private func out(_ l: Daylight) -> Double { l.set.map { max(0, $0.timeIntervalSince(leave ?? start(l)) / 120) } ?? 0 }
 
-    // MARK: - The finger
+    private static func clock(_ d: Date) -> String { d.formatted(date: .omitted, time: .shortened) }
 
-    private func target(_ v: ExploreStore.Look) -> (shown: Double, scale: Double) {
-        func fit(_ m: Double) -> Double { room / max((0..<24).map { v.paths.reach(Double($0) * 15, m) }.max() ?? 1, 350) }
-        switch lens {
-        case .door: return (Double(minutes), fit(Double(minutes)))
-        case .side: return (0, (min(size.width / 2, size.height - Self.overlap - middle.y) - 26) / ReachMap.ring)
-        case .dark: let m = min(light(v).map(out) ?? 0, 30); return (m, fit(max(m, 5)))
+    /// From now until dark. The sun on it is when you leave.
+    private func day(_ l: Daylight, _ set: Date) -> some View {
+        let from = start(l), long = max(set.timeIntervalSince(from), 1), share = min(max((leave ?? from).timeIntervalSince(from) / long, 0), 1)
+        func move(_ f: Double) { let t = (f * long / 300).rounded() * 300; leave = t < 60 ? nil : from.addingTimeInterval(min(t, long)) }
+        return VStack(spacing: 6) {
+            GeometryReader { g in
+                let w = g.size.width - 34
+                ZStack(alignment: .leading) {
+                    Capsule().fill(LinearGradient(colors: [Color(UIColor(Hex(light: 0xFBD98A, dark: 0xE9BE62))), .sun, Color(UIColor(Palette.plum)), Color(UIColor(Hex(light: 0x1B2540, dark: 0x0B1020)))], startPoint: .leading, endPoint: .trailing)).frame(height: 16)
+                    Circle().fill(Color.sun).stroke(.white, lineWidth: 7).frame(width: 27, height: 27).frame(width: 34, height: 34).shadow(color: .black.opacity(0.25), radius: 4, y: 1).offset(x: w * share)
+                }
+                .frame(maxHeight: .infinity).contentShape(.rect)
+                .gesture(DragGesture(minimumDistance: 0).onChanged { move(min(max(($0.location.x - 17) / max(w, 1), 0), 1)) }.onEnded { _ in rested += 1 })
+            }
+            .frame(height: 44)
+            .sensoryFeedback(.selection, trigger: leave)
+            .accessibilityElement().accessibilityLabel("When you leave").accessibilityValue(Self.clock(leave ?? from))
+            .accessibilityAdjustableAction { d in move(min(max(share + (d == .increment ? 900 : -900) / long, 0), 1)); rested += 1 }
+            HStack {
+                Text(leave == nil && l.left != nil ? "Leave now" : "Leave at \(Self.clock(leave ?? from))")
+                Spacer()
+                Text("Dark at \(Self.clock(set))")
+            }
+            .font(.footnote.weight(.semibold)).monospacedDigit().foregroundStyle(Color.muted)
         }
     }
 
-    private func settle(animated: Bool = true) {
-        guard let v = store.view else { return }
-        let t = target(v)
-        withAnimation(animated && !still ? .smooth(duration: 0.5) : nil) { shown = t.shown; scale = t.scale }
-    }
+    // MARK: - The card
 
-    private func open(_ v: ExploreStore.Look) {
-        ready = true
-        if lens == .dark, leave == nil, let l = light(v), let left = l.left, left > 74 * 60 { leave = l.set!.addingTimeInterval(-3600) }
-        let to = v.side?.middle ?? stride(from: 0.0, to: 360, by: 15).min { a, b in let x = v.around.beam(a), y = v.around.beam(b); return (x.days, -x.new) < (y.days, -y.new) } ?? 0
-        turn = lens == .side && !still ? to - 120 : to
-        scale = target(v).scale
-        if lens == .side { withAnimation(still ? nil : .smooth(duration: 0.9)) { turn = to } } else { shown = 0; settle() }
-    }
-
-    private func drag(_ d: DragGesture.Value, _ v: ExploreStore.Look) {
-        let x = d.location.x - middle.x, y = d.location.y - middle.y, r = hypot(x, y)
-        if !held { held = true; pick = nil; tooFar = nil; onSun = lens == .dark && d.startLocation.y > size.height - Self.overlap - Self.sunStrip }
-        if onSun {
-            guard let l = light(v), let rise = l.rise, let set = l.set else { return }
-            let t = rise.addingTimeInterval((d.location.x - 62) / (size.width - 124) * set.timeIntervalSince(rise))
-            setLeave(min(max(t, start(l)), set), l); shown = min(out(l), 30)
-            return
+    @ViewBuilder private func said(_ v: ExploreStore.Look) -> some View {
+        let w = words(v)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(w.title).font(.display(26, relativeTo: .title)).foregroundStyle(Color.ink)
+            Text(w.line).font(.callout).foregroundStyle(Color.muted)
         }
-        guard r > 14 else { return }
-        let deg = (atan2(x, -y) * 180 / .pi + 360).truncatingRemainder(dividingBy: 360)
-        hand = deg
+        .fixedSize(horizontal: false, vertical: true).accessibilityElement(children: .combine)
         switch lens {
-        case .side: turn = deg
-        case .door: minutes = min(max(Int(v.paths.minutes(deg, r / scale)), 3), 30); shown = Double(minutes)
+        case .near:
+            MinuteRuler(minutes: $minutes, range: 3...30, step: 1).onChange(of: minutes) { rested += 1 }
+            if !v.near[minutes].unseen.isEmpty { Button("Random street") { surprise(v) }.buttonStyle(PillButton(main: true)) }
+        case .side:
+            if let s = v.side { Button("Walk that way") { thatWay(s, v) }.buttonStyle(PillButton(main: true)) }
         case .dark:
-            guard let l = light(v), let set = l.set else { return }
-            let m = min(max(v.paths.minutes(deg, r / scale), 1), set.timeIntervalSince(start(l)) / 120)
-            setLeave(set.addingTimeInterval(-m * 120), l); shown = min(m, 30)
+            let l = light(v)
+            if let set = l.set { day(l, set) }
         }
-    }
-
-    private func setLeave(_ t: Date, _ l: Daylight) { leave = l.left != nil && t.timeIntervalSince(start(l)) < 120 ? nil : t }
-
-    private func letGo(_ v: ExploreStore.Look) {
-        held = false
-        if lens == .side {
-            if let s = v.side { let off = (s.middle - turn + 900).truncatingRemainder(dividingBy: 360) - 180; if abs(off) < 9 { withAnimation(still ? nil : .snappy) { turn += off } } }
-        } else { settle() }
-    }
-
-    private func tap(_ p: CGPoint, _ v: ExploreStore.Look) {
-        tooFar = nil
-        if lens == .side {
-            let deg = atan2(p.x - middle.x, middle.y - p.y) * 180 / .pi, off = (deg - turn + 1260).truncatingRemainder(dividingBy: 360) - 180
-            withAnimation(still ? nil : .smooth(duration: 0.4)) { turn += off }
-            return
-        }
-        let at = ReachPaths.spot(CGPoint(x: (p.x - middle.x) / scale, y: (p.y - middle.y) / scale), v.around)
-        guard let k = v.around.block(near: at, within: 34 / scale) else { withAnimation { pick = nil }; return }
-        if lens == .door { choose(k, v); return }
-        let b = v.around.blocks[k], away = ((b.away ?? 0) + b.length / 2) / Around.pace
-        guard let l = light(v), let set = l.set else { return }
-        let t = set.addingTimeInterval(-2 * away)
-        if t < start(l) { leave = nil; tooFar = away } else { setLeave(t, l) }
-        settle()
-    }
-
-    private func adjust(_ by: Int, _ v: ExploreStore.Look) {
-        pick = nil
-        switch lens {
-        case .door: minutes = min(max(minutes + by, 3), 30); settle()
-        case .side: turn += Double(by) * 15
-        case .dark: if let l = light(v), let set = l.set { setLeave(min(max((leave ?? start(l)).addingTimeInterval(Double(by) * 300), start(l)), set), l); settle() }
-        }
-    }
-
-    private func choose(_ k: Int, _ v: ExploreStore.Look) {
-        guard let w = v.around.there(k) else { return }
-        let b = v.around.blocks[k]
-        withAnimation(still ? nil : .smooth) { pick = (b.name ?? "", b.away ?? 0, b.been, w) }
-        let m = Int(((b.away ?? 0) / Around.pace / 60).rounded(.up))
-        if m > minutes { minutes = min(m, 30) }
-        settle()
     }
 
     /// A street you were never in, none twice until all have had their turn.
     private func surprise(_ v: ExploreStore.Look) {
-        let all = v.paths.streets[minutes].unseen.map(\.name)
-        if surprised.isSuperset(of: all) { surprised = pick.map { all.count > 1 ? [$0.name] : [] } ?? [] }
-        let left = all.filter { !surprised.contains($0) }
-        guard let name = DemoData.active ? left.first : left.randomElement(), let k = v.around.block(named: name) else { return }
-        surprised.insert(name)
-        choose(k, v)
+        let all = v.near[minutes].unseen.map(\.name)
+        if random.isSuperset(of: all) { random = [] }
+        guard let name = all.filter({ !random.contains($0) }).randomElement(), let p = spot(named: name, v) else { return }
+        random.insert(name)
+        to = Target(lat: p.lat, lon: p.lon)
     }
 
-    // MARK: - The panel
-
-    private var panel: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Picker("Look at", selection: Binding(get: { lens }, set: { look($0) })) { ForEach(ReachMap.Lens.allCases) { Text($0 == .door ? "\(minutes) minutes" : $0.rawValue).tag($0) } }
-                    .pickerStyle(.segmented).controlSize(.large)
-                if let v = store.view { said(v) } else if store.loading {
-                    ProgressView("Looking at your streets").frame(maxWidth: .infinity).padding(.top, 24)
-                } else { empty }
-            }
-            .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 24)
+    /// Somewhere new in the middle of that side, some twenty minutes out.
+    private func thatWay(_ s: Around.Side, _ v: ExploreStore.Look) {
+        let a = v.around
+        var best: (score: Double, at: (lat: Double, lon: Double))?
+        for b in a.blocks where !b.been && b.name != nil {
+            guard let away = b.away else { continue }
+            let p = b.coords[b.coords.count / 2], x = (p.lon - a.lon) * cos(a.lat * .pi / 180), y = p.lat - a.lat
+            let off = abs(remainder(atan2(x, y) * 180 / .pi - s.middle, 360))
+            guard off < s.width / 2, away > 500 else { continue }
+            let score = abs(away - 1200) + off * 20
+            if score < best?.score ?? .infinity { best = (score, p) }
         }
-        .scrollIndicators(.hidden)
-        .background { UnevenRoundedRectangle(topLeadingRadius: 30, topTrailingRadius: 30, style: .continuous).fill(Color.page) }
-        .clipShape(.rect(topLeadingRadius: 30, topTrailingRadius: 30, style: .continuous))
+        if let p = best?.at { to = Target(lat: p.lat, lon: p.lon) }
     }
-
-    private func look(_ l: ReachMap.Lens) {
-        lens = l; chosenLens = true; pick = nil; leave = nil; tooFar = nil
-        if l == .door { minutes = 10 }
-        if let v = store.view { open(v) }
-    }
-
-    private func said(_ v: ExploreStore.Look) -> some View {
-        let w = words(v)
-        return VStack(alignment: .leading, spacing: 6) {
-            Text(w.title).font(.display(26, relativeTo: .title)).foregroundStyle(Color.ink).fixedSize(horizontal: false, vertical: true)
-            Text(w.line).font(.callout).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 10) {
-                switch lens {
-                case .door:
-                    if let p = pick {
-                        Button("Walk there") { plan(p.walk) }.buttonStyle(PillButton(main: true))
-                        if v.paths.streets[minutes].unseen.count > 1 { Button("Random") { surprise(v) }.buttonStyle(PillButton(main: false)).frame(maxWidth: 130) }
-                    } else if !v.paths.streets[minutes].unseen.isEmpty { Button("Random street") { surprise(v) }.buttonStyle(PillButton(main: true)) }
-                case .side, .dark: EmptyView()
-                }
-            }
-            .padding(.top, 10)
-        }
-        .animation(still ? nil : .snappy, value: pick?.name)
-    }
-
-    private func plan(_ w: Around.Walk) { planned = w; choosing = true }
 
     private func words(_ v: ExploreStore.Look) -> (title: String, line: String) {
         switch lens {
-        case .door:
-            if let p = pick {
-                return ("About \(Self.walkTime(p.away)) away", "\(p.name), \(p.been ? "you know it" : "never been"). There and back takes about \(Self.walkTime(p.walk.length)).")
-            }
-            let s = v.paths.streets[minutes], known = s.all - s.unseen.count
-            var line = "You know \(known) of the \(s.all) streets here."
-            if s.all == 0 { line = "Only paths here, no streets with a name." }
-            else if known == 0 { line = s.all == 1 ? "The one street here is new to you." : "All \(s.all) streets here are new to you." }
-            else if s.unseen.isEmpty { line = "You know all \(s.all) streets here." }
-            return ("\(minutes) minutes from \(store.chosen?.id == 0 ? "here" : "your door")", line)
+        case .near:
+            let s = v.near[minutes], known = s.all - s.unseen.count
+            let line = s.all == 0 ? "Only paths here, no streets with a name." : known == 0 ? "All \(s.all) streets here are new to you." : s.unseen.isEmpty ? "You know all \(s.all) streets here." : "You know \(known) of the \(s.all) streets here."
+            return ("\(minutes) minutes from \(store.chosen?.id == 0 ? "here" : "your door")", line + " Tap anywhere to walk there.")
         case .side:
-            guard v.paths.outings > 0 else { return ("Nowhere yet from here", "Once you go further than 500 m, this ring shows which way.") }
-            let b = v.around.beam(turn), way = Self.compass(turn), up = way.prefix(1).uppercased() + way.dropFirst()
-            let from = v.side.map { (turn - $0.from + 1080).truncatingRemainder(dividingBy: 360) }, inside = from.map { $0 <= v.side!.width } ?? false
-            var title = "\(up) on \(b.days) days"
-            if !b.been { title = v.paths.outings < 5 ? "Not been \(way) yet" : "You never go \(way)" }
-            else if inside { title = "Only one road \(way)" }
-            else if b.days == 0 { title = "\(up), long ago" }
-            else if b.days == 1 { title = "\(up) once" }
-            return (title, b.new > 950 ? "About \(Int((b.new / 1000).rounded())) km of streets there you have never been in." : b.new > 50 ? "Nearly every street there is yours." : "No new streets there.")
+            guard v.around.outings > 0 else { return ("Nowhere yet from here", "Go further than 500 m a few times and this shows which side you skip.") }
+            guard let s = v.side else { return ("You go every way", "There is no whole side you skip from here.") }
+            return ("You never go \(Self.compass(s.middle))", "About \(max(1, Int((s.streets / 1000).rounded()))) km of streets there are new to you.")
         case .dark:
-            guard let l = light(v) else { return ("", "") }
-            guard let rise = l.rise, let set = l.set else { return l.always ? ("The sun stays up", "Go as far as you like.") : ("No sun today", "It stays below the horizon.") }
-            if let t = tooFar { return ("Too far for today", "That street is \(Format.time(t)) away, too far to be back in the light.") }
-            let next = !Calendar.current.isDate(set, inSameDayAs: l.now), far = Format.time(out(l) * 60)
-            if let leave { return ("\(next ? "Tomorrow, leave" : "Leave") by \(Self.clock(leave))", out(l) < 1 ? "The sun sets at \(Self.clock(set))." : "\(far) out, \(far) back, home at sunset, \(Self.clock(set)).") }
-            guard let left = l.left else { return ("Dark until \(Self.clock(rise))", "\(next ? "Tomorrow" : "Today") has \(Format.time(set.timeIntervalSince(rise))) of light.") }
-            return left < 60 ? ("The sun is setting", "Stay close.") : ("\(Format.time(left)) of light left", left < 240 ? "Stay close, it sets at \(Self.clock(set))." : "Go up to \(far) out and you are back by \(Self.clock(set)).")
+            let l = light(v)
+            guard l.rise != nil, let set = l.set else { return l.always ? ("It stays light", "Go as far as you like.") : ("No light today", "The sun stays well below the horizon.") }
+            let tomorrow = !Calendar.current.isDate(set, inSameDayAs: l.now), far = out(l)
+            let line = far < 3 ? "Too late to go far and be home in the light." : far * 60 * Around.pace >= Around.Ground.most ? "Go as far as you like for now." : "Stay in the light part and you’re home before dark."
+            if let left = l.left, leave == nil { return ("\(Format.time(left)) until dark", line) }
+            return ("\(tomorrow ? "Tomorrow at" : "Leave at") \(Self.clock(leave ?? start(l)))", line)
         }
     }
 
@@ -340,26 +241,22 @@ struct ExploreScreen: View {
     }
 }
 
-/// Today's sun at a spot, in the clock of the phone.
+extension Color { static let sun = Color(red: 0.96, green: 0.65, blue: 0.22) }
+
+/// Today's light at a spot, from first light until dark, in the clock of the phone.
 struct Daylight {
     var rise: Date? = nil
     var set: Date? = nil
     var now: Date
     var always = false
-    /// Until sunset; nil when the sun isn't up, or never sets.
+    /// Until dark; nil when it is dark, or never gets dark.
     var left: TimeInterval? { guard let rise, let set, now > rise, now < set else { return nil }; return set.timeIntervalSince(now) }
-    var words: String {
-        if always { return "It stays light tonight" }
-        guard let rise, let set else { return "The sun doesn't come up today" }
-        return now < rise ? "The sun comes up at \(rise.formatted(date: .omitted, time: .shortened))" : "The sun went down at \(set.formatted(date: .omitted, time: .shortened))"
-    }
-
     static func now(_ lat: Double, _ lon: Double, tomorrow: Bool = false) -> Daylight {
         // Screenshots show an afternoon, whatever the time on the build machine.
         let now = DemoData.active ? Calendar.current.startOfDay(for: Date()).addingTimeInterval(13.5 * 3600) : Date()
         let that = tomorrow ? Calendar.current.date(byAdding: .day, value: 1, to: now) ?? now : now
         guard let day = Zones([(.distantPast, TimeZone.current.identifier)]).days(from: that, to: that).first else { return Daylight(now: now) }
-        switch Sun.light(on: day, lat: lat, lon: lon) {
+        switch Sun.light(on: day, lat: lat, lon: lon, dusk: true) {
         case let .up(a, b): return Daylight(rise: a, set: b, now: now)
         case .always: return Daylight(now: now, always: true)
         case .never: return Daylight(now: now)

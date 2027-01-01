@@ -49,7 +49,8 @@ public struct LocalDay: Sendable, Equatable {
 public enum Sun {
     public enum Light: Sendable, Equatable { case up(Date, Date), always, never }
 
-    public static func light(on day: LocalDay, lat: Double, lon: Double) -> Light {
+    /// `dusk`: from first to last light, when the sun is 6 degrees down, instead of from sunrise to sunset.
+    public static func light(on day: LocalDay, lat: Double, lon: Double, dusk: Bool = false) -> Light {
         let noon = day.start.addingTimeInterval(43_200)
         var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(secondsFromGMT: 0)!
         let g = 2 * Double.pi / 365 * (Double(utc.ordinality(of: .day, in: .year, for: noon)!) - 0.5)
@@ -59,7 +60,7 @@ public enum Sun {
             return a + b - 0.002697 * cos(3 * g) + 0.00148 * sin(3 * g)
         }()
         let la = lat * .pi / 180
-        let c = (cos(90.833 * .pi / 180) - sin(la) * sin(tilt)) / (cos(la) * cos(tilt))
+        let c = (cos((dusk ? 96 : 90.833) * .pi / 180) - sin(la) * sin(tilt)) / (cos(la) * cos(tilt))
         if c < -1 { return .always }
         if c > 1 { return .never }
         // The sun's highest point nearest to noon on the clock.

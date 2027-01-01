@@ -18,6 +18,10 @@ final class LocalDaysTests: XCTestCase {
         }
         check(day("2026-12-21T12:00:00Z", "Europe/Amsterdam"), 52.1, 5.1, 8.75, 16.5)
         check(day("2026-06-21T12:00:00Z", "Europe/Amsterdam"), 52.1, 5.1, 5.31, 22.05)
+        if case let .up(a, b) = Sun.light(on: day("2026-12-21T12:00:00Z", "Europe/Amsterdam"), lat: 52.1, lon: 5.1),
+           case let .up(c, d) = Sun.light(on: day("2026-12-21T12:00:00Z", "Europe/Amsterdam"), lat: 52.1, lon: 5.1, dusk: true) {
+            XCTAssertEqual(a.timeIntervalSince(c) / 60, 39, accuracy: 4); XCTAssertEqual(d.timeIntervalSince(b) / 60, 39, accuracy: 4)
+        } else { XCTFail("no sun") }
         XCTAssertEqual(Sun.light(on: day("2026-06-21T12:00:00Z", "Europe/Oslo"), lat: 69.6, lon: 18.9), .always)
         XCTAssertEqual(Sun.light(on: day("2026-12-21T12:00:00Z", "Europe/Oslo"), lat: 69.6, lon: 18.9), .never)
         // Far from Greenwich the sun still belongs to the local day.

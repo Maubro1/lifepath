@@ -41,7 +41,7 @@ final class AroundTests: XCTestCase {
         let s = try XCTUnwrap(a.side())
         XCTAssertEqual(s.middle, 90, accuracy: 12); XCTAssertEqual(s.width, 160)   // 20 to 180: the one road at 160 is let through
         XCTAssertNil(around([]).side())
-        XCTAssertEqual(a.beam(270).days, 1); XCTAssertEqual(a.beam(90).days, 0); XCTAssertFalse(a.beam(90).been); XCTAssertGreaterThan(a.beam(90).new, 1000); XCTAssertEqual(a.outings, 7)
+        XCTAssertEqual(a.outings, 7)
         // One road straight through that side changes nothing, however often; a second one next to it does.
         let road = [p(0, 0), p(950, 0)]
         let one = try XCTUnwrap(around(west + [road, road, road]).side())
@@ -65,26 +65,14 @@ final class AroundTests: XCTestCase {
         // A motorway straight through town, never to be walked on.
         let motorway = Way(id: 1, kind: .road, name: "A1", oneway: true, nodes: [1010, 1020], coords: [p(0, 0), p(1000, 0)], countable: false)
         let a = around([[p(-1000, 0), p(1000, 0)]], extra: [motorway])
-        for minutes in [15.0, 30, 45] {
-            let w = try XCTUnwrap(a.walk(minutes: minutes))
-            XCTAssertEqual(w.length / Around.pace / 60, minutes, accuracy: minutes * 0.26)
-            XCTAssertGreaterThan(w.new, w.length * 0.75)
-            XCTAssertLessThan(Geo.distance(w.coords[0].lat, w.coords[0].lon, w.coords.last!.lat, w.coords.last!.lon), 1)
+        for spot in [p(300, 200), p(-400, 100), p(600, -300)] {
+            let w = try XCTUnwrap(a.rounds(past: spot, minutes: 50, most: 1).first)
             XCTAssertFalse(w.streets.contains { $0.name == "A1" })
-            for (a, b) in zip(w.coords, w.coords.dropFirst()) { XCTAssertLessThan(Geo.distance(a.lat, a.lon, b.lat, b.lon), 101) }
         }
-        let east = try XCTUnwrap(a.walk(minutes: 30, bearing: 90))
-        XCTAssertGreaterThan(east.coords.map(\.lon).max()!, p(300, 0).lon)
-        let some = a.rounds(minutes: 30, most: 3)
-        XCTAssertGreaterThan(some.count, 1); XCTAssertEqual(some.first?.coords.count, a.walk(minutes: 30)?.coords.count)
         let pulled = try XCTUnwrap(a.pulled(to: p(400, 300)))
         XCTAssertLessThan(pulled.coords.map { Geo.distance($0.lat, $0.lon, p(400, 300).lat, p(400, 300).lon) }.min()!, 1)
         XCTAssertGreaterThan(pulled.new, pulled.length * 0.6)
-        let there = try XCTUnwrap(a.block(named: "North 3").flatMap(a.there))
-        XCTAssertTrue(there.streets.contains { $0.name == "North 3" }); XCTAssertLessThan(there.length, 1000)
         XCTAssertEqual(a.block(near: p(310, 250), within: 30).flatMap { a.blocks[$0].name }, "North 3")
-        let past = try XCTUnwrap(a.walk(minutes: 30, through: p(-300, 300)))
-        XCTAssertLessThan(past.coords.map { Geo.distance($0.lat, $0.lon, p(-300, 300).lat, p(-300, 300).lon) }.min()!, 1)
     }
 
     func testARoundPastASpot() throws {
@@ -103,6 +91,18 @@ final class AroundTests: XCTestCase {
             XCTAssertLessThan(steps.count - Set(steps).count, 4)   // home another way
         }
         XCTAssertEqual(a.rounds(past: spot, minutes: 10, most: 3).count, 0)   // too far for that
+    }
+
+    func testTheGroundYouCanReach() throws {
+        let ground = around([]).ground()
+        for m in [300.0, 600, 1000] {
+            let ring = try XCTUnwrap(ground.reach(m)?.max { $0.count < $1.count })
+            let east = ring.map { Geo.distance(52, 5, 52, $0.lon) }.max()!, all = ring.map { Geo.distance(52, 5, $0.lat, $0.lon) }
+            XCTAssertEqual(east, m, accuracy: 60)                      // straight along a street
+            XCTAssertLessThan(all.min()!, m * 0.85)                    // and less far across the corners
+        }
+        XCTAssertNil(ground.reach(7000))
+        XCTAssertEqual(try XCTUnwrap(ground.reach(3000)?.first).map { Geo.distance(52, 5, $0.lat, $0.lon) }.max()!, 2400, accuracy: 60)   // beyond the streets it knows
     }
 
     func testFollowingAWalk() throws {

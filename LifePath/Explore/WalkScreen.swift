@@ -169,7 +169,7 @@ struct WalkScreen: View {
         .background(Color.page)
         .task {
             guard streets == nil, let diary = Recorder.shared.readDiary, let a = walk.coords.first else { return }
-            streets = await Task.detached(priority: .userInitiated) { (try? diary.around(lat: a.lat, lon: a.lon, radius: 2400)).map { ($0, ReachPaths($0, whole: false)) } }.value
+            streets = await Task.detached(priority: .userInitiated) { (try? diary.around(lat: a.lat, lon: a.lon, radius: 2400)).map { ($0, ReachPaths($0)) } }.value
         }
     }
 

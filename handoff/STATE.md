@@ -1,6 +1,8 @@
 # Project state
 
 0.9.72 also: progress keeps its first total and place over a cut (`Tally`, `Processing.held`); line version 13: mast guesses during a long stay are not drawn (`oneStay`, `fits`): 1 of 450 trips changed, the rest identical.
+- **0.9.73 (branch work-074): Explore rebuilt.** Apple's map full screen that pans and pinches, one floating card: Nearby (minute ruler, mist beyond it, "Random street"), Unseen side (wedge with its degrees), Before dark (light ground you can reach and be home before dark, sun slider; dark = sun 6 degrees down). Tap any spot: a round past it (`Around.rounds`, `least`), ruler in steps of 5 minutes, "Another round". Suggested walks, "Your ways" and the dashed ring are gone for good. 0.9.71 was never released (did not compile); 0.9.72 replaces it.
+- Work folder: `.claude/worktrees/next` in the project (git-ignored), tools beside it. Never the Temp folder: the owner cleans it.
 
 0.9.72 also: a line that was fully on its streets is never replaced by one made while streets are missing (`Unmatched.restored`, mark `~`); before, an update dropped that guard and raw-looking lines showed.
 

@@ -1,6 +1,7 @@
 import Core
 import CoreLocation
 import Diary
+import MapKit
 import SwiftUI
 
 /// The spot the Explore tab looks from, and what is around it.
@@ -14,8 +15,10 @@ import SwiftUI
     }
     struct Look: Sendable {
         var around: Around
-        var paths: ReachPaths
-        var side: Around.Side?
+        var trips: [[MKMapPoint]]                    // your lines there
+        var side: Around.Side? = nil
+        var ground: Around.Ground? = nil
+        var near: [(all: Int, unseen: [(name: String, away: Double)])] = []   // streets per minute on foot, 0 to 30
     }
 
     private(set) var spots: [Spot] = []
@@ -72,7 +75,13 @@ import SwiftUI
 
     private nonisolated static func look(_ diary: Diary, _ s: Spot) throws -> Look? {
         guard let a = try diary.around(lat: s.lat, lon: s.lon, radius: radius) else { return nil }
-        return Look(around: a, paths: ReachPaths(a), side: a.side())
+        return Look(around: a, trips: trips(diary, s.lat, s.lon), side: a.side(), ground: a.ground(), near: (0...30).map { a.streets(minutes: Double($0)) })
+    }
+
+    nonisolated static func trips(_ diary: Diary, _ lat: Double, _ lon: Double) -> [[MKMapPoint]] {
+        let d = 2 * radius / PlaceGrid.mPerLat, e = d / max(cos(lat * .pi / 180), 0.05)
+        let lines = (try? diary.tripLines(minLat: lat - d, maxLat: lat + d, minLon: lon - e, maxLon: lon + e, from: .distantPast, to: .distantFuture)) ?? []
+        return lines.filter { $0.coords.count > 1 }.map { $0.coords.map { MKMapPoint(CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon)) } }
     }
 
     /// White spots around every place you are at often, for the map.

@@ -67,7 +67,7 @@ struct SpotCard: View {
             .navigationBarTitleDisplayMode(.inline)
             .closeToTitle()
             .navigationDestination(isPresented: $choosing) {
-                if let look, let way { ChooseWalk(view: look, given: way) { walking = $0 } }
+                if let look { ChooseWalk(view: look, to: (spot.spot.lat, spot.spot.lon)) { walking = $0 } }
             }
         }
         .presentationDetents(choosing ? [.large] : [.medium, .large])
@@ -85,7 +85,7 @@ struct SpotCard: View {
             let past = near.filter { l in l.coords.contains { p in ring.contains { Geo.distance($0.lat, $0.lon, p.lat, p.lon) < 45 } } }
             let days = Set(past.map { Calendar.current.startOfDay(for: $0.start) }).count
             guard let a = try? diary.around(lat: s.from.lat, lon: s.from.lon, radius: ExploreStore.radius), let w = a.pulled(to: (s.spot.lat, s.spot.lon)) else { return (nil, nil, days) }
-            return (ExploreStore.Look(around: a, paths: ReachPaths(a, whole: false), side: nil), w, days)
+            return (ExploreStore.Look(around: a, trips: ExploreStore.trips(diary, a.lat, a.lon)), w, days)
         }.value
         look = found.0; way = found.1; days = found.2; done = true
     }

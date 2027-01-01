@@ -22,7 +22,7 @@ struct PlaceCard: View {
     @State private var part: Int64?                       // nil: the whole town
     @State private var kind: TownStreets.Kind?
     @State private var drawn = Drawn()
-    @State private var next: (name: String, at: CGPoint, walk: Around.Walk?, look: ExploreStore.Look?, from: ExploreStore.Spot)?
+    @State private var next: (name: String, at: CGPoint, to: (lat: Double, lon: Double)?, look: ExploreStore.Look?, from: ExploreStore.Spot)?
     @State private var searching = false
     @State private var failed = false
     @State private var choosing = false
@@ -57,7 +57,7 @@ struct PlaceCard: View {
             .navigationTitle(shown?.name ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(isPresented: $choosing) {
-                if let look = next?.look, let walk = next?.walk { ChooseWalk(view: look, given: walk) { walking = $0 } }
+                if let look = next?.look, let to = next?.to { ChooseWalk(view: look, to: to) { walking = $0 } }
             }
         }
         .fullScreenCover(item: $walking) { WalkScreen(open: $0) }
@@ -147,7 +147,7 @@ struct PlaceCard: View {
             if on, k != .further {
                 if let next {
                     Text("Nearest to \(next.from.name): \(next.name)").font(.callout).foregroundStyle(Color.ink)
-                    if next.walk != nil { Button("Walk there") { choosing = true }.buttonStyle(PillButton(main: true)) }
+                    if next.to != nil { Button("Walk there") { choosing = true }.buttonStyle(PillButton(main: true)) }
                 } else if searching { ProgressView("Looking for the nearest") }
             }
         }
@@ -196,7 +196,7 @@ struct PlaceCard: View {
         let part = part
         searching = true
         defer { searching = false }
-        let found = await Task.detached(priority: .userInitiated) { () -> (String, (lat: Double, lon: Double), Around.Walk?, ExploreStore.Look?, ExploreStore.Spot)? in
+        let found = await Task.detached(priority: .userInitiated) { () -> (String, (lat: Double, lon: Double), (lat: Double, lon: Double)?, ExploreStore.Look?, ExploreStore.Spot)? in
             var best: (d: Double, name: String, at: (lat: Double, lon: Double), from: ExploreStore.Spot)?
             for s in town.streets where s.kind == kind && (part == nil || s.areas.contains(part!)) {
                 guard let name = s.name else { continue }
@@ -207,8 +207,8 @@ struct PlaceCard: View {
             }
             guard let b = best else { return nil }
             guard b.d < ExploreStore.radius * 0.8, let a = try? diary.around(lat: b.from.lat, lon: b.from.lon, radius: ExploreStore.radius),
-                  let k = a.block(near: b.at, within: 40), let w = a.there(k) else { return (b.name, b.at, nil, nil, b.from) }
-            return (b.name, b.at, w, ExploreStore.Look(around: a, paths: ReachPaths(a, whole: false), side: nil), b.from)
+                  let k = a.block(near: b.at, within: 40), case let c = a.blocks[k].coords, a.least(past: c[c.count / 2]) != nil else { return (b.name, b.at, nil, nil, b.from) }
+            return (b.name, b.at, c[c.count / 2], ExploreStore.Look(around: a, trips: ExploreStore.trips(diary, a.lat, a.lon)), b.from)
         }.value
         guard !Task.isCancelled, let found else { return }
         withAnimation(still ? nil : .snappy) { next = (found.0, town.point(found.1), found.2, found.3, found.4) }
