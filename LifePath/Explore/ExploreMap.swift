@@ -31,6 +31,11 @@ struct ExploreMap: UIViewRepresentable {
         map.preferredConfiguration = TrackMapView.style(satellite: false, names: false)
         map.showsCompass = false; map.isRotateEnabled = false; map.isPitchEnabled = false
         map.cameraZoomRange = MKMapView.CameraZoomRange(maxCenterCoordinateDistance: 60_000)
+        // First, so it lies under everything: the map in greys, with only the trips, the light and the round in colour.
+        let world = MKMapRect.world, grey = MKPolygon(points: [MKMapPoint(x: world.minX, y: world.minY), MKMapPoint(x: world.maxX, y: world.minY),
+                                                               MKMapPoint(x: world.maxX, y: world.maxY), MKMapPoint(x: world.minX, y: world.maxY)], count: 4)
+        grey.title = "grey"
+        map.addOverlay(grey, level: .aboveLabels)
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped))
         let twice = UITapGestureRecognizer(); twice.numberOfTapsRequired = 2; twice.cancelsTouchesInView = false; twice.delegate = context.coordinator
         tap.delegate = context.coordinator; tap.require(toFail: twice)   // zooming in with two taps picks nothing
@@ -49,7 +54,7 @@ struct ExploreMap: UIViewRepresentable {
     }
 
     /// A square of `metres` either way around a spot.
-    static func around(_ lat: Double, _ lon: Double, _ metres: Double) -> MKMapRect {
+    nonisolated static func around(_ lat: Double, _ lon: Double, _ metres: Double) -> MKMapRect {
         let p = MKMapPoint(CLLocationCoordinate2D(latitude: lat, longitude: lon)), r = metres * MKMapPointsPerMeterAtLatitude(lat)
         return MKMapRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)
     }
@@ -63,7 +68,7 @@ struct ExploreMap: UIViewRepresentable {
         var parent: ExploreMap
         private var drawn: [String: String] = [:], framed = ""
         private var layers: [String: [MKOverlay]] = [:], marks: [String: Mark] = [:]
-        private static let order = ["trips", "side", "shade", "round"]
+        private static let order = ["side", "trips", "shade", "round"]
 
         init(_ parent: ExploreMap) { self.parent = parent }
 
@@ -87,16 +92,7 @@ struct ExploreMap: UIViewRepresentable {
                 return [m]
             }
             put("side", base + " \(p.side.map { "\($0.from) \($0.width)" } ?? "")", on: map) {
-                guard let s = p.side else { return [] }
-                let scale = cos(a.lat * .pi / 180)
-                let fresh = a.blocks.filter { b in
-                    guard !b.been, let p = b.coords.dropFirst(b.coords.count / 2).first else { return false }
-                    let turn = atan2((p.lon - a.lon) * scale, p.lat - a.lat) * 180 / .pi - s.from
-                    return turn - 360 * (turn / 360).rounded(.down) < s.width
-                }
-                let m = MKMultiPolyline(fresh.map { line($0.coords) })
-                m.title = "side"
-                return [m]
+                p.side.map { [Beam(a, $0, dark: p.scheme == .dark)] } ?? []
             }
             put("shade", base + " \(p.shade?.key ?? "")", on: map) {
                 guard let s = p.shade else { return [] }
@@ -134,16 +130,17 @@ struct ExploreMap: UIViewRepresentable {
 
         func mapView(_ map: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             func colour(_ h: Hex, _ alpha: CGFloat = 1) -> UIColor { UIColor(h).resolvedColor(with: map.traitCollection).withAlphaComponent(alpha) }
+            if let b = overlay as? Beam { return BeamRenderer(b) }
             if let m = overlay as? MKMultiPolyline {
                 let r = MKMultiPolylineRenderer(multiPolyline: m)
-                let side = m.title == "side"   // blue: orange is where you have been
-                r.strokeColor = side ? colour(Palette.navy, 0.9) : colour(Palette.line, m.title == "pale" ? 0.35 : 0.9); r.lineWidth = side ? 1.75 : 2.5; r.lineCap = .round; r.lineJoin = .round
+                r.strokeColor = colour(Palette.line, m.title == "pale" ? 0.35 : 0.9); r.lineWidth = 2.5; r.lineCap = .round; r.lineJoin = .round
                 return r
             }
             if let p = overlay as? MKPolygon {
                 let r = MKPolygonRenderer(polygon: p)
                 switch p.title {
                 case "night": r.fillColor = colour(Hex(light: 0x1B2540, dark: 0x05070D), 0.72)
+                case "grey": r.fillColor = .gray; r.blendMode = .saturation   // takes the colour out of what is under it, keeps its light and dark
                 case "mist": r.fillColor = colour(Palette.fog, 0.62)
                 default: break
                 }

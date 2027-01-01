@@ -12,7 +12,7 @@ public struct Around: Sendable {
         /// Walking distance from the door to its nearer end, in m; nil when it can't be reached on foot.
         public var away: Double?
         var a, b: Int                       // corners
-        var counts: Bool, busy: Bool
+        public var counts: Bool, busy: Bool // a street to count; beside a busy road
         var middle: (x: Double, y: Double)
         var cells: [Int64]                  // 30 m squares it runs through, in order
     }
