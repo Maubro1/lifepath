@@ -19,8 +19,17 @@ enum DemoData {
         Geo.offset(lat: origin.lat, lon: origin.lon, north: north, east: east)
     }
 
+    /// A copy of a given diary (`-diary <file>`), for screenshots with your own data; unpacked at the first launch, used again after that.
+    private static func own(_ source: String) throws -> Diary {
+        let copy = URL.cachesDirectory.appending(path: "own.sqlite")
+        if !FileManager.default.fileExists(atPath: copy.path) { try FileManager.default.copyItem(atPath: source, toPath: copy.path) }
+        _ = try Diary.backupSummary(at: copy.path)
+        return try Diary(path: copy.path)
+    }
+
     /// A fresh diary in the temporary folder filled with a week of data.
     static func make(now: Date = Date()) throws -> Diary {
+        if let source = argument("-diary") { return try own(source) }
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("demo-\(UUID().uuidString).sqlite").path
         let diary = try Diary(path: path)
         let cal = Calendar.current, today = cal.startOfDay(for: now)

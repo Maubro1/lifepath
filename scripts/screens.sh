@@ -1,6 +1,7 @@
 #!/bin/bash
 # Screenshots of every screen, light and dark, from the iOS Simulator with the app's demo data (CI, macOS).
 set -euo pipefail
+if [ -f scripts/own.enc ]; then exec bash scripts/screens-own.sh; fi   # your own diary, locked
 # The release build, like on the phone: unoptimised, one map tile took half a minute and the lines were missing from the screenshots.
 UDID=$(xcrun simctl list devices available -j | python3 -c '
 import json, sys
