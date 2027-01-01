@@ -140,6 +140,25 @@ final class TripLineTests: XCTestCase {
         XCTAssertGreaterThan(reach(walk + [(300, 700), (680, 750), (1000, 10)]), 900)          // on the way
     }
 
+    /// Forty minutes indoors on the masts, 80 m from where GPS last had you, with one guess farther off than it says: one stay.
+    func testMastGuessesDuringALongStayAreNotDrawn() {
+        func reach(_ guesses: [Double], minutes: Double) -> Double {
+            let east = [0.0, 20, 40] + guesses + [120, 125]
+            var t = trip(east.map { let p = Geo.offset(lat: 50, lon: 4, north: 0, east: $0); return (p.lat, p.lon) })
+            for i in east.indices {
+                let g = i >= 3 && i < 3 + guesses.count
+                t.points[i].hAcc = g ? 900 : 10; if g { t.points[i].kind = .rough }
+                t.points[i].t = Date(timeIntervalSince1970: i < 3 ? Double(i) * 10 : g ? 30 + Double(i - 2) * minutes * 60 / Double(guesses.count + 1) : 30 + minutes * 60 + Double(i) * 10)
+            }
+            let smoothed = Dictionary(uniqueKeysWithValues: t.points.map { ($0.t, (lat: $0.lat, lon: $0.lon)) })
+            return TripLines.snapped(t, smoothed: smoothed, matches: [], ways: [:]).coords.map { Geo.distance(50, 4, 50, $0.lon) }.max()!
+        }
+        XCTAssertLessThan(reach([500, 300, 1400, 600], minutes: 40), 130)
+        XCTAssertGreaterThan(reach([500, 300, 1400, 600], minutes: 2), 1000)     // 80 m on in 2 minutes: under way
+        XCTAssertGreaterThan(reach([500, 1400, 1300, 600], minutes: 40), 1000)   // half of them too far: you were there
+        XCTAssertGreaterThan(reach([500, 300, 2500, 600], minutes: 40), 1000)    // far beyond what it may be off
+    }
+
     func testJoinedLinesTouch() {
         func line(_ a: Double, _ b: Double, _ lat: Double) -> TripLine {
             TripLine(start: Date(timeIntervalSince1970: a), end: Date(timeIntervalSince1970: b), minLat: lat, maxLat: lat, minLon: 5, maxLon: 5, distance: 1,

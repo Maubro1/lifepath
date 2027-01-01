@@ -837,8 +837,9 @@ public final class Diary: Sendable {
     public func centre(of id: Int64) throws -> (lat: Double, lon: Double)? {   // of a city, for its name: `CityCentre`
         guard let city = try area(id: id) else { return nil }
         let b = city.bounds
-        let weights = try pool.read { db in
-            var out = try Row.fetchAll(db, sql: "SELECT x, y FROM tile").reduce(into: [Tile: Double]()) { $0[Tile(x: $1["x"], y: $1["y"])] = 0 }
+        let weights: [Tile: Double] = try pool.read { db in
+            var out: [Tile: Double] = [:]
+            for r in try Row.fetchAll(db, sql: "SELECT x, y FROM tile") { out[Tile(x: r["x"], y: r["y"])] = 0 }
             let rows = try Row.fetchCursor(db, sql: "SELECT minLat, minLon FROM way WHERE maxLat >= ? AND minLat <= ? AND maxLon >= ? AND minLon <= ? AND name IS NOT NULL",
                                            arguments: [b.minLat, b.maxLat, b.minLon, b.maxLon])
             while let r = try rows.next() { let t = Tile(lat: r["minLat"], lon: r["minLon"]); if let n = out[t] { out[t] = n + 1 } }

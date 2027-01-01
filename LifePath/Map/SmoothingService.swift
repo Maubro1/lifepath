@@ -30,7 +30,7 @@ enum SmoothingService {
         var trips = 0, points = 0, lines = 0, kept = Set<Date>()
         var lastEnd: Date?   // end of the last line saved in this run
         let end = Date().addingTimeInterval(-margin)
-        var origin: Date?   // the first point, when all history is rebuilt: the card then shows how far it is
+        let all = try resmooth ? diary.tripSpans().map(\.start) : []   // the card shows how far it is among all trips, also after a cut
         func process(_ split: [Trip]) async throws {
             for journey in TripLines.journeys(split) where journey[journey.count - 1].end >= linesFrom {   // earlier ones are already cached
                 // Nothing new since the last run (184 of the owner's 332 app openings): its lines and street matching stay.
@@ -38,10 +38,10 @@ enum SmoothingService {
                     kept.formUnion(journey.map(\.start)); lastEnd = journey[journey.count - 1].end
                     continue
                 }
-                if let origin {
-                    let at = journey[0].start
-                    await Processing.set(.lines, .running(at.timeIntervalSince(origin) / max(1, end.timeIntervalSince(origin))),
-                                         "\(trips.formatted()) trips redrawn, now at \(at.formatted(.dateTime.day().month(.wide).year()))", old: true)
+                if !all.isEmpty {
+                    let at = journey[0].start, n = min(all.count, all.filter { $0 < at }.count + 1)
+                    await Processing.set(.lines, .running(Double(n - 1) / Double(all.count)),
+                                         "Trip \(n.formatted()) of \(all.count.formatted()), from \(at.formatted(.dateTime.day().month(.wide).year()))", old: true)
                 }
                 var drawn: [TripLine] = []
                 for trip in journey {
@@ -79,7 +79,6 @@ enum SmoothingService {
         let month: TimeInterval = 30 * 86_400
         // Half an hour before the first trip: the rest before it decides whether it is a trip or pottering.
         var after = linesFrom.addingTimeInterval(-1800.001), carry: [FilteredPoint] = []   // reads are `t > after`
-        origin = try resmooth ? diary.points(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180, after: after, to: end, limit: 1).first?.t : nil
         while let first = try diary.points(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180, after: after, to: end, limit: 1).first {
             try Task.checkCancellation()
             let chunk = try diary.points(minLat: -90, maxLat: 90, minLon: -180, maxLon: 180, after: after, to: min(end, first.t.addingTimeInterval(month)), limit: Int.max)

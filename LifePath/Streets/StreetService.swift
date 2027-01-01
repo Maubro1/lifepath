@@ -73,11 +73,15 @@ enum StreetService {
         let arrived = try diary.meta("mapFiles") ?? "" != names
         if arrived, !maps.isEmpty { try diary.mapArrived() }
 
-        let fresh = try diary.unmatched(version: version).filter { $0.fresh || (arrived && !maps.isEmpty) }
+        // Newest first; a look into a new map that was cut off goes on after the last trip it looked at.
+        let looked = try diary.meta("mapFilesAt").flatMap { $0.hasPrefix(names + "@") ? TimeInterval($0.dropFirst(names.count + 1)) : nil } ?? .infinity
+        let fresh = try diary.unmatched(version: version).filter { $0.fresh || (arrived && !maps.isEmpty && $0.start.timeIntervalSince1970 < looked) }
+        let tally = try Tally(left: fresh.count, job: version, stored: diary.meta("matchTotal"))
+        if tally.total > 0 { try diary.setMeta("matchTotal", tally.text(version)) }
         for (i, line) in fresh.enumerated() {
             try Task.checkCancellation()
-            await Processing.set(.match, .running(Double(i) / Double(fresh.count)),
-                                 "Trip \((i + 1).formatted()) of \(fresh.count.formatted()), from \(line.start.formatted(.dateTime.day().month(.wide)))", old: fresh.count > 5)
+            await Processing.set(.match, .running(tally.share(i)),
+                                 "Trip \((tally.done + i + 1).formatted()) of \(tally.total.formatted()), from \(line.start.formatted(.dateTime.day().month(.wide)))", old: tally.total > 5)
             // Rides first look for their rail line; the streets only of what is not on one, or a train ride would store every town it passes.
             var one = count
             if try await !match(line, diary, nil, maps, tiles: false, &one), !maps.isEmpty {
@@ -85,7 +89,9 @@ enum StreetService {
                 try await match(line, diary, nil, maps, tiles: true, &one)
             }
             count = one
+            if arrived { try diary.setMeta("mapFilesAt", "\(names)@\(line.start.timeIntervalSince1970)") }
         }
+        if tally.total > 0 { try diary.setMeta("matchTotal", "") }
         if !maps.isEmpty {
             for tile in try diary.tilesWithoutAreas() {
                 try Task.checkCancellation()
@@ -114,12 +120,15 @@ enum StreetService {
             // Rides first ask for their rail line: one request, where their streets can take dozens.
             let rides = try left.filter { try diary.modes(tripStart: $0.start).contains { ridden.contains($0.mode) } }
             let work = rides.map { ($0, false) } + left.map { ($0, true) }
+            let need = try Tally(left: left.count, job: version, stored: diary.meta("mapsTotal"))
+            try diary.setMeta("mapsTotal", need.text(version))
             for (i, (line, tiles)) in work.enumerated() where !net.offline && net.failures < 3 {
                 try Task.checkCancellation()
-                await Processing.set(.download, .running(Double(i) / Double(work.count)),
+                await Processing.set(.download, .running(need.share(i * left.count / work.count)),
                                      "\(left.count.formatted()) trips need a map, \(net.pieces.formatted()) map pieces downloaded", old: work.count > 5)
                 try await match(line, diary, net, maps, tiles: tiles, &count)
             }
+            try diary.setMeta("mapsTotal", "")   // every trip had its turn
             try finish(diary, &count)
             if try await askRides(diary, net, maps) { count.matched += 1 }
             // Borders for progress per place, after every trip: unanswered border requests kept a ride with all its streets stored, and every

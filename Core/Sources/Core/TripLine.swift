@@ -54,7 +54,7 @@ public struct TripLine: Sendable, Equatable {
 
 public enum TripLines {
     public static let tolerance: Double = 3  // m: detail kept in the cache; the map thins by Visvalingam area per zoom
-    public static let version = 12   // 12: speeds from the way covered where the phone gave none; a new version rebuilds the cache once; 3: top speed per trip; 4: pottering is no trip; 5: rough fixes smoothed; 6: roundabouts the short way; 7: no out-and-back jumps; 8: train rides are trips of their own; 9: rides cut short by an app opening restored; 10: a rest filled in during a ride no longer cuts it; 11: nor one moved onto the ride, and a gap before a ride is part of it, and GPS sliding back to a stop is left out
+    public static let version = 13   // 13: guesses from the masts during a long stay; 12: speeds from the way covered where the phone gave none; a new version rebuilds the cache once; 3: top speed per trip; 4: pottering is no trip; 5: rough fixes smoothed; 6: roundabouts the short way; 7: no out-and-back jumps; 8: train rides are trips of their own; 9: rides cut short by an app opening restored; 10: a rest filled in during a ride no longer cuts it; 11: nor one moved onto the ride, and a gap before a ride is part of it, and GPS sliding back to a stop is left out
 
     /// Where an incremental rebuild restarts: the newest line's start, or, when a train ride cut its run into trips that share their
     /// boundary points, the start of that whole run. Restarting halfway replaced a full ride with its last minutes (v0.9.24).
@@ -164,16 +164,29 @@ public enum TripLines {
                         coords: kept.map { (p[$0].lat, p[$0].lon, speed[$0]) }, topSpeed: topSpeed(p))
     }
 
-    /// Rough fixes that tell nothing: guesses from the phone masts with one same spot before and after them (50 m), or at the trip's end,
-    /// none farther from that spot than it says it may be off. Drawn, they are a long line out of the place where you stood. Only the line
+    /// Whether two precise fixes are one stay: within 50 m, or no farther than 0.1 m/s over the time between, as GPS indoors wanders and you walk
+    /// to the other side of a building, while the masts in between can't tell the two apart either.
+    private static func oneStay(_ a: FilteredPoint, _ b: FilteredPoint, _ rough: ArraySlice<FilteredPoint>) -> Bool {
+        Geo.distance(a.lat, a.lon, b.lat, b.lon) <= max(50, min(0.1 * b.t.timeIntervalSince(a.t), rough.map(\.hAcc).min() ?? 0))
+    }
+
+    /// iOS's accuracy holds for about two fixes in three. Back at the spot afterwards, one in three may lie up to twice as far; at a trip's end,
+    /// where nothing proves you came back, none may.
+    private static func fits(_ rough: ArraySlice<FilteredPoint>, _ spot: FilteredPoint, both: Bool) -> Bool {
+        let off = rough.map { Geo.distance($0.lat, $0.lon, spot.lat, spot.lon) / max($0.hAcc, 1) }, over = off.filter { $0 > 1 }.count
+        return over == 0 || (both && 3 * over <= off.count && off.allSatisfy { $0 <= 2 })
+    }
+
+    /// Rough fixes that tell nothing: guesses from the phone masts with one same spot before and after them (`oneStay`), or at the trip's end,
+    /// none farther from that spot than it says it may be off (`fits`). Drawn, they are a long line out of the place where you stood. Only the line
     /// leaves them out, and only off the matched tracks: they can also be the first metres of a train.
     static func guesses(_ p: [FilteredPoint]) -> Set<Int> {
         var out = Set<Int>(), a: FilteredPoint?, from = 0   // the last precise fix, and the first rough one after it
         for i in 0...p.count {
             let b = i < p.count ? p[i] : nil
             if let b, b.kind == .rough { continue }
-            if from < i, let spot = a ?? b, a == nil || b == nil || Geo.distance(a!.lat, a!.lon, b!.lat, b!.lon) <= 50,
-               p[from..<i].allSatisfy({ Geo.distance($0.lat, $0.lon, spot.lat, spot.lon) <= $0.hAcc }) { out.formUnion(from..<i) }
+            if from < i, let spot = a ?? b, a == nil || b == nil || oneStay(a!, b!, p[from..<i]),
+               fits(p[from..<i], spot, both: a != nil && b != nil) { out.formUnion(from..<i) }
             a = b; from = i + 1
         }
         return p.count - out.count >= 2 ? out : []

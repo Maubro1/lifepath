@@ -66,9 +66,12 @@ public final class MapFile: Sendable {
         let city = try MapPack.decodeArea(Self.inflate(data)), b = city.bounds
         let a = Tile(lat: b.minLat, lon: b.minLon), z = Tile(lat: b.maxLat, lon: b.maxLon)
         // How many bytes a tile takes says how much lies on it, without reading it.
-        let weights = try queue.read { db in
+        let weights: [Tile: Double] = try queue.read { db in
             try Row.fetchAll(db, sql: "SELECT x, y, length(data) AS n FROM tile WHERE partial = 0 AND x BETWEEN ? AND ? AND y BETWEEN ? AND ?", arguments: [a.x - 1, z.x + 1, a.y - 1, z.y + 1])
-                .reduce(into: [Tile: Double]()) { $0[Tile(x: $1["x"], y: $1["y"])] = $1["n"] ?? 0 }
+                .reduce(into: [Tile: Double]()) { out, r in
+                    let n: Double? = r["n"]
+                    out[Tile(x: r["x"], y: r["y"])] = n ?? 0
+                }
         }
         return CityCentre.find(city, weights: weights) { t in (try? tile(t))?.ways ?? [] }
     }

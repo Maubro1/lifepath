@@ -1,5 +1,7 @@
 # Project state
 
+0.9.72 also: progress keeps its first total and place over a cut (`Tally`, `Processing.held`); line version 13: mast guesses during a long stay are not drawn (`oneStay`, `fits`): 1 of 450 trips changed, the rest identical.
+
 0.9.72 also: a line that was fully on its streets is never replaced by one made while streets are missing (`Unmatched.restored`, mark `~`); before, an update dropped that guard and raw-looking lines showed.
 
 0.9.72 also: old trips are redone in the background (`BGContinuedProcessingTask`, else `BGProcessingTask` without charger; unknown on SideStore until tried on the phone), and a redrawn trip keeps its streets (matching was ~97% of an upgrade). Later idea: match several trips at once when `MapMatcher.version` does change.

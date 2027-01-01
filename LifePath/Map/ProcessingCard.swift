@@ -29,18 +29,34 @@ import SwiftUI
     var finished = false
     var dismissed = false   // swiped away: the work goes on, the card stays gone until the app starts again
     var goesOn = false      // iOS keeps the work going when you leave the app
+    /// Where the last run was cut off: the card stays there while the quick steps before it are looked over again.
+    private var held: Step?
+    private static let place = "upgradePlace", build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
     var borders: (text: String, share: Double?)?   // for the places in the You tab; without a share nothing is running
 
     var current: Step? { Step.allCases.first { if case .running = rows[$0]?.state { true } else { false } } }
     var paused: Row? { Step.allCases.compactMap { rows[$0] }.first { $0.state == .paused } }
 
     nonisolated static func begin() async {
-        await MainActor.run { shared.rows = [:]; shared.finished = false; shared.visible = false; shared.redrawing = false }
+        await MainActor.run {
+            shared.rows = [:]; shared.finished = false; shared.visible = false; shared.redrawing = false; shared.held = nil
+            guard let p = UserDefaults.standard.stringArray(forKey: place), p.count == 4, p[0] == build, let raw = Int(p[1]), let step = Step(rawValue: raw) else { return }
+            for s in Step.allCases where s.rawValue < raw { shared.rows[s] = Row(state: .done) }
+            shared.rows[step] = Row(state: .running(Double(p[2])), detail: p[3])
+            shared.held = step; shared.visible = !shared.dismissed; shared.redrawing = step != .download
+        }
     }
     /// Awaited, so updates land in order. `old`: this step redoes old trips, so the card appears.
     nonisolated static func set(_ step: Step, _ state: State, _ detail: String = "", old: Bool = false) async {
         await MainActor.run {
+            if let held = shared.held {
+                guard step.rawValue >= held.rawValue else { return }
+                if case .running(nil) = state, step == held { return }   // it only begins
+                if step != held { shared.rows[held]?.state = .done }
+                shared.held = nil
+            }
             shared.rows[step] = Row(state: state, detail: detail)
+            if old, case .running(let share?) = state { UserDefaults.standard.set([build, String(step.rawValue), String(share), detail], forKey: place) }
             if old { shared.visible = !shared.dismissed; if step != .download { shared.redrawing = true } }
         }
     }
@@ -48,11 +64,12 @@ import SwiftUI
     /// The step that was busy went wrong.
     nonisolated static func failed(_ fallback: Step) async {
         await MainActor.run {
-            shared.rows[shared.current ?? fallback] = Row(state: .paused, detail: "Something went wrong. It tries again the next time you open LifePath.")
+            let step = shared.current ?? fallback; shared.held = nil
+            shared.rows[step] = Row(state: .paused, detail: "Something went wrong. It tries again the next time you open LifePath.")
         }
     }
     /// The run ended: the card stays with its result until you close it.
-    nonisolated static func end() async { await MainActor.run { shared.finished = true } }
+    nonisolated static func end() async { await MainActor.run { shared.finished = true; UserDefaults.standard.removeObject(forKey: place) } }
     /// Cut off because the app left the screen; the next run shows it again.
     nonisolated static func hide() async { await MainActor.run { shared.visible = false } }
 
